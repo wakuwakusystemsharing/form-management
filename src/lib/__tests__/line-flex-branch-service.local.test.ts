@@ -63,10 +63,10 @@ describe('分岐アンケート（かんたんモード）', () => {
     expect(Object.keys(m.branches).sort()).toEqual(['c1', 'c2', 'c3']);
     expect(m.branches.c1.next).toEqual({ type: 'node', key: 'q1' });
     expect(Object.keys(m.branch_payloads).sort()).toEqual(['q1', 'r1']);
-    // 結果のカードの予約ボタンは計測リンクになる
+    // 結果のカードの予約ボタン（LIFF の URL）は計測リンクにしない
     const resultButton = (m.branch_payloads.r1 as { contents: { footer: { contents: Array<{ action: { uri: string } }> } } }).contents.footer.contents[0].action;
-    expect(resultButton.uri).toBe(`${origin}/go/scenario0001/1`);
-    expect(m.links).toEqual({ '1': 'https://liff.line.me/1-a' });
+    expect(resultButton.uri).toBe('https://liff.line.me/1-a');
+    expect(m.links).toEqual({});
   });
 
   it('ボタンが押されると、記録・タグ付けをして次のカードを返す', async () => {
@@ -123,7 +123,7 @@ describe('くわしくモード（ボタンのリンク先 = 次のメッセー�
     if (!r.ok) return;
     const buttons = ((r.value.payload as { contents: { footer: { contents: Array<{ action: Record<string, unknown> }> } } }).contents.footer.contents).map((b) => b.action);
     expect(buttons[0]).toEqual({ type: 'postback', label: 'クーポンを見る', data: 'lf:bookingbook1:b1' });
-    expect(buttons[1].uri).toBe(`${origin}/go/bookingbook1/1`);
+    expect(buttons[1].uri).toBe('https://liff.line.me/1-a');
     expect(r.value.branches).toEqual({ b1: { label: 'クーポンを見る', question: '', tags: ['クーポン希望'], next: { type: 'message', id: 'couponcoupon' } } });
     expect(r.value.show_choice_text).toBe(false);
 

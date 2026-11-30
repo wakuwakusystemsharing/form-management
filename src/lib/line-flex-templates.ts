@@ -429,7 +429,17 @@ export function trackingUrl(baseUrl: string, messageId: string, key: string): st
 }
 
 /**
+ * LIFF の URL（https://liff.line.me/…）か。
+ * LIFF はトーク画面から直接開いたときだけ liff.sendMessages（予約内容をトークに送る）が使える。
+ * 計測リンク（このアプリの URL → 302）を経由して開くと送信に失敗するので、計測リンクにしない
+ */
+export function isLiffUrl(url: string): boolean {
+  return /^https:\/\/liff\.line\.me(?:[/?#]|$)/i.test(url.trim());
+}
+
+/**
  * contents 内の uri アクション（https のみ。tel: は対象外）を計測リンクに置き換える。
+ * LIFF の URL（liff.line.me）は置き換えない（isLiffUrl。タップ数は数えられない）。
  * 戻り値の links は「キー → 本来の URL」。既に計測リンクになっているものはそのまま。startKey = キーの開始番号（この次から）
  */
 export function instrumentFlexLinks(contents: FlexContainer, baseUrl: string, messageId: string, startKey = 0): { contents: FlexContainer; links: Record<string, string> } {
@@ -444,7 +454,7 @@ export function instrumentFlexLinks(contents: FlexContainer, baseUrl: string, me
     }
     if (!node || typeof node !== 'object') return;
     const obj = node as Record<string, unknown>;
-    if (obj.type === 'uri' && typeof obj.uri === 'string' && /^https:\/\//i.test(obj.uri) && !obj.uri.startsWith(prefix)) {
+    if (obj.type === 'uri' && typeof obj.uri === 'string' && /^https:\/\//i.test(obj.uri) && !obj.uri.startsWith(prefix) && !isLiffUrl(obj.uri)) {
       n += 1;
       const key = String(n);
       links[key] = obj.uri;

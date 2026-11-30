@@ -77,7 +77,7 @@ describe('validateLineFlexItems', () => {
 describe('buildLineFlexPayloads', () => {
   const origin = 'https://app.example.com';
   const id = 'abcdefghij12';
-  const mainRaw = bubble('https://liff.line.me/1-a');
+  const mainRaw = bubble('https://example.com/book');
   const mainInst = instrumentFlexLinks(mainRaw, origin, id);
   const mainPayload = { type: 'flex', altText: 'main', contents: mainInst.contents };
 
@@ -101,13 +101,13 @@ describe('buildLineFlexPayloads', () => {
     expect(r.payloads[0]).toEqual({ type: 'text', text: 'こんにちは' });
     expect(r.payloads[2]).toEqual({ type: 'image', originalContentUrl: 'https://a/b.jpg', previewImageUrl: 'https://a/b.jpg' });
     expect(r.payloads[3]).toEqual({ type: 'video', originalContentUrl: 'https://a/v.mp4', previewImageUrl: 'https://a/p.jpg' });
-    expect(r.links).toEqual({ '1': 'https://liff.line.me/1-a' });
+    expect(r.links).toEqual({ '1': 'https://example.com/book' });
   });
 
   it('追加の Flex（JSON）の計測キーは main の続き番号。計測 OFF なら URL はそのまま', () => {
     const items: LineFlexItem[] = [{ key: 'm', type: 'main' }, { key: 'f', type: 'flex', alt_text: '', contents: bubble('https://example.com/x') }];
     const on = buildLineFlexPayloads({ items, mainPayload, mainLinks: mainInst.links, origin, messageId: id, trackTaps: true, refPayloads: {} });
-    expect(on.links).toEqual({ '1': 'https://liff.line.me/1-a', '2': 'https://example.com/x' });
+    expect(on.links).toEqual({ '1': 'https://example.com/book', '2': 'https://example.com/x' });
     const second = on.payloads[1] as { altText: string; contents: { footer: { contents: Array<{ action: { uri: string } }> } } };
     expect(second.contents.footer.contents[0].action.uri).toBe(`${origin}/go/${id}/2`);
     expect(second.altText).toBe('メッセージが届いています');

@@ -133,6 +133,29 @@ describe('計測リンク', () => {
     const again = instrumentFlexLinks(out, 'https://app.example.com', 'abcdefghijkl');
     expect(again.links).toEqual({});
   });
+
+  it('LIFF の URL（liff.line.me）は計測リンクにしない（経由すると予約内容をトークに送れないため）', () => {
+    const contents = {
+      type: 'bubble',
+      footer: {
+        type: 'box', layout: 'vertical', contents: [
+          { type: 'button', action: { type: 'uri', label: '予約', uri: 'https://liff.line.me/1234567890-abcdefgh' } },
+          { type: 'button', action: { type: 'uri', label: '変更', uri: 'https://LIFF.line.me/1234567890-abcdefgh?change=1' } },
+          { type: 'button', action: { type: 'uri', label: 'サイト', uri: 'https://a.example' } },
+          { type: 'button', action: { type: 'uri', label: '偽', uri: 'https://liff.line.me.example.com/x' } },
+        ],
+      },
+    };
+    const { contents: out, links } = instrumentFlexLinks(contents, 'https://app.example.com', 'abcdefghijkl');
+    const uris = asObj(out).footer.contents.map((b: any) => b.action.uri);
+    expect(uris).toEqual([
+      'https://liff.line.me/1234567890-abcdefgh',
+      'https://LIFF.line.me/1234567890-abcdefgh?change=1',
+      'https://app.example.com/go/abcdefghijkl/1',
+      'https://app.example.com/go/abcdefghijkl/2',
+    ]);
+    expect(links).toEqual({ '1': 'https://a.example', '2': 'https://liff.line.me.example.com/x' });
+  });
 });
 
 describe('検証・正規化', () => {
