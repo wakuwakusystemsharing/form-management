@@ -273,7 +273,8 @@ describe('フォームの上で動かす（jsdom）', () => {
   it('メニュー変更フォームでは、「あと N 項目（メニュー・日時）」の案内を出さない', async () => {
     // メニュー変更フォームの「変更内容」には「修正」ボタンが無いので、そのままだとメニュー・日時が未入力のまま残って見える
     for (const file of ['polish.css']) {
-      const css = fs.readFileSync(path.join(SOURCE_DIR, file), 'utf8');
+      // Windows では改行が CRLF で取り出されることがあるので、そろえてから比べる
+      const css = fs.readFileSync(path.join(SOURCE_DIR, file), 'utf8').replace(/\r\n/g, '\n');
       expect(css).toContain('body.menu-change-mode .pl-todo,\nbody.menu-change-mode .pl-todo-bar { display: none !important; }');
     }
     const { dom, doc, errors } = await load('cards');

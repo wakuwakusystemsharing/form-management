@@ -166,9 +166,10 @@ describe('利用量', () => {
     await service.sendChatReply(STORE, id, { text: 'ありがとうございます', client_key: KEY1 }, null, { now });
     await service.sendChatReply(STORE, id, { text: 'ありがとうございます', client_key: KEY1 }, null, { now });
     expect(await service.sendChatReply(STORE, id, { text: ' ', client_key: KEY2 }, null, { now })).toMatchObject({ ok: false });
-    const up = await service.uploadChatReplyImage(STORE, JPEG);
+    // 画像の容量も、返信と同じ日時（2026-11）の月に数える（指定しないと、テストを動かした日の月に入る）
+    const up = await service.uploadChatReplyImage(STORE, JPEG, { now });
     await service.sendChatReply(STORE, id, { image_url: up.ok ? up.url : '', client_key: KEY2 }, null, { now });
-    const row = (await service.getChatUsageReport(service ? '2026-11' : null)).rows[0];
+    const row = (await service.getChatUsageReport('2026-11')).rows[0];
     expect(row.current).toMatchObject({ inbound: 1, outbound: 2 });
     expect(row.current.image_bytes).toBeGreaterThanOrEqual(JPEG.length);
   });
