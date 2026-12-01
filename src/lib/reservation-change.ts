@@ -11,6 +11,7 @@
 import type { FormConfig } from '@/types/form';
 import { isCancelAllowed, resolveCancelRules, type CancelRules } from './cancel-rules';
 import { dayBusinessHours, isSlotBookableForSettings } from './staff-slot-rules';
+import { checkMenuCapacity, type CapacityBooking, type MenuCapacityMap } from './menu-capacity';
 import {
   countEventsOverlappingSlot,
   eventOverlapsSlot,
@@ -300,6 +301,18 @@ export interface ChangeSlotContext {
   /** スタッフ同時刻上限（ON のときだけ）と、ほかのスタッフのカレンダーの予定 */
   staffCap?: number | null;
   otherStaffEvents?: Array<CalendarEventLike[] | null>;
+  /** メニュー / オプションごとの枠数（設定しているフォームだけ。src/lib/menu-capacity.ts） */
+  menuCapacity?: ChangeMenuCapacity;
+}
+
+export interface ChangeMenuCapacity {
+  map: MenuCapacityMap;
+  /** その予約が選んでいる項目のキー（全体の枠数を見るかどうかは、これで決める） */
+  keys: string[];
+  /** 枠数を数える項目（省略 = keys）。メニュー変更で日時がそのままのとき、新しく足した項目だけを数えるのに使う */
+  checkKeys?: string[];
+  /** 同じフォームのほかの予約（自分の予約は除いておく）。null = 読めなかった（枠数のある項目を選んでいれば ✕） */
+  bookings: CapacityBooking[] | null;
 }
 
 export interface ChangeSlot {
@@ -310,8 +323,23 @@ export interface ChangeSlot {
 /** カレンダーの予定から見て、その枠が空いているか（フォームのカレンダーと同じ判定） */
 export function isSlotFreeByEvents(ctx: ChangeSlotContext, date: string, time: string): boolean {
   if (ctx.events === null) return false;
-  if (ctx.events === undefined) return true;
   const window = resolveReservationSlotWindow(date, time, ctx.durationMinutes, ctx.cs as { time_interval?: unknown } | null | undefined);
+  // メニュー / オプションごとの枠数（予約フォーム・予約 API と同じ判定）
+  let ignoreTotal = false;
+  const mc = ctx.menuCapacity;
+  if (mc) {
+    if (!window) return false;
+    const startMs = window.slotStart.getTime();
+    const endMs = window.slotEnd.getTime();
+    const checkKeys = mc.checkKeys ?? mc.keys;
+    if (checkKeys.some((k) => !!mc.map[k])) {
+      if (mc.bookings === null) return false;
+      if (checkMenuCapacity(mc.map, checkKeys, mc.bookings, startMs, endMs).full) return false;
+    }
+    // 「このメニューの枠数だけで決める」: 全体の枠数を見ない（スタッフのカレンダーの予約は、スタッフの空きを必ず見る）
+    ignoreTotal = !ctx.staffMode && checkMenuCapacity(mc.map, mc.keys, [], startMs, endMs).ignoreTotal;
+  }
+  if (ctx.events === undefined) return true;
   if (!window) return false;
   const { slotStart, slotEnd } = window;
   if (ctx.staffMode) {
@@ -324,7 +352,7 @@ export function isSlotFreeByEvents(ctx: ChangeSlotContext, date: string, time: s
     return true;
   }
   const count = countEventsOverlappingSlot(ctx.events, slotStart, slotEnd);
-  if (count >= ctx.capacity) return false;
+  if (!ignoreTotal && count >= ctx.capacity) return false;
   // 「営業日」イベントがその日にあるときは、その時間帯の中だけ予約できる
   const dayStart = new Date(`${date}T00:00:00+09:00`).getTime();
   const dayEnd = dayStart + 86400000;
@@ -378,7 +406,7 @@ export function evaluateChangeDays(
 ): ChangeDay[] {
   return dates.map((date) => {
     const slots = evaluateDaySlots(ctx, date, now);
-    const ruleCtx: ChangeSlotContext = { ...ctx, events: undefined };
+    const ruleCtx: ChangeSlotContext = { ...ctx, events: undefined, menuCapacity: undefined };
     const anyRuleOk = evaluateDaySlots(ruleCtx, date, now).some((s) => s.ok);
     if (!anyRuleOk) return { date, status: 'closed' as const };
     const anyFree = slots.some((s) => s.ok && !(exclude && exclude.date === date && exclude.time === s.time));
