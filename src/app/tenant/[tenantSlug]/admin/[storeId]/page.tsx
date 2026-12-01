@@ -59,6 +59,7 @@ import {
   History
 } from 'lucide-react';
 import { getStoreSetupStatus } from '@/lib/store-setup-status';
+import { countFormsWithOwnCalendar, describeFormCalendarStatus, type FormCalendarStatus } from '@/lib/form-calendar';
 import ReservationInfoRows from '@/components/ReservationInfoRows';
 import SurveyAnalytics from '@/components/SurveyAnalytics';
 import { formatShortDateJa, formatStayRangeShort, isStayReservation, stayCheckoutDate } from '@/lib/stay-display';
@@ -630,6 +631,37 @@ export default function StoreDetailPage() {
   
   const [store, setStore] = useState<Store | null>(null);
   const [forms, setForms] = useState<Form[]>([]);
+  // 予約フォームごとのマイカレンダーがいまも使えるか（フォーム一覧の表示用。src/lib/form-calendar.ts）
+  const [formCalendarStatuses, setFormCalendarStatuses] = useState<Record<string, { status: FormCalendarStatus; name: string }>>({});
+  // マイカレンダーの設定が変わったときだけ確認し直す（設定しているフォームが無ければ問い合わせない）
+  const formCalendarKey = forms
+    .filter((f) => f.config?.basic_info?.form_calendar?.enabled === true)
+    .map((f) => `${f.id}:${f.config?.basic_info?.form_calendar?.calendar_id || ''}`)
+    .join('|');
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      if (!formCalendarKey) {
+        setFormCalendarStatuses({});
+        return;
+      }
+      try {
+        const res = await fetchWithAuth(`/api/stores/${storeId}/form-calendars`);
+        if (!res.ok || cancelled) return;
+        const json = await res.json();
+        const next: Record<string, { status: FormCalendarStatus; name: string }> = {};
+        for (const row of Array.isArray(json?.forms) ? json.forms : []) {
+          if (row && typeof row.form_id === 'string') next[row.form_id] = { status: row.status, name: row.calendar_name || '' };
+        }
+        if (!cancelled) setFormCalendarStatuses(next);
+      } catch {
+        /* 確認できなくても一覧は出す */
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [storeId, formCalendarKey, store?.google_calendar_source]);
   const [surveyForms, setSurveyForms] = useState<SurveyForm[]>([]);
   const [surveyResponses, setSurveyResponses] = useState<any[]>([]);
   const [selectedSurveyFormId, setSelectedSurveyFormId] = useState<string | null>(null);
@@ -2026,6 +2058,27 @@ export default function StoreDetailPage() {
                                   </div>
                                 );
                               })()}
+                              {/* このフォームと連携するマイカレンダー（設定しているフォームだけ） */}
+                              {(() => {
+                                const calendarStatus = formCalendarStatuses[form.id];
+                                if (!calendarStatus) return null;
+                                const d = describeFormCalendarStatus(calendarStatus);
+                                return (
+                                  <div className="mt-1" data-slot="form-calendar-status" data-status={calendarStatus.status}>
+                                    <span
+                                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] ${
+                                        d.tone === 'warn'
+                                          ? 'bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-400'
+                                          : 'bg-muted text-muted-foreground'
+                                      }`}
+                                    >
+                                      {d.tone === 'warn' ? <AlertTriangle className="h-3 w-3" /> : <Calendar className="h-3 w-3" />}
+                                      {d.text}
+                                    </span>
+                                    {d.detail && <p className="text-[11px] text-red-700 dark:text-red-400 mt-0.5">{d.detail}</p>}
+                                  </div>
+                                );
+                              })()}
                               <p className="text-xs text-muted-foreground font-mono truncate">
                                 ID: {form.id}
                       </p>
@@ -3397,6 +3450,12 @@ Form「{getReservationFormName(forms.find(f => f.id === deletingFormId), '')}」
             <DialogDescription>
               Google カレンダーとの連携を解除します。解除すると、予約フォームの空き状況の表示や、予約の Google カレンダーへの登録ができなくなります。
               元に戻すには、もう一度 Google アカウントで連携し直す必要があります。
+              {countFormsWithOwnCalendar(forms.map((f) => f.config)) > 0 && (
+                <span className="block mt-2 text-red-600 dark:text-red-400" data-slot="form-calendar-disconnect-note">
+                  マイカレンダーを設定している予約フォームが {countFormsWithOwnCalendar(forms.map((f) => f.config))} 件あります。
+                  別の Google アカウントで連携し直した場合は、各フォームの編集画面（基本情報）でマイカレンダーを選び直してください。選び直すまで、そのフォームは予約を受け付けられません。
+                </span>
+              )}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

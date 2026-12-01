@@ -3,6 +3,10 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
+  collectFormCalendarIds,
+  countFormsWithOwnCalendar,
+  describeFormCalendarStatus,
+  evaluateFormCalendarStatus,
   formAvailabilityCalendarIds,
   formEventCalendarId,
   recordedEventCalendarId,
@@ -117,5 +121,56 @@ describe('お客様のフォーム', () => {
     expect(html).toContain('(staffParam ? `&staff_id=${encodeURIComponent(staffParam)}` : \'\')');
     // カレンダーの ID はお客様のフォームに埋め込まない
     expect(html).not.toContain(on.calendar_id);
+  });
+});
+
+describe('連携の状態（フォーム一覧の表示）', () => {
+  it('ON にしていないフォーム・宿泊モードのフォームは何も出さない', () => {
+    expect(evaluateFormCalendarStatus(cfg(undefined), oauth, [])).toBeNull();
+    expect(evaluateFormCalendarStatus(cfg({ enabled: false, calendar_id: 'a@x' }), oauth, ['a@x'])).toBeNull();
+    expect(evaluateFormCalendarStatus(cfg(on, 'stay'), oauth, [on.calendar_id])).toBeNull();
+  });
+
+  it('連携中のアカウントにあれば ok、無ければ missing、確認できなければ unknown', () => {
+    const named = { ...on, calendar_name: '個室A' };
+    expect(evaluateFormCalendarStatus(cfg(named), oauth, [on.calendar_id, 'x'])).toEqual({ status: 'ok', name: '個室A' });
+    expect(evaluateFormCalendarStatus(cfg(named), oauth, ['x'])).toEqual({ status: 'missing', name: '個室A' });
+    expect(evaluateFormCalendarStatus(cfg(named), oauth, null)).toEqual({ status: 'unknown', name: '個室A' });
+  });
+
+  it('カレンダーを選んでいない / 店舗が Google アカウントを連携していない', () => {
+    expect(evaluateFormCalendarStatus(cfg({ enabled: true, calendar_id: '' }), oauth, [])?.status).toBe('not_selected');
+    expect(evaluateFormCalendarStatus(cfg(on), system, [on.calendar_id])?.status).toBe('store_not_connected');
+    expect(evaluateFormCalendarStatus(cfg(on), null, null)?.status).toBe('store_not_connected');
+  });
+
+  it('文言: 使えるときは灰色で名前、困るときは赤で理由', () => {
+    expect(describeFormCalendarStatus({ status: 'ok', name: '個室A' })).toEqual({ tone: 'info', text: '連携: 個室A' });
+    expect(describeFormCalendarStatus({ status: 'ok', name: '' }).text).toBe('連携: マイカレンダー');
+    const missing = describeFormCalendarStatus({ status: 'missing', name: '個室A' });
+    expect(missing.tone).toBe('warn');
+    expect(missing.text).toContain('見つかりません');
+    expect(missing.detail).toContain('予約を受け付けられません');
+    expect(describeFormCalendarStatus({ status: 'not_selected', name: '' }).tone).toBe('warn');
+    expect(describeFormCalendarStatus({ status: 'store_not_connected', name: '' }).tone).toBe('warn');
+    expect(describeFormCalendarStatus({ status: 'unknown', name: '個室A' }).tone).toBe('info');
+  });
+
+  it('マイカレンダーを設定しているフォームの数', () => {
+    expect(countFormsWithOwnCalendar([cfg(on), cfg(undefined), cfg({ enabled: false, calendar_id: 'a@x' }), cfg({ enabled: true, calendar_id: '' }), cfg(on, 'stay'), null])).toBe(1);
+  });
+});
+
+describe('カレンダータブで読むマイカレンダー', () => {
+  it('同じものは 1 回・店舗のカレンダーと同じものは除く', () => {
+    const b = { enabled: true, calendar_id: 'room-b@group.calendar.google.com' };
+    const same = { enabled: true, calendar_id: 'store@example.com' };
+    expect(collectFormCalendarIds([cfg(on), cfg(b), cfg(on), cfg(same), cfg(undefined)], oauth)).toEqual([on.calendar_id, b.calendar_id]);
+  });
+
+  it('Google アカウントを連携していない店舗では読まない。上限は 10 個', () => {
+    expect(collectFormCalendarIds([cfg(on)], system)).toEqual([]);
+    const many = Array.from({ length: 15 }, (_, i) => cfg({ enabled: true, calendar_id: 'c' + i + '@x' }));
+    expect(collectFormCalendarIds(many, oauth)).toHaveLength(10);
   });
 });

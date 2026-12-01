@@ -109,3 +109,86 @@ export function stripServerOnlyCustomerInfo<T extends Record<string, unknown>>(i
   }
   return info;
 }
+
+// ---- 管理画面: 連携の状態・カレンダータブ ----
+
+/**
+ * フォームのマイカレンダーの状態:
+ * ok = 使える / missing = 連携中の Google アカウントに見つからない（削除された・別のアカウントで連携し直した）/
+ * not_selected = ON だがカレンダーを選んでいない / store_not_connected = 店舗が Google アカウントを連携していない /
+ * unknown = 確認できなかった（Google に問い合わせられなかった）
+ */
+export type FormCalendarStatus = 'ok' | 'missing' | 'not_selected' | 'store_not_connected' | 'unknown';
+
+export interface FormCalendarStatusInfo {
+  status: FormCalendarStatus;
+  /** 選んだときのカレンダーの名前（無ければ空） */
+  name: string;
+}
+
+/**
+ * そのフォームのマイカレンダーの状態（ON にしていないフォーム・宿泊モードのフォームは null）。
+ * writableIds = 連携中の Google アカウントで書き込めるカレンダーの ID（取得できなかったときは null）
+ */
+export function evaluateFormCalendarStatus(
+  config: ConfigLike | null | undefined,
+  store: FormCalendarStore | null | undefined,
+  writableIds: string[] | null
+): FormCalendarStatusInfo | null {
+  if (config?.calendar_settings?.booking_mode === 'stay') return null;
+  const fc = sanitizeFormCalendar(config?.basic_info?.form_calendar);
+  if (!fc || !fc.enabled) return null;
+  const name = fc.calendar_name || '';
+  if (!store || store.google_calendar_source !== 'store_oauth') return { status: 'store_not_connected', name };
+  if (!fc.calendar_id) return { status: 'not_selected', name };
+  if (writableIds === null) return { status: 'unknown', name };
+  return { status: writableIds.includes(fc.calendar_id) ? 'ok' : 'missing', name };
+}
+
+/** フォーム一覧に出す文言。warn = 赤（予約の受付や予定の登録に影響する）/ info = 灰色 */
+export function describeFormCalendarStatus(info: FormCalendarStatusInfo): { tone: 'info' | 'warn'; text: string; detail?: string } {
+  const label = info.name || 'マイカレンダー';
+  switch (info.status) {
+    case 'ok':
+      return { tone: 'info', text: `連携: ${label}` };
+    case 'missing':
+      return {
+        tone: 'warn',
+        text: `連携しているマイカレンダーが見つかりません（${label}）`,
+        detail: 'このフォームは空き状況を確認できず、予約を受け付けられません。編集画面の基本情報でマイカレンダーを選び直して「更新」を押してください。',
+      };
+    case 'not_selected':
+      return { tone: 'warn', text: 'マイカレンダーが選ばれていません', detail: '選ぶまでは店舗のカレンダーを使います。' };
+    case 'store_not_connected':
+      return { tone: 'warn', text: 'マイカレンダーを使えません（Google アカウント未連携）', detail: '店舗が Google アカウントを連携するまでは、店舗のカレンダーを使います。' };
+    default:
+      return { tone: 'info', text: `連携: ${label}（確認できませんでした）` };
+  }
+}
+
+/** マイカレンダーを設定している（ON でカレンダーを選んでいる）フォームの数 */
+export function countFormsWithOwnCalendar(configs: Array<ConfigLike | null | undefined>): number {
+  return configs.filter((c) => {
+    const fc = sanitizeFormCalendar(c?.basic_info?.form_calendar);
+    return !!fc && fc.enabled && !!fc.calendar_id && c?.calendar_settings?.booking_mode !== 'stay';
+  }).length;
+}
+
+/** カレンダータブで予定を読むマイカレンダーの上限 */
+export const FORM_CALENDAR_MAX = 10;
+
+/**
+ * 店舗の予約フォームが使っているマイカレンダーの ID（同じものは 1 回・店舗のカレンダーと同じものは除く・上限まで）。
+ * カレンダータブの「予約以外の予定」を読むのに使う
+ */
+export function collectFormCalendarIds(configs: Array<ConfigLike | null | undefined>, store: FormCalendarStore | null | undefined): string[] {
+  const ids: string[] = [];
+  const storeCalendarId = store?.google_calendar_id || null;
+  for (const config of configs) {
+    const fc = resolveFormCalendar(config, store);
+    if (!fc || fc.calendarId === storeCalendarId || ids.includes(fc.calendarId)) continue;
+    ids.push(fc.calendarId);
+    if (ids.length >= FORM_CALENDAR_MAX) break;
+  }
+  return ids;
+}
