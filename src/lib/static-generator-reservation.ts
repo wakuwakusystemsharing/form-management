@@ -50,6 +50,8 @@ export class StaticReservationGenerator {
     const nameLabel = (config.calendar_settings?.customer_name_label || '').trim() || 'お名前';
     // config は immutable に扱うため、深くコピーして修正
     const safeConfig: FormConfig = JSON.parse(JSON.stringify(config));
+    // フォームごとのマイカレンダー（カレンダーの ID）はサーバーだけが使う。お客様のフォームには埋め込まない
+    if (safeConfig.basic_info) delete safeConfig.basic_info.form_calendar;
     const waitlistSettings = resolveWaitlistSettings(config.calendar_settings);
     const waitlistConfig = {
       enabled: !manualMode && !previewMode && isWaitlistActive(config),
@@ -2374,7 +2376,9 @@ class BookingForm {
         
         const url = \`\${window.location.origin}/api/stores/\${STORE_ID}/calendar/availability\` +
             \`?start=\${startTime.toISOString()}&end=\${endTime.toISOString()}\` +
-            (staffParam ? \`&staff_id=\${encodeURIComponent(staffParam)}&form_id=\${encodeURIComponent(FORM_ID || '')}\` : '') +
+            // form_id は常に送る（フォームごとのマイカレンダーを使うフォームは、サーバーがそのカレンダーの予定を返す）
+            (FORM_ID ? \`&form_id=\${encodeURIComponent(FORM_ID)}\` : '') +
+            (staffParam ? \`&staff_id=\${encodeURIComponent(staffParam)}\` : '') +
             (this.state.changeSource ? '&exclude_reservation=' + encodeURIComponent(this.state.changeSource.id) : '');
         
         // メニューごとの枠数: このフォームの予約の件数も一緒に取る（失敗しても止めない。null を返す）

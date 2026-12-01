@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { reservationEventCalendarId } from '@/lib/form-calendar';
 import { createAdminClient } from '@/lib/supabase';
 import { parseRichMenuPostback } from '@/lib/line-rich-menu';
 import { resolveRichMenuReply } from '@/lib/line-rich-menu-service';
@@ -498,7 +499,7 @@ async function handleLineWebhook(req: NextRequest): Promise<NextResponse> {
 
   const { data: store, error: storeError } = await (adminClient as any)
     .from('stores')
-    .select('id, name, line_channel_access_token, google_calendar_id, owner_email, phone')
+    .select('id, name, line_channel_access_token, google_calendar_id, google_calendar_source, owner_email, phone')
     .eq('id', storeId)
     .single();
 
@@ -994,8 +995,8 @@ async function handleLineWebhook(req: NextRequest): Promise<NextResponse> {
     }
 
     // スタッフ選択予約はスタッフのカレンダーから、それ以外は店舗カレンダーから削除
-    const cancelCalendarId = (target as { staff_calendar_id?: string | null }).staff_calendar_id
-      || store.google_calendar_id || null;
+    // （フォームごとのマイカレンダーに作った予定は、予約に記録したカレンダーから削除。src/lib/form-calendar.ts）
+    const cancelCalendarId = reservationEventCalendarId(target, store.google_calendar_id);
     if (cancelCalendarId) {
       try {
         const eventIdToDelete = (target as { google_calendar_event_id?: string | null })

@@ -301,6 +301,13 @@ export interface FormConfig {
     // LINE フォーム（form_type: 'line'）を公式 LINE（LINE アプリ内）以外のブラウザで開いたとき、
     // 案内画面を表示して予約を受け付けない（デフォルト true。web フォーム・プレビュー・店舗側手動予約では無効）
     line_only?: boolean;
+    // このフォームと連携するマイカレンダー（未設定 / OFF = 店舗のカレンダー。src/lib/form-calendar.ts）
+    form_calendar?: {
+      enabled: boolean;
+      calendar_id: string;
+      calendar_name?: string;
+      include_store_calendar?: boolean;  // 店舗のカレンダーの予定も空きの判定に数える
+    };
     // 「予約する」ボタンの文言（未設定 / 空は既定の「予約する」。店舗側手動予約フォームでは使わない）
     submit_button_label?: string;
     // 送信完了後（LINE メッセージ送信成功後）に表示するメッセージ（未設定 / 空は既定の「当日キャンセルは無いようにお願いいたします。」）

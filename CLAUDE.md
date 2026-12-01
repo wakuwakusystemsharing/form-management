@@ -933,6 +933,12 @@ export async function GET(req, { params }) {
 - `second_message: { enabled, text }` - LIFF 2 通目固定テキスト送信（公式 LINE 完全一致応答用）
 - `submit_button_label` - 「予約する」ボタンの文言（空 = 既定「予約する」。手動予約フォームは常に「予約を行う」）
 - `complete_message` - LINE メッセージ送信成功後（`liff.closeWindow()` 前）に `alert` で出す案内（空 = 既定「当日キャンセルは無いようにお願いいたします。」）
+- **`form_calendar: { enabled, calendar_id, calendar_name?, include_store_calendar? }` - このフォームと連携するマイカレンダー**（基本情報 → LINE LIFF ID の下の「このフォームと連携するマイカレンダーを選択」。`FormCalendarSettings.tsx`。運営のみ表示。純粋ロジック `src/lib/form-calendar.ts`）。既定（未設定 / OFF）は今までどおり店舗のカレンダー（`stores.google_calendar_id`）。ON にすると、店舗が連携している Google アカウントのマイカレンダー（`GET /api/stores/{storeId}/calendar/list`）から 1 つ選び、**そのフォームの予約の予定をそのカレンダーに作り、そのカレンダーの予定で空きを判定する**
+  - **空きの判定に店舗のカレンダーの予定も数えるかは、フォームごとに選ぶ**（`include_store_calendar`。既定 OFF = 選んだマイカレンダーだけ）。どのカレンダーを見るかは `formAvailabilityCalendarIds(config, store)`、予定を作る先は `formEventCalendarId(config, store)`。複数のカレンダーを見るときは予定を足し合わせて「同時刻に埋まるイベント数」と比べる
+  - **使えるのは `google_calendar_source = 'store_oauth'` の店舗だけ**（`resolveFormCalendar`。サービスアカウントのカレンダーの店舗では、設定があっても店舗のカレンダーのまま = ほかの店舗のカレンダーを読み書きできないようにするため）。宿泊モードでは使わない。**スタッフ選択でスタッフのカレンダーに入る予約は今までどおり**
+  - **予定を作ったカレンダーは予約に記録する**（`customer_info.event_calendar_id`。店舗のカレンダー以外に作ったときだけ。`POST /api/reservations` が予定の作成後に書く。フォームから届いた同名の値は `stripServerOnlyCustomerInfo` で捨てる）。変更・キャンセルは `reservationEventCalendarId(reservation, 店舗のカレンダー)` = スタッフのカレンダー → 記録したカレンダー → 店舗のカレンダー で予定を探す（`PATCH /api/reservations/{id}`・LINE Webhook のキャンセル・`applyReservationChange`）。**フォームの設定をあとで変えても、前の予約の予定は元のカレンダーに残り、移さない**
+  - 対応した所: 予約 API の空き再確認と予定の作成 / 空き状況 API（`calendar/availability`。**フォームは `form_id` を常に送る** = 設定を変えたら保存＆デプロイが必要。古い HTML は店舗のカレンダーの〇✕を見せるが、送信時のサーバーの確認は正しいカレンダーで行う）/ LINE の「予約を変更」・メニュー変更フォーム（`buildSlotContext`）/ 空き待ちの見回り（`evaluateWaitlistSlot`）/ 「1週間の空き状況」「キャンセルが出た時」の自動配信。**カレンダーの ID はお客様のフォームの HTML に埋め込まない**（生成時に `basic_info.form_calendar` を外す）
+  - **まだ見ていない所**: 管理画面の「カレンダー」タブの「予定あり」（店舗のカレンダーの予定だけ）・外部予約メール連携（店舗のカレンダーに作る）。「更新して他のフォームにも反映」では反映先のまま（`PRESERVED_BASIC_INFO_KEYS`）。DB の変更なし。Vitest: `form-calendar.test.ts`
 - `line_only`（デフォルト true）- LINE フォームを LINE アプリ以外のブラウザで開いたとき、`liff.isInClient()` で判定して案内画面を表示し予約を受け付けない。`web` フォーム・プレビュー（`generateHTML(..., 'preview')`）・店舗側手動予約（`'manual'`）では無効。SDK 未読込など判定不能時は制限しない
 
 **メニュー (`MenuItem` / `SubMenuItem` / `MenuOption`):**

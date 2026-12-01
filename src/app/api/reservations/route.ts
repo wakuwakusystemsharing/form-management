@@ -9,6 +9,7 @@ import { getAccessibleStoreIds, resolveStoreScope } from '@/lib/admin-store-scop
 import { createReservationEvent, getBusyCalendarsByEvents, countStoreCalendarEventsInSlot } from '@/lib/google-calendar';
 import { resolveMaxConcurrentEvents, resolveReservationSlotWindow } from '@/lib/staff-availability';
 import { checkMenuCapacity, collectMenuCapacities, reservationCapacityKeys } from '@/lib/menu-capacity';
+import { formAvailabilityCalendarIds, formEventCalendarId, stripServerOnlyCustomerInfo } from '@/lib/form-calendar';
 import { listMenuCapacityBookings } from '@/lib/menu-capacity-service';
 import { filterNoPreferenceStaffByRules } from '@/lib/staff-slot-rules';
 import { normalizeForm } from '@/lib/form-normalizer';
@@ -425,6 +426,10 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     const body = await request.json();
+    // 「予定を作ったカレンダー」はサーバーだけが記録する（フォームから届いた値は使わない）
+    if (body && body.customer_info && typeof body.customer_info === 'object' && !Array.isArray(body.customer_info)) {
+      body.customer_info = stripServerOnlyCustomerInfo(body.customer_info);
+    }
 
     // バリデーション
     if (!body.form_id || !body.store_id) {
@@ -1051,21 +1056,26 @@ export async function POST(request: Request) {
       if (!stayPrepared && bookingModeForCheck === 'calendar' && !staffCalendarIdForEvent && !ignoreTotalByMenuCapacity) {
         const { data: storeForCheck } = await (adminClient as any)
           .from('stores')
-          .select('google_calendar_id')
+          .select('google_calendar_id, google_calendar_source')
           .eq('id', body.store_id)
           .single();
-        const storeCalendarId: string | null = storeForCheck?.google_calendar_id || null;
+        // 空きを見るカレンダー: 店舗のカレンダー。フォームごとのマイカレンダーを使うフォームは、そのカレンダー
+        // （+ 設定によって店舗のカレンダー）。src/lib/form-calendar.ts
+        const checkCalendarIds = formAvailabilityCalendarIds(await getFormConfig(body.form_id), storeForCheck);
         const window = resolveReservationSlotWindow(
           body.reservation_date,
           body.reservation_time,
           customerInfo.total_duration,
           formCalendarSettings
         );
-        if (storeCalendarId && window) {
+        if (checkCalendarIds.length > 0 && window) {
           const maxConcurrent = resolveMaxConcurrentEvents(formCalendarSettings);
           let count: number;
           try {
-            count = await countStoreCalendarEventsInSlot(storeCalendarId, window.slotStart, window.slotEnd, body.store_id);
+            const counts = await Promise.all(
+              checkCalendarIds.map((calendarId) => countStoreCalendarEventsInSlot(calendarId, window.slotStart, window.slotEnd, body.store_id))
+            );
+            count = counts.reduce((sum, n) => sum + n, 0);
           } catch (checkError) {
             console.error('[API] store calendar availability check error:', checkError);
             return NextResponse.json(
@@ -1224,12 +1234,14 @@ export async function POST(request: Request) {
     } else try {
       const { data: storeData, error: storeError } = await (adminClient as any)
         .from('stores')
-        .select('google_calendar_id')
+        .select('google_calendar_id, google_calendar_source')
         .eq('id', body.store_id)
         .single();
 
-      // スタッフ選択時はスタッフのカレンダーへ、それ以外は従来どおり店舗カレンダーへ
-      const targetCalendarId = staffCalendarIdForEvent || storeData?.google_calendar_id || null;
+      // スタッフ選択時はスタッフのカレンダーへ、それ以外は店舗カレンダーへ
+      // （フォームごとのマイカレンダーを使うフォームは、そのカレンダーへ。src/lib/form-calendar.ts）
+      const formCalendarIdForEvent = staffCalendarIdForEvent ? null : formEventCalendarId(await getFormConfig(body.form_id), storeData);
+      const targetCalendarId = staffCalendarIdForEvent || formCalendarIdForEvent || null;
       if (storeError) {
         console.error('[API] Store calendar lookup error:', storeError);
       } else if (targetCalendarId) {
@@ -1288,9 +1300,15 @@ export async function POST(request: Request) {
           body.store_id
         );
         if (eventId) {
+          // 店舗のカレンダー以外（フォームごとのマイカレンダー）に作ったときは、そのカレンダーを予約に記録する。
+          // フォームの設定をあとで変えても、この予約の変更・キャンセルは予定を作ったカレンダーに対して行う
+          const recordCalendar = !staffCalendarIdForEvent && targetCalendarId !== (storeData?.google_calendar_id || null);
           await (adminClient as any)
             .from('reservations')
-            .update({ google_calendar_event_id: eventId })
+            .update({
+              google_calendar_event_id: eventId,
+              ...(recordCalendar ? { customer_info: { ...((reservation.customer_info && typeof reservation.customer_info === 'object') ? reservation.customer_info : customerInfo), event_calendar_id: targetCalendarId } } : {}),
+            })
             .eq('id', reservation.id);
         }
       }

@@ -8,6 +8,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 
 import { getReservationFormName } from '@/lib/form-display-name';
+import FormCalendarSettings from './FormCalendarSettings';
 interface BasicInfoEditorProps {
   form: Form;
   onUpdate: (form: Form) => void;
@@ -130,6 +131,11 @@ const BasicInfoEditor: React.FC<BasicInfoEditorProps> = ({
           </div>
 
         </>
+      )}
+
+      {/* このフォームと連携するマイカレンダー（運営のみ。LINE / Web どちらのフォームでも使える） */}
+      {userRole === 'service_admin' && (
+        <FormCalendarSettings form={form} onUpdate={onUpdate} theme={theme} />
       )}
 
       <div className="space-y-2">
