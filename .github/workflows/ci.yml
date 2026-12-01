@@ -29,9 +29,14 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Run ESLint
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
         run: pnpm lint
 
       - name: Run Type Check
+        env:
+          # 型チェックが Node.js の既定のメモリ上限（約 2GB）を超えて落ちることがあるため、4GB まで使えるようにする
+          NODE_OPTIONS: --max-old-space-size=4096
         run: pnpm type-check
 
   build:
