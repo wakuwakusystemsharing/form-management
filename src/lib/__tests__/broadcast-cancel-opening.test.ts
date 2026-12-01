@@ -262,8 +262,9 @@ describe('キャンセル時の実行（local）', () => {
     expect(payload).toContain('空きが出ました');
     expect(payload).toContain('11/25（水）14:00');
     expect(payload).toContain('A店');
-    // ボタンは計測リンク（タップ数を数える）。本来のリンク先は予約フォーム
-    expect(Object.values(b.links)).toContain('https://liff.line.me/1234567890-abcdefgh');
+    // ボタンは予約フォーム（LIFF）へ直接（計測リンクを経由すると予約内容をトークに送れない）
+    expect(payload).toContain('https://liff.line.me/1234567890-abcdefgh');
+    expect(b.links).toEqual({});
     const { recipients } = await repo.listBroadcastRecipients(b.id);
     expect(recipients.map((r) => r.display_name).sort()).toEqual(['佐藤', '鈴木']);
   });

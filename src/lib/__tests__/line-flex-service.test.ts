@@ -13,7 +13,7 @@ describe('prepareLineFlexMessage（保存時の検証と送信用 payload の生
         template: 'booking_card',
         alt_text: 'ご予約はこちら',
         keywords: ['メニュー', ' メニュー', 'Menu'],
-        data: { title: 'タイトル', text: '本文', buttons: [{ key: '1', label: '予約', url: 'https://liff.line.me/1-a' }, { key: '2', label: '電話', url: 'tel:03' }] },
+        data: { title: 'タイトル', text: '本文', buttons: [{ key: '1', label: '予約', url: 'https://liff.line.me/1-a' }, { key: '2', label: 'サイト', url: 'https://example.com/site' }, { key: '3', label: '電話', url: 'tel:03' }] },
       },
       origin,
       null
@@ -23,12 +23,14 @@ describe('prepareLineFlexMessage（保存時の検証と送信用 payload の生
     expect(r.value.id).toBe('abcdefghij12');
     expect(r.value.name).toBe('予約カード');
     expect(r.value.keywords).toEqual(['メニュー', 'Menu']);
-    expect(r.value.links).toEqual({ '1': 'https://liff.line.me/1-a' });
+    // LIFF の URL は計測リンクにしない（経由すると予約内容をトークに送れない）
+    expect(r.value.links).toEqual({ '1': 'https://example.com/site' });
     const payload = r.value.payload as { type: string; altText: string; contents: { footer: { contents: Array<{ action: { uri: string } }> } } };
     expect(payload.type).toBe('flex');
     expect(payload.altText).toBe('ご予約はこちら');
-    expect(payload.contents.footer.contents[0].action.uri).toBe('https://app.example.com/go/abcdefghij12/1');
-    expect(payload.contents.footer.contents[1].action.uri).toBe('tel:03');
+    expect(payload.contents.footer.contents[0].action.uri).toBe('https://liff.line.me/1-a');
+    expect(payload.contents.footer.contents[1].action.uri).toBe('https://app.example.com/go/abcdefghij12/1');
+    expect(payload.contents.footer.contents[2].action.uri).toBe('tel:03');
     expect(r.value.track_taps).toBe(true);
     expect(r.value.enabled).toBe(true);
   });
@@ -82,7 +84,7 @@ describe('prepareLineFlexMessage（追加のメッセージ = items → payloads
     name: 'n',
     template: 'booking_card' as const,
     alt_text: 'alt',
-    data: { title: 't', text: 'b', buttons: [{ key: '1', label: '予約', url: 'https://liff.line.me/1-a' }] },
+    data: { title: 't', text: 'b', buttons: [{ key: '1', label: '予約', url: 'https://example.com/book' }] },
   };
   const otherRow = {
     id: 'otherotherot', store_id: 'st0001', name: '他', template: 'custom' as const, data: {}, flex_override: null, alt_text: 'o', keywords: [],
@@ -119,7 +121,7 @@ describe('prepareLineFlexMessage（追加のメッセージ = items → payloads
     if (!r.ok) return;
     expect(r.value.payloads?.map((p) => p.type)).toEqual(['text', 'flex', 'flex', 'flex']);
     expect(r.value.payloads?.[2]).toEqual(otherRow.payload);
-    expect(r.value.links).toEqual({ '1': 'https://liff.line.me/1-a', '2': 'https://example.com/x' });
+    expect(r.value.links).toEqual({ '1': 'https://example.com/book', '2': 'https://example.com/x' });
   });
 
   it('参照先が無い・自分自身・空のテキストは 400', () => {
