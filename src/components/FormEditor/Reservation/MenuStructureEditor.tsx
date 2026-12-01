@@ -14,6 +14,8 @@ import TagInput from '@/components/customers/TagInput';
 import StaffScheduleEditor from './StaffScheduleEditor';
 import CategoryContentBlocksEditor from './CategoryContentBlocksEditor';
 import SubOptionsEditor from './SubOptionsEditor';
+import MenuCapacityEditor, { toMenuCapacityValue, type MenuCapacityValue } from './MenuCapacityEditor';
+import { menuCapacityFieldsToSave } from '@/lib/menu-capacity';
 import PriceRangeFields from './PriceRangeFields';
 import { itemPriceText, normalizePriceLabel, sanitizePriceMax } from '@/lib/price-range';
 import { subOptionsFieldsToSave, toSubOptionsEditorValue, type SubOptionsEditorValue } from '@/lib/sub-options';
@@ -864,6 +866,8 @@ const MenuOptionModal: React.FC<MenuOptionModalProps> = ({
   const [timeWindowEnabled, setTimeWindowEnabled] = useState(false);
   const [timeWindowStart, setTimeWindowStart] = useState('09:00');
   const [timeWindowEnd, setTimeWindowEnd] = useState('18:00');
+  // 同時刻に予約できる枠数（src/lib/menu-capacity.ts）
+  const [capacity, setCapacity] = useState<MenuCapacityValue>(toMenuCapacityValue(null));
   const [additionalQuestions, setAdditionalQuestions] = useState<AdditionalQuestion[]>([]);
   const [extraMessage, setExtraMessage] = useState<OptionExtraMessage | undefined>(undefined);
   // オプションのオプション（このオプションを選んだときに、さらに選べる項目）
@@ -871,6 +875,7 @@ const MenuOptionModal: React.FC<MenuOptionModalProps> = ({
 
   React.useEffect(() => {
     setSubOptions(toSubOptionsEditorValue(option));
+    setCapacity(toMenuCapacityValue(option));
     if (option) {
       setName(option.name);
       setPrice(formatPrice(option.price.toString()));
@@ -923,6 +928,7 @@ const MenuOptionModal: React.FC<MenuOptionModalProps> = ({
       time_window_end: timeWindowEnabled ? timeWindowEnd : undefined,
       additional_questions: additionalQuestions.length > 0 ? additionalQuestions : undefined,
       extra_message: extraMessage,
+      ...menuCapacityFieldsToSave(capacity, false),
       ...subOptionsFieldsToSave(subOptions)
     };
     onSave(newOption);
@@ -1112,6 +1118,9 @@ const MenuOptionModal: React.FC<MenuOptionModalProps> = ({
               )}
             </div>
 
+            {/* このオプションの枠数設定 */}
+            <MenuCapacityEditor value={capacity} onChange={setCapacity} kind="option" theme={theme} />
+
             {/* オプションのオプション（このオプションを選んだときに、さらに選べる項目） */}
             <SubOptionsEditor value={subOptions} onChange={setSubOptions} theme={theme} />
 
@@ -1185,11 +1194,14 @@ const MenuItemModal: React.FC<MenuItemModalProps> = ({
   const [timeWindowEnabled, setTimeWindowEnabled] = useState(false);
   const [timeWindowStart, setTimeWindowStart] = useState('09:00');
   const [timeWindowEnd, setTimeWindowEnd] = useState('18:00');
+  // 同時刻に予約できる枠数（src/lib/menu-capacity.ts）
+  const [capacity, setCapacity] = useState<MenuCapacityValue>(toMenuCapacityValue(null));
   const [additionalQuestions, setAdditionalQuestions] = useState<AdditionalQuestion[]>([]);
   const [extraMessage, setExtraMessage] = useState<OptionExtraMessage | undefined>(undefined);
 
   React.useEffect(() => {
     if (isOpen) {
+      setCapacity(toMenuCapacityValue(menuItem));
       if (menuItem) {
         setName(menuItem.name || '');
         setPrice(menuItem.price ? formatPrice(menuItem.price.toString()) : '');
@@ -1264,6 +1276,7 @@ const MenuItemModal: React.FC<MenuItemModalProps> = ({
       time_window_end: timeWindowEnabled ? timeWindowEnd : undefined,
       additional_questions: additionalQuestions.length > 0 ? additionalQuestions : undefined,
       extra_message: extraMessage,
+      ...menuCapacityFieldsToSave(capacity, !asCategoryOption),
       ...(asCategoryOption ? subOptionsFieldsToSave(subOptions) : {})
     };
     onSave(newMenuItem);
@@ -1702,6 +1715,10 @@ const MenuItemModal: React.FC<MenuItemModalProps> = ({
                 </div>
               )}
             </div>
+
+            {/* このメニュー（カテゴリー共通オプション）の枠数設定 */}
+            <MenuCapacityEditor value={capacity} onChange={setCapacity} kind={asCategoryOption ? 'option' : 'menu'} theme={theme} />
+
               {/* オプション設定 */}
               {!hasSubmenu && (
               <div className="space-y-4">

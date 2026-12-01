@@ -8,6 +8,8 @@ import { fetchAllRows } from '@/lib/supabase-fetch-all';
 import { getAccessibleStoreIds, resolveStoreScope } from '@/lib/admin-store-scope';
 import { createReservationEvent, getBusyCalendarsByEvents, countStoreCalendarEventsInSlot } from '@/lib/google-calendar';
 import { resolveMaxConcurrentEvents, resolveReservationSlotWindow } from '@/lib/staff-availability';
+import { checkMenuCapacity, collectMenuCapacities, reservationCapacityKeys } from '@/lib/menu-capacity';
+import { listMenuCapacityBookings } from '@/lib/menu-capacity-service';
 import { filterNoPreferenceStaffByRules } from '@/lib/staff-slot-rules';
 import { normalizeForm } from '@/lib/form-normalizer';
 import { sendReservationEmails } from '@/lib/reservation-email';
@@ -999,7 +1001,54 @@ export async function POST(request: Request) {
     {
       const bookingModeForCheck = body.booking_mode || customerInfo.booking_mode
         || formCalendarSettings?.booking_mode || 'calendar';
-      if (!stayPrepared && bookingModeForCheck === 'calendar' && !staffCalendarIdForEvent) {
+
+      // メニュー / オプションごとの枠数（src/lib/menu-capacity.ts）。同じフォームの予約のうち、同じ項目を選んだものが
+      // その時間に枠数ぶん入っていれば 409。「このメニューの枠数だけで決める」のメニューだけを選んだ予約は、
+      // 下の全体の枠数（同時刻に埋まるイベント数）の確認を飛ばす
+      let ignoreTotalByMenuCapacity = false;
+      if (!stayPrepared && bookingModeForCheck === 'calendar') {
+        const capacityKeys = reservationCapacityKeys(body);
+        const capacityMap = capacityKeys.length > 0 ? collectMenuCapacities(await getFormConfig(body.form_id)) : {};
+        const capacityWindow = resolveReservationSlotWindow(
+          body.reservation_date,
+          String(body.reservation_time || '').slice(0, 5),
+          customerInfo.total_duration,
+          formCalendarSettings
+        );
+        if (capacityWindow && capacityKeys.some((k) => !!capacityMap[k])) {
+          let capacityBookings;
+          try {
+            capacityBookings = await listMenuCapacityBookings({
+              storeId: body.store_id,
+              formId: body.form_id,
+              map: capacityMap,
+              calendarSettings: formCalendarSettings,
+              fromDate: new Date(capacityWindow.slotStart.getTime() + 8 * 60 * 60 * 1000 - 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
+              toDate: new Date(capacityWindow.slotEnd.getTime() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10),
+            });
+          } catch (capacityError) {
+            console.error('[API] menu capacity check error:', capacityError);
+            return NextResponse.json(
+              { error: '空き状況を確認できませんでした。しばらく時間をおいてからもう一度お試しください。', code: 'slot_taken' },
+              { status: 409 }
+            );
+          }
+          const capacityResult = checkMenuCapacity(
+            capacityMap, capacityKeys, capacityBookings,
+            capacityWindow.slotStart.getTime(), capacityWindow.slotEnd.getTime()
+          );
+          if (capacityResult.full) {
+            console.warn('[API] slot taken (menu capacity):', { storeId: body.store_id, date: body.reservation_date, time: body.reservation_time, key: capacityResult.fullKey });
+            return NextResponse.json(
+              { error: '申し訳ありません。選択されたメニューは、この日時の予約枠が埋まってしまいました。別の日時をお選びください。', code: 'slot_taken' },
+              { status: 409 }
+            );
+          }
+          ignoreTotalByMenuCapacity = capacityResult.ignoreTotal;
+        }
+      }
+
+      if (!stayPrepared && bookingModeForCheck === 'calendar' && !staffCalendarIdForEvent && !ignoreTotalByMenuCapacity) {
         const { data: storeForCheck } = await (adminClient as any)
           .from('stores')
           .select('google_calendar_id')
