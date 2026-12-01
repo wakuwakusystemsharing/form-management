@@ -10,6 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { getReservationFormName } from '@/lib/form-display-name';
 import FormCalendarSettings from './FormCalendarSettings';
 import FormDesignPicker from './FormDesignPicker';
+import { getFormDesign, resolveFormDesign } from '@/lib/form-designs';
 interface BasicInfoEditorProps {
   form: Form;
   onUpdate: (form: Form) => void;
@@ -144,6 +145,17 @@ const BasicInfoEditor: React.FC<BasicInfoEditorProps> = ({
 
       <div className="space-y-2">
         <Label htmlFor="theme_color">テーマカラー</Label>
+        {/* 色が決まっているデザインで「テーマカラーを使う」が OFF のときは、ここを変えても見た目は変わらない */}
+        {(() => {
+          const design = resolveFormDesign(form.config);
+          const def = getFormDesign(design.id);
+          if (!def.ownColors || design.use_theme_color === true) return null;
+          return (
+            <p className="text-xs text-amber-700 dark:text-amber-400" data-slot="theme-color-unused">
+              いまのデザイン（{def.name}）は、デザインの色で表示します。テーマカラーは使われません。使うときは、上の「テーマカラーを使う」にチェックを入れてください。
+            </p>
+          );
+        })()}
         <div className="flex items-center space-x-3">
           <Input
             id="theme_color"
