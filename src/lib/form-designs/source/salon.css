@@ -1,0 +1,287 @@
+/* ==========================================================================
+   テーマ A: 高級サロン風
+   polish.css の「後ろ」に置く。生成り＋ブラウン＋ゴールド、明朝の見出し、
+   細い線、ゆったりした余白、弾まない静かな動き。
+   ========================================================================== */
+:root {
+    --primary-color: #5c4a3a;
+    --accent-color: #b3945f;
+    --bg-color: #f3eee6;
+    --text-color: #3a322b;
+    --required-bg: #a4573f;
+    --pl-navy: #3a322b;
+    --pl-line: #e9e1d4;
+    --pl-line-strong: #d8ccb9;
+    --pl-surface: #fbf8f3;
+    --pl-r-sm: 2px;
+    --pl-r: 3px;
+    --pl-r-lg: 4px;
+    --pl-shadow-sm: none;
+    --pl-shadow: 0 20px 50px rgba(74, 56, 36, 0.1);
+    --pl-glow: rgba(74, 56, 36, 0.18);
+    /* 弾まない */
+    --pl-bounce: 0;
+    --pl-spring: cubic-bezier(0.22, 1, 0.36, 1);
+    --pl-pop: cubic-bezier(0.22, 1, 0.36, 1);
+    --pl-spring-dur: 0.6s;
+    --pl-pop-dur: 0.6s;
+    --pl-serif: 'Shippori Mincho', 'Hiragino Mincho ProN', 'Yu Mincho', serif;
+    --pl-latin: 'Cormorant Garamond', 'Shippori Mincho', serif;
+}
+body { letter-spacing: 0.04em; }
+
+/* ヘッダー: 塗りをやめ、生成りの地に明朝のタイトルと細い金の罫 */
+.form-header {
+    background: #fffdf9 !important;
+    color: var(--pl-navy);
+    padding: 44px 20px 34px;
+    border-bottom: 1px solid var(--pl-line);
+}
+.form-header::before {
+    content: "RESERVATION";
+    position: static;
+    display: block;
+    background: none;
+    opacity: 1;
+    margin-bottom: 14px;
+    font-family: var(--pl-latin);
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.42em;
+    text-indent: 0.42em;
+    color: var(--accent-color);
+}
+.form-header h1 { font-family: var(--pl-serif); font-weight: 600; font-size: 23px; letter-spacing: 0.2em; text-indent: 0.2em; }
+.form-header h1::after { content: ""; display: block; width: 36px; height: 1px; margin: 18px auto 14px; background: var(--accent-color); }
+.form-header p { font-size: 12px; letter-spacing: 0.2em; color: #8a7d6e; opacity: 1; }
+.form-content { background: #fffdf9; padding: 30px 28px 34px; }
+
+/* 見出し: バーをやめ、明朝＋下に細い線 */
+.field { margin-bottom: 34px; }
+.field-label,
+.summary-title {
+    padding: 0 0 10px;
+    margin-bottom: 16px;
+    border-bottom: 1px solid var(--pl-line-strong);
+    font-family: var(--pl-serif);
+    font-weight: 600;
+    font-size: 16px;
+    letter-spacing: 0.14em;
+}
+.field-label::before,
+.summary-title::before { display: none; }
+.field-label .required {
+    background: transparent;
+    color: var(--required-bg);
+    border: 1px solid currentColor;
+    border-radius: 0;
+    padding: 1px 7px;
+}
+.field-label .required::before { font-family: 'Noto Sans JP', sans-serif; font-weight: 500; font-size: 10px; letter-spacing: 0.14em; }
+
+/* 入力欄: 下線だけ */
+.input {
+    border: 0;
+    border-bottom: 1px solid var(--pl-line-strong);
+    border-radius: 0;
+    background-color: transparent;
+    padding: 12px 2px;
+}
+.input:focus { background-color: transparent; border-color: var(--primary-color); box-shadow: 0 1px 0 0 var(--primary-color); }
+.field.pl-ok .input:focus,
+.field.pl-ng .input:focus { box-shadow: none; }
+textarea.input { border: 1px solid var(--pl-line-strong); padding: 12px; }
+textarea.input:focus { box-shadow: 0 0 0 1px var(--primary-color); }
+
+.notice-banner { background: #fbf3ee; border-color: #ecd8cc; color: #8a4a36; }
+.notice-banner::before { color: #a4573f; }
+.notice-link-button { border-width: 1px; color: var(--primary-color); font-weight: 500; letter-spacing: 0.12em; }
+
+/* ステップ: 小さな点と明朝のラベル */
+.pl-steps { background: rgba(255, 253, 249, 0.92); margin: -30px -28px 30px; padding: 16px 28px 12px; }
+.pl-step { font-family: var(--pl-serif); font-size: 11px; letter-spacing: 0.1em; gap: 9px; color: #b0a595; }
+.pl-step-dot { width: 9px; height: 9px; margin-top: 4px; border-width: 1px; font-size: 0; background: #fffdf9; }
+.pl-step-dot svg { display: none; }
+.pl-step + .pl-step::before,
+.pl-step + .pl-step::after { top: 8px; height: 1px; right: calc(50% + 10px); width: calc(100% - 20px); }
+.pl-step.is-current .pl-step-dot { box-shadow: 0 0 0 4px rgba(179, 148, 95, 0.25); border-color: var(--accent-color); transform: none; }
+.pl-step.is-done .pl-step-dot { background: var(--primary-color); border-color: var(--primary-color); }
+.pl-step.is-done { color: var(--primary-color); }
+.pl-step + .pl-step::after { background: var(--accent-color); }
+
+/* カテゴリー・メニュー: 細い線、選択時は濃いブラウン */
+.category-header { border-width: 1px !important; padding: 17px 16px !important; font-family: var(--pl-serif); letter-spacing: 0.1em; }
+.category-header + .category-section { border-width: 1px; background: var(--pl-surface); padding: 14px; }
+.menu-item,
+.submenu-item,
+.menu-option-item,
+.category-option-item,
+.choice-button,
+.choice-label { border-width: 1px !important; }
+.menu-item,
+.submenu-item,
+.menu-option-item,
+.category-option-item { padding: 15px 16px !important; }
+.menu-item .menu-item-name { font-weight: 500; letter-spacing: 0.06em; }
+.menu-item .menu-item-price,
+.submenu-item .menu-item-price { font-family: var(--pl-latin); font-size: 17px; }
+.choice-button.selected::after,
+.choice-label.selected::after,
+.menu-item.selected::after,
+.submenu-item.selected::after {
+    background-color: transparent;
+    border: 1px solid rgba(255, 255, 255, 0.5);
+    border-radius: 0;
+    font-weight: 500;
+    letter-spacing: 0.2em;
+}
+
+/* カレンダー */
+.calendar-container { border-width: 1px; }
+.calendar-header-bar { background: var(--pl-surface); border-bottom: 1px solid var(--pl-line); padding: 18px 12px; }
+.calendar-header-bar .current-month { color: var(--pl-navy) !important; font-family: var(--pl-latin), var(--pl-serif); font-size: 22px; font-weight: 600; letter-spacing: 0.2em; }
+.month-button,
+.week-button { border-width: 1px !important; border-radius: 2px !important; font-weight: 500 !important; letter-spacing: 0.08em; }
+#calendar-table td.calendar-cell:not(.unavailable):not(.selected) { color: var(--accent-color) !important; }
+#calendar-table td.calendar-cell { font-weight: 500 !important; }
+#calendar-table td.calendar-cell.unavailable { background-color: #f6f2ec !important; color: #cfc6b8 !important; }
+.marker-ng { background-color: #f6f2ec; color: #c2b8a8; }
+#calendar-table th:first-child,
+#calendar-table td:first-child { font-family: var(--pl-latin); font-size: 13px !important; }
+
+/* ご予約内容・ボタン */
+.summary-box { background: var(--pl-surface); border-width: 1px; padding: 22px 20px 14px; }
+.summary-title { border-bottom-style: solid; border-bottom-width: 1px; margin-bottom: 8px; }
+.summary-box::before,
+.summary-box::after { display: none; }
+.summary-edit-button { border-radius: 0; border-width: 1px; font-weight: 500; letter-spacing: 0.12em; }
+.submit-button {
+    border-radius: 2px;
+    padding: 20px;
+    font-family: var(--pl-serif);
+    font-weight: 600;
+    font-size: 16px;
+    letter-spacing: 0.4em;
+    text-indent: 0.4em;
+    box-shadow: none;
+}
+.submit-button:not(:disabled):active { box-shadow: none; }
+.side-nav { box-shadow: 0 8px 20px var(--pl-glow); }
+.pl-success-mark { background: var(--primary-color); box-shadow: none; }
+.success.pl-success h3 { font-family: var(--pl-serif); letter-spacing: 0.16em; }
+
+@media (max-width: 600px) {
+    .form-content { padding: 26px 20px 30px; }
+    .pl-steps { margin: -26px -20px 28px; padding: 15px 20px 11px; }
+    .field-label { padding: 0 0 10px; }
+}
+
+/* 欧文書体の数字を、日本語と高さがそろう字形にする */
+.calendar-header-bar .current-month,
+#calendar-table th:first-child,
+#calendar-table td:first-child,
+.menu-item-price { font-variant-numeric: lining-nums; }
+.input::placeholder { color: var(--pl-faint); }
+
+/* ##########################################################################
+   第2版: 「改善分析.md」の A-1 〜 A-8
+   ########################################################################## */
+:root {
+    --pl-muted: #7a6e5f;
+    --pl-faint: #7d7262;
+    --pl-gold-ink: #8a6d3b;              /* 白地でも読める濃さの金 */
+    /* A-1: 選択中は塗らない。生成りの地＋ブラウンの細枠＋金のチェック */
+    --pl-select-bg: #f6efe3;
+    --pl-select-ink: var(--pl-navy);
+    --pl-required-bg: transparent;
+    --pl-required-ink: var(--required-bg);
+}
+.form-header { background: #fffdf9 !important; padding: 40px 20px 30px; }
+.form-header p { color: var(--pl-muted); }
+
+/* A-1: 選択中 */
+.choice-button.selected,
+.choice-label.selected,
+.menu-item.selected,
+.submenu-item.selected,
+.menu-option-item.pl-opt-on,
+.category-option-item.pl-opt-on { box-shadow: inset 0 0 0 1px var(--primary-color) !important; }
+.menu-item.selected::before,
+.submenu-item.selected::before { content: none; }
+.menu-item.selected,
+.submenu-item.selected { flex-wrap: nowrap; }
+.choice-button.selected::after,
+.choice-label.selected::after,
+.menu-item.selected::after,
+.submenu-item.selected::after {
+    content: "✓";
+    order: 6;
+    flex: 0 0 auto;
+    margin: 0 0 0 14px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--pl-gold-ink);
+    font-size: 17px;
+    font-weight: 600;
+    letter-spacing: 0;
+    line-height: 1;
+}
+.choice-button.selected::after,
+.choice-label.selected::after { margin: 6px auto 0; }
+.menu-option-item::before,
+.category-option-item::before { border-radius: 2px; border-width: 1px; border-color: var(--pl-line-strong); color: var(--pl-gold-ink); }
+.menu-option-item.pl-opt-on::before,
+.category-option-item.pl-opt-on::before { border-color: var(--primary-color); }
+.category-header.open { background: var(--pl-select-bg) !important; }
+.menu-item.has-submenu.selected { background-color: #fffdf9 !important; box-shadow: none !important; }
+.menu-item.has-submenu.selected .menu-item-info .menu-item-desc { color: var(--pl-gold-ink) !important; }
+
+/* A-2: 入力欄は「欄」と分かるように、ごく薄い地と細い枠を付ける */
+.input {
+    border: 1px solid var(--pl-line-strong);
+    border-radius: var(--pl-r);
+    background-color: var(--pl-surface);
+    padding: 14px 14px;
+    min-height: 50px;
+}
+.input:focus { background-color: #fff; border-color: var(--primary-color); box-shadow: 0 0 0 1px var(--primary-color); }
+.input:not(:placeholder-shown) { background-color: #fffdf9; }
+
+/* A-3: ステップ表示を読める大きさ・濃さに */
+.pl-step { font-size: 12px; color: var(--pl-faint); gap: 8px; }
+.pl-step-dot { width: 11px; height: 11px; margin-top: 5px; border-color: #b9ab94; }
+.pl-step + .pl-step::before,
+.pl-step + .pl-step::after { top: 10px; right: calc(50% + 11px); width: calc(100% - 22px); }
+.pl-step.is-done { color: var(--pl-navy); }
+.pl-step.is-current { color: var(--pl-navy); }
+
+/* A-4: 「予約できる」の 〇 は読めるブラウンに。金は選んだ枠の縁取りに使う */
+#calendar-table td.calendar-cell:not(.unavailable):not(.selected):not(.few):not(.waitlist-mine) { color: var(--primary-color) !important; }
+#calendar-table td.calendar-cell.selected { box-shadow: inset 0 0 0 2px var(--accent-color); }
+#calendar-table td.calendar-cell.unavailable { color: #a89c8a !important; }
+.marker-ok { border-color: var(--primary-color); }
+.marker-ok::after { color: var(--primary-color); }
+.marker-ng { color: #9a8e7c; }
+#calendar-table thead th.pl-sat { color: #3d5a8a !important; }
+#calendar-table thead th.pl-sun { color: #a4573f !important; }
+
+/* A-5: 温かい色の中に残っていた青みのグレーをなくす */
+.t-icon { color: var(--pl-gold-ink); }
+#treatment-text { border-top-color: var(--accent-color); }
+.pl-todo-chip { border-width: 1px; border-radius: 2px; color: var(--primary-color); }
+.pl-todo.is-done .pl-todo-lead { color: var(--pl-gold-ink); }
+.pl-booked { border-width: 1px; background: var(--pl-surface); }
+
+/* A-6: カテゴリー見出しは中のメニュー名と同じゴシックにそろえる（明朝は項目の見出しだけ） */
+.category-header { font-family: inherit; letter-spacing: 0.06em; }
+
+/* A-7: 「タップで開く」は欧文の小さな文字に */
+.category-header::after { content: "OPEN"; font-family: var(--pl-latin); font-size: 12px; font-weight: 600; letter-spacing: 0.22em; opacity: 1; color: var(--pl-gold-ink); }
+.category-header.open::after { content: "CLOSE"; }
+
+/* A-8: 追従ナビは白地＋細枠に */
+.side-nav { background: #fffdf9; border: 1px solid var(--primary-color); box-shadow: 0 6px 16px rgba(74, 56, 36, 0.12); }
+.side-nav a { color: var(--primary-color); }
+
+.pl-success-mark { background: var(--primary-color); }

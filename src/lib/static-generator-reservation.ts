@@ -4,6 +4,7 @@
  */
 
 import { computeAccentColor, hexToRgb } from './color-utils';
+import { renderFormDesign } from './form-designs';
 import { ADDRESS_CSS, ADDRESS_RUNTIME_JS, renderAddressFieldHtml } from './address-field-runtime-js';
 import { BIRTHDAY_CSS, BIRTHDAY_RUNTIME_JS, HOLIDAY_RUNTIME_JS, MD_TIME_SELECT_DISABLED_CSS, MULTIPLE_DATES_RUNTIME_JS, renderBirthdayFieldHtml } from './multiple-dates-runtime-js';
 import { SEARCHABLE_SELECT_CSS, SEARCHABLE_SELECT_RUNTIME_JS, renderSearchableSelectHtml } from './searchable-select-runtime-js';
@@ -52,6 +53,8 @@ export class StaticReservationGenerator {
     const safeConfig: FormConfig = JSON.parse(JSON.stringify(config));
     // フォームごとのマイカレンダー（カレンダーの ID）はサーバーだけが使う。お客様のフォームには埋め込まない
     if (safeConfig.basic_info) delete safeConfig.basic_info.form_calendar;
+    // フォームのデザイン（既定以外は、標準の <style> / <script> の後ろに層を足す。src/lib/form-designs.ts）
+    const formDesign = renderFormDesign(safeConfig, { manual: manualMode });
     const waitlistSettings = resolveWaitlistSettings(config.calendar_settings);
     const waitlistConfig = {
       enabled: !manualMode && !previewMode && isWaitlistActive(config),
@@ -192,7 +195,7 @@ export class StaticReservationGenerator {
     ${manualMode ? '<!-- 手動モード: LIFF は使用しない -->' : '<script src="https://static.line-scdn.net/liff/edge/2.1/sdk.js"></script>'}
     <style>${this.generateCSS(safeConfig)}
 ${this.generateDesignOverridesCSS(safeConfig)}</style>
-</head>
+${formDesign.head}</head>
 <body>
     ${safeConfig.ui_settings?.show_side_nav === false ? '' : `
     <!-- 右側の追従ナビ -->
@@ -4647,7 +4650,7 @@ if (document.readyState === 'loading') {
     window.bookingForm = new BookingForm(FORM_CONFIG);
 }
     </script>
-</body>
+${formDesign.bodyEnd}</body>
 </html>`;
   }
 

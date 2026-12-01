@@ -301,6 +301,11 @@ export interface FormConfig {
     // LINE フォーム（form_type: 'line'）を公式 LINE（LINE アプリ内）以外のブラウザで開いたとき、
     // 案内画面を表示して予約を受け付けない（デフォルト true。web フォーム・プレビュー・店舗側手動予約では無効）
     line_only?: boolean;
+    // フォームのデザイン（未設定 = 標準。src/lib/form-designs.ts）
+    form_design?: {
+      id: 'default' | 'polish' | 'salon' | 'pop' | 'minimal' | 'cards' | 'app';
+      use_theme_color?: boolean;  // デザインの色ではなく、テーマカラーをメインの色に使う
+    };
     // このフォームと連携するマイカレンダー（未設定 / OFF = 店舗のカレンダー。src/lib/form-calendar.ts）
     form_calendar?: {
       enabled: boolean;
