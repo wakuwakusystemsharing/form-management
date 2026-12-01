@@ -356,6 +356,9 @@
        ------------------------------------------------------------------ */
     var todoBox = null, todoBar = null;
     function remainingSteps() {
+        // メニュー変更フォーム: 「変更内容」からは入力済みかどうかを判定できないので、残りの項目は無い扱いにする
+        // （入力のチェックは、送信のときに予約フォームの本体が行う）
+        if (document.body.classList.contains('menu-change-mode')) return [];
         return steps.filter(function (s, i) { return i < steps.length - 1 && !s.def.done(); });
     }
     function goToStep(s) {
@@ -381,6 +384,10 @@
             }));
             document.body.appendChild(todoBar);
         }
+        // 進み具合の表示を作ったとき（この入れ物ができる前）に 1 回数えているので、次の回で必ず描き直す
+        // （そのままだと、入力が変わるまで「あと ○ 項目」が空のままになる）
+        lastRemainKey = null;
+        updateRemaining();
     }
     var lastRemainKey = null;
     var updateRemaining = safe(function () {
@@ -620,6 +627,16 @@
         document.addEventListener('click', queueSteps, true);
         window.addEventListener('scroll', onScroll, { passive: true });
         window.addEventListener('resize', onScroll, { passive: true });
+        // メニュー変更フォームに切り替わったら（予約の内容を読み込んだあとに切り替わる）、残りの項目を数え直す
+        if (typeof MutationObserver !== 'undefined') {
+            var wasChangeMode = document.body.classList.contains('menu-change-mode');
+            new MutationObserver(safe(function () {
+                var now = document.body.classList.contains('menu-change-mode');
+                if (now === wasChangeMode) return;
+                wasChangeMode = now;
+                queueSteps();
+            })).observe(document.body, { attributes: true, attributeFilter: ['class'] });
+        }
         // 既存スクリプトの初期化（前回入力の復元など）が終わった後にもう一度そろえる
         setTimeout(updateSteps, 400);
         setTimeout(function () { document.body.classList.add('pl-ready'); updateSteps(); groupFields(); }, 1100);

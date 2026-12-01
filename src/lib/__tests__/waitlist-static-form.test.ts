@@ -209,6 +209,47 @@ describe('機能が ON のフォーム', () => {
     expect(ctx.posts).toHaveLength(1);
   });
 
+  it('受付の「閉じる」を押すと、トークへの送信を待ってから予約フォームも閉じる', async () => {
+    const ctx = await loadDom(page);
+    await openCalendar(ctx);
+    const order: string[] = [];
+    let finishSend: () => void = () => {};
+    (ctx.win as unknown as { liff: unknown }).liff = {
+      isLoggedIn: () => true,
+      isInClient: () => true,
+      sendMessages: () => new Promise<void>((resolve) => { finishSend = () => { order.push('sent'); resolve(); }; }),
+      closeWindow: () => { order.push('closed'); },
+    };
+    cell(ctx.doc, '14:00').click();
+    await ctx.win.wlSubmit();
+    const modal = ctx.doc.getElementById('waitlist-modal')!;
+    expect(modal.textContent).toContain('空き待ちを受け付けました');
+    const close = modal.querySelector('.waitlist-modal-primary') as HTMLButtonElement;
+    expect(close.textContent).toBe('閉じる');
+    close.click();
+    close.click(); // 連打しても 1 回だけ閉じる
+    await new Promise((r) => setTimeout(r, 20));
+    // トークへの送信が終わるまでは閉じない（途中で閉じると、受付のメッセージが送られないことがある）
+    expect(order).toEqual([]);
+    finishSend();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(order).toEqual(['sent', 'closed']);
+    expect(modal.style.display).toBe('none');
+  });
+
+  it('LINE の外で開いているとき（フォームを閉じられない）は、「閉じる」でダイアログだけ閉じる', async () => {
+    const ctx = await loadDom(page);
+    await openCalendar(ctx);
+    cell(ctx.doc, '14:00').click();
+    await ctx.win.wlSubmit();
+    const modal = ctx.doc.getElementById('waitlist-modal')!;
+    (modal.querySelector('.waitlist-modal-primary') as HTMLButtonElement).click();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(modal.style.display).toBe('none');
+    // 予約フォームはそのまま使える
+    expect(ctx.doc.getElementById('submit-button')).toBeTruthy();
+  });
+
   it('連打しても 1 回しか送らない', async () => {
     const ctx = await loadDom(page);
     await openCalendar(ctx);
