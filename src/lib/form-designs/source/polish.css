@@ -274,6 +274,10 @@ body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; 
 }
 .pl-step.is-done .pl-step-dot svg { stroke-dashoffset: 0; }
 body.menu-change-mode .pl-steps { display: none; }
+/* メニュー変更フォームの「変更内容」には「修正」ボタンが無く、入力済みかどうかを判定できない。
+   「あと ○ 項目（メニュー・日時）」が出たままになるので、残りの項目の案内は出さない */
+body.menu-change-mode .pl-todo,
+body.menu-change-mode .pl-todo-bar { display: none !important; }
 
 /* ---------- カテゴリー開閉 ---------- */
 .category-header {

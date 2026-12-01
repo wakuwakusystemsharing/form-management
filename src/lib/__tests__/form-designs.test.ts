@@ -247,6 +247,26 @@ describe('フォームの上で動かす（jsdom）', () => {
     dom.window.close();
   });
 
+  it('メニュー変更フォームでは、「あと N 項目（メニュー・日時）」の案内を出さない', async () => {
+    // メニュー変更フォームの「変更内容」には「修正」ボタンが無いので、そのままだとメニュー・日時が未入力のまま残って見える
+    for (const file of ['polish.css']) {
+      const css = fs.readFileSync(path.join(SOURCE_DIR, file), 'utf8');
+      expect(css).toContain('body.menu-change-mode .pl-todo,\nbody.menu-change-mode .pl-todo-bar { display: none !important; }');
+    }
+    const { dom, doc, errors } = await load('cards');
+    doc.body.click();
+    await new Promise((r) => setTimeout(r, 120));
+    expect(doc.body.classList.contains('pl-all-done')).toBe(false);
+    expect(doc.querySelector('.pl-todo')?.textContent).toContain('あと');
+    doc.body.classList.add('menu-change-mode');
+    await new Promise((r) => setTimeout(r, 120));
+    // 残りの項目は無い扱い（カード分割の「予約ボタンを画面下に固定」もそろった状態になる）
+    expect(doc.body.classList.contains('pl-all-done')).toBe(true);
+    expect(doc.querySelectorAll('.pl-todo-chip')).toHaveLength(0);
+    expect(errors).toEqual([]);
+    dom.window.close();
+  });
+
   it('アプリ風ステップ式: 4 つの画面に分かれ、「次へ」で進む', async () => {
     const { dom, doc, errors } = await load('app');
     expect(doc.body.classList.contains('pl-wz')).toBe(true);

@@ -261,9 +261,9 @@ async function wlSubmit() {
                 '<div class="waitlist-modal-note">※ ' + WL_NOTE_NO_GUARANTEE + '</div>' +
                 '<div class="waitlist-modal-note">※ ' + WL_NOTE_FIRST_COME + '</div>' +
                 '<div class="waitlist-modal-note">登録中の空き待ちは、カレンダーの上の「あなたの空き待ち」または LINE で「空き待ち確認」と送ると確認・取り消しができます。</div>' +
-                '<div class="waitlist-modal-actions"><button type="button" class="waitlist-modal-primary" onclick="wlClose()">閉じる</button></div>'
+                '<div class="waitlist-modal-actions"><button type="button" class="waitlist-modal-primary" onclick="wlCloseForm(this)">閉じる</button></div>'
             );
-            wlSendLineMessage(form, p, payload);
+            wlPendingSend = wlSendLineMessage(form, p, payload);
         } else if (data && data.code === 'slot_open') {
             // その時間は空いていた: カレンダーを取り直して、そのまま予約してもらう
             wlSetError((data && data.error) || 'この日時は現在ご予約いただけます。');
@@ -283,18 +283,45 @@ async function wlSubmit() {
 }
 
 // 登録したことを LINE のトークにも残す（Webhook が「空き待ちを受け付けました」のカードを返す）。送れなくても登録は済んでいる
+// 戻り値 = 送信が終わったら（失敗しても）完了する Promise。送らないときは null
 function wlSendLineMessage(form, p, payload) {
     try {
-        if (typeof liff === 'undefined' || !liff.isLoggedIn || !liff.isLoggedIn()) return;
+        if (typeof liff === 'undefined' || !liff.isLoggedIn || !liff.isLoggedIn()) return null;
         var NL = String.fromCharCode(10);
         var dp = p.date.split('-');
         var lines = ['【空き待ち登録】', '《ご希望の日時》', dp[0] + '年' + dp[1] + '月' + dp[2] + '日 ' + p.time];
         var menuLines = payload.menuMessageText || payload.selectedMenus.map(function(m) { return '・' + m.menu_name; }).join(NL);
         if (menuLines) { lines.push('《メニュー》'); lines.push(menuLines); }
-        liff.sendMessages([{ type: 'text', text: lines.join(NL) }]).catch(function(err) {
+        return liff.sendMessages([{ type: 'text', text: lines.join(NL) }]).catch(function(err) {
             console.warn('空き待ちのメッセージ送信に失敗しました', err);
         });
     } catch (e) {}
+    return null;
+}
+
+// 受付の画面の「閉じる」: ダイアログを閉じ、LINE の中で開いているときは予約フォームも閉じる。
+// トークへの送信（【空き待ち登録】）が終わる前に閉じると送られないことがあるので、終わるのを待つ（最長 4 秒）
+var wlPendingSend = null;
+var wlClosingForm = false;
+function wlCloseForm(button) {
+    if (wlClosingForm) return;
+    var canCloseWindow = false;
+    try {
+        canCloseWindow = typeof liff !== 'undefined' && typeof liff.closeWindow === 'function' &&
+            (typeof liff.isInClient !== 'function' || liff.isInClient());
+    } catch (e) {}
+    if (!canCloseWindow) { wlClose(); return; }
+    wlClosingForm = true;
+    if (button) { button.disabled = true; button.textContent = '閉じています…'; }
+    var finish = function() {
+        if (!wlClosingForm) return;
+        wlClosingForm = false;
+        wlPendingSend = null;
+        wlClose();
+        try { liff.closeWindow(); } catch (e) {}
+    };
+    var timer = setTimeout(finish, 4000);
+    Promise.resolve(wlPendingSend).then(function() { clearTimeout(timer); finish(); }, function() { clearTimeout(timer); finish(); });
 }
 
 // 「あなたの空き待ち」の一覧
