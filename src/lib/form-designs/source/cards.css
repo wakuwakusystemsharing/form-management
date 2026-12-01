@@ -1,0 +1,197 @@
+/* ==========================================================================
+   テーマ D: 今の色のまま別レイアウト（カード分割）
+   polish.css の「後ろ」に置く。色（青系のテーマ色）は変えない。
+   1 枚の白い面をやめ、項目ごとに独立したカードに分ける。ステップ表示は浮いた
+   ピル、予約ボタンは画面下に追従して常に押せる位置に置く。
+   ========================================================================== */
+:root {
+    --pl-r: 12px;
+    --pl-r-lg: 20px;
+    --pl-card-shadow: 0 1px 2px rgba(27, 42, 78, 0.05), 0 8px 24px rgba(27, 42, 78, 0.06);
+    --pl-gap: 14px;
+}
+
+/* ヘッダー: 左寄せ・下だけ大きく丸める。カードが少し重なる */
+.form-container { padding-top: 0; }
+.form-header {
+    text-align: left;
+    border-radius: 0 0 28px 28px;
+    padding: 30px 22px 64px;
+}
+.form-header h1 { font-size: 23px; letter-spacing: 0.04em; }
+.form-header p { font-size: 13px; }
+.form-content {
+    background: transparent;
+    box-shadow: none;
+    border-radius: 0;
+    padding: 0 14px 24px;
+    margin-top: -44px;
+    position: relative;
+}
+
+/* 各項目をカードに */
+.form-content > .field,
+.form-content > .notice-banner,
+.form-content > .content-block,
+.form-content > .summary-box,
+.form-content > .cancel-policy,
+.form-content > .agreement-box {
+    background: #fff;
+    border: 0;
+    border-radius: var(--pl-r-lg);
+    box-shadow: var(--pl-card-shadow);
+    padding: 20px 18px;
+    margin: 0 0 var(--pl-gap);
+}
+.form-content > .notice-banner { padding: 16px 18px 16px 48px; color: #991b1b; background: #fff; }
+.form-content > .notice-banner::before { left: 20px; top: 17px; }
+.notice-link-buttons { margin-bottom: var(--pl-gap); }
+.notice-link-button { background: #fff; border-color: transparent; box-shadow: var(--pl-card-shadow); border-radius: 16px; padding: 15px 10px; }
+
+/* 見出し: カードの上端に、色付きの小さなタグ風 */
+.field-label,
+.summary-title { padding: 0; margin-bottom: 14px; font-size: 16px; }
+.field-label::before,
+.summary-title::before {
+    position: static;
+    transform: none;
+    flex: 0 0 auto;
+    width: 8px;
+    height: 8px;
+    margin-right: 9px;
+    border-radius: 50%;
+    box-shadow: 0 0 0 4px var(--pl-ring);
+}
+.summary-title { display: flex; align-items: center; }
+.summary-title::before { top: auto; }
+
+/* ステップ: 浮いたピル */
+.pl-steps {
+    top: 10px;
+    margin: 0 0 var(--pl-gap);
+    padding: 12px 10px 10px;
+    border: 0;
+    border-radius: 22px;
+    background: rgba(255, 255, 255, 0.86);
+    box-shadow: 0 1px 2px rgba(27, 42, 78, 0.06), 0 12px 30px rgba(27, 42, 78, 0.12);
+}
+
+/* カード内の部品 */
+.category-header { box-shadow: none; }
+.calendar-container { box-shadow: none; }
+.summary-box::before,
+.summary-box::after { display: none; }
+.summary-title { border-bottom: 1px solid var(--pl-line); padding-bottom: 14px; }
+.form-content > .summary-box { background: #fff; padding-bottom: 10px; }
+
+/* 予約するボタン: 画面下に追従（常に押せる） */
+.submit-button {
+    position: sticky;
+    bottom: 14px;
+    z-index: 40;
+    margin-top: 6px;
+    border-radius: 18px;
+    box-shadow: 0 10px 26px var(--pl-glow), 0 0 0 6px rgba(244, 246, 249, 0.85);
+}
+.success .submit-button { position: static; }
+.side-nav { display: none; }
+
+/* 完了画面もカードに */
+.form-content > .success.pl-success {
+    background: #fff;
+    border-radius: var(--pl-r-lg);
+    box-shadow: var(--pl-card-shadow);
+}
+
+@media (max-width: 600px) {
+    .form-header { border-radius: 0 0 24px 24px; padding: 26px 18px 60px; }
+    .form-content { padding: 0 12px 20px; }
+    .field-label { padding: 0; font-size: 15px; }
+    .pl-steps { margin: 0 0 var(--pl-gap); padding: 12px 8px 10px; }
+}
+
+/* カードの下に余白が二重に付かないようにする */
+.form-content > .field .calendar-container { margin-bottom: 0; }
+
+/* ##########################################################################
+   第2版: 「改善分析.md」の D-1 〜 D-6
+   ########################################################################## */
+/* D-1: 予約ボタンは、入力がそろうまで追従させない。そろうまでは画面下に細い「あと ○ 項目」バーを出す */
+.submit-button { position: static; box-shadow: 0 6px 16px var(--pl-glow); }
+body.pl-all-done .form-content > .submit-button {
+    position: sticky;
+    bottom: 14px;
+    z-index: 40;
+    /* 周りは不透明の地色で囲む（下の文字が透けて見えないように） */
+    box-shadow: 0 10px 26px var(--pl-glow), 0 0 0 8px var(--bg-color);
+}
+.pl-todo-bar {
+    position: fixed;
+    left: 50%;
+    bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+    z-index: 45;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: calc(100% - 24px);
+    max-width: 472px;
+    min-height: 52px;
+    padding: 8px 8px 8px 18px;
+    border: 0;
+    border-radius: 999px;
+    background: rgba(27, 42, 78, 0.94);
+    color: #fff;
+    font-size: 14px;
+    text-align: left;
+    cursor: pointer;
+    box-shadow: 0 10px 28px rgba(27, 42, 78, 0.28);
+    transition: opacity 0.25s, transform 0.4s var(--pl-spring);
+}
+.pl-todo-bar:empty,
+body.pl-all-done .pl-todo-bar,
+body.menu-change-mode .pl-todo-bar { opacity: 0; pointer-events: none; transform: translateX(-50%) translateY(140%); }
+.pl-todo-bar-count { flex: 0 0 auto; font-weight: 700; }
+.pl-todo-bar-names { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: 0.82; font-size: 13px; }
+.pl-todo-bar-go { flex: 0 0 auto; padding: 9px 16px; border-radius: 999px; background: #fff; color: #1b2a4e; font-size: 13px; font-weight: 700; }
+.form-container { padding-bottom: 96px; }
+
+/* D-2: 文字入力だけの項目が続くところは、1 枚のカードにまとめる（JS が印を付ける） */
+.form-content > .field.pl-group-first { margin-bottom: 0; border-bottom-left-radius: 0; border-bottom-right-radius: 0; padding-bottom: 14px; clip-path: inset(-30px -30px 0 -30px); }
+.form-content > .field.pl-group-mid { margin-bottom: 0; border-radius: 0; padding-top: 14px; padding-bottom: 14px; clip-path: inset(0 -30px 0 -30px); border-top: 1px solid var(--pl-line); }
+.form-content > .field.pl-group-last { border-top-left-radius: 0; border-top-right-radius: 0; padding-top: 14px; clip-path: inset(0 -30px -30px -30px); border-top: 1px solid var(--pl-line); }
+
+/* D-3: カードの中の部品は枠を減らす */
+.calendar-container { border: 0; border-radius: var(--pl-r); }
+.calendar-header-bar { border-radius: var(--pl-r) var(--pl-r) 0 0; }
+.form-content > .summary-box .pl-todo { border-top-style: solid; border-top-width: 1px; }
+
+/* D-4: 注意書きは左の赤い帯と薄い赤の地で、ほかのカードと区別する */
+.form-content > .notice-banner { background: #fff6f6; box-shadow: inset 4px 0 0 #e5484d, var(--pl-card-shadow); }
+
+/* D-5: 見出しの丸印（選択ボタンに見える）をやめて、質問の番号にする */
+.form-content { counter-reset: plq; }
+.form-content > .field { counter-increment: plq; }
+.field-label::before {
+    content: counter(plq);
+    width: 22px;
+    height: 22px;
+    margin-right: 9px;
+    border-radius: 7px;
+    display: grid;
+    place-items: center;
+    background: var(--pl-tint-2);
+    color: var(--pl-ink);
+    box-shadow: none;
+    font-family: 'Poppins', sans-serif;
+    font-size: 12px;
+    font-weight: 600;
+}
+.summary-title::before { display: none; }
+
+/* D-6: ステップ表示はヘッダーに重なっても読めるよう、ほぼ不透明に */
+.pl-steps { background: rgba(255, 255, 255, 0.97); }
+
+@media (max-width: 600px) {
+    .form-container { padding-bottom: 96px; }
+}

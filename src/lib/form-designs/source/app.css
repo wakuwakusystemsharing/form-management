@@ -1,0 +1,357 @@
+/* ==========================================================================
+   テーマ E: アプリ風 ＋ 1 画面 1 ステップ
+   polish.css の「後ろ」に置き、wizard.js と組み合わせて使う。
+   薄いグレーの背景に白いリスト、大きな見出し、画面下に固定の「次へ」ボタン。
+   色はエメラルドグリーン（下の 2 行を書き換えれば変えられる）。
+   ========================================================================== */
+:root {
+    --primary-color: #0b8463;
+    --accent-color: #086a4f;
+    --bg-color: #f2f2f7;
+    --text-color: #1c1c1e;
+    --required-bg: #0b8463;
+    --pl-navy: #1c1c1e;
+    --pl-gray: #6d6d72;
+    --pl-line: #e5e5ea;
+    --pl-line-strong: #d1d1d6;
+    --pl-surface: #ffffff;
+    --pl-r-sm: 10px;
+    --pl-r: 12px;
+    --pl-r-lg: 14px;
+    --pl-shadow-sm: none;
+    --pl-shadow: none;
+    --pl-safe-bottom: env(safe-area-inset-bottom, 0px);
+}
+body {
+    font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Hiragino Sans', 'Noto Sans JP', sans-serif;
+    background-color: var(--bg-color);
+}
+
+/* ---------- 店名: ナビゲーションバー風の小さな表示 ---------- */
+.form-container { padding: 0 0 120px; }
+.form-header {
+    background: transparent !important;
+    color: var(--pl-navy);
+    padding: 14px 16px 4px;
+    border-radius: 0;
+    animation: none;
+}
+.form-header::before { display: none; }
+.form-header h1 { font-size: 15px; font-weight: 600; letter-spacing: 0; margin: 0; }
+.form-header p { display: none; }
+.form-content {
+    background: transparent;
+    box-shadow: none;
+    border-radius: 0;
+    padding: 0 16px;
+}
+.form-content > * { animation: none !important; }
+.pl-steps,
+.side-nav { display: none !important; }
+
+/* ---------- 1 画面 1 ステップ: 出し分けと上下の部品 ---------- */
+body.pl-wz:not(.menu-change-mode) .form-content > .pl-wz-hide { display: none !important; }
+body:not(.pl-wz) .pl-wz-head,
+body:not(.pl-wz) .pl-wz-intro,
+body:not(.pl-wz) .pl-wz-bar,
+body.menu-change-mode .pl-wz-head,
+body.menu-change-mode .pl-wz-intro,
+body.menu-change-mode .pl-wz-bar { display: none; }
+
+.pl-wz-head {
+    position: sticky;
+    top: 0;
+    z-index: 60;
+    padding: 6px 16px 10px;
+    background: rgba(242, 242, 247, 0.9);
+    -webkit-backdrop-filter: saturate(1.6) blur(16px);
+    backdrop-filter: saturate(1.6) blur(16px);
+}
+.pl-wz-nav { display: flex; align-items: center; justify-content: space-between; min-height: 36px; }
+.pl-wz-back {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    margin-left: -6px;
+    padding: 6px 8px 6px 6px;
+    border: 0;
+    background: none;
+    color: var(--primary-color);
+    font-size: 16px;
+    cursor: pointer;
+    border-radius: 8px;
+    transition: opacity 0.2s, background-color 0.2s;
+}
+.pl-wz-back span { font-size: 26px; line-height: 0.8; margin-top: -3px; }
+.pl-wz-back:active { background: rgba(0, 0, 0, 0.06); }
+.pl-wz-back:disabled { opacity: 0; pointer-events: none; }
+.pl-wz-count { font-size: 12px; font-weight: 600; letter-spacing: 0.08em; color: var(--pl-gray); font-variant-numeric: tabular-nums; }
+.pl-wz-intro { padding: 6px 16px 16px; }
+.pl-wz-track { height: 4px; margin: 6px 0 0; border-radius: 4px; background: var(--pl-line); overflow: hidden; }
+.pl-wz-fill {
+    display: block;
+    height: 100%;
+    border-radius: 4px;
+    background: var(--primary-color);
+    transform-origin: left center;
+    transform: scaleX(0);
+    transition: transform var(--pl-spring-dur) var(--pl-spring);
+}
+.pl-wz-title { font-size: 30px; font-weight: 700; letter-spacing: -0.01em; line-height: 1.2; color: var(--pl-navy); }
+.pl-wz-lead { margin-top: 4px; font-size: 14px; color: var(--pl-gray); }
+
+.pl-wz-bar {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 70;
+    padding: 10px 16px calc(12px + var(--pl-safe-bottom));
+    background: rgba(242, 242, 247, 0.88);
+    -webkit-backdrop-filter: saturate(1.6) blur(16px);
+    backdrop-filter: saturate(1.6) blur(16px);
+    border-top: 0.5px solid var(--pl-line-strong);
+}
+.pl-wz-bar-inner { max-width: 468px; margin: 0 auto; }
+body.pl-wz-last .pl-wz-bar { display: none; }
+.pl-wz-error { display: none; margin-bottom: 8px; font-size: 13px; font-weight: 600; color: #d93a3a; text-align: center; }
+.pl-wz-error.is-shown { display: block; animation: pl-rise 0.35s var(--pl-ease); }
+.pl-wz-next,
+.submit-button {
+    display: block;
+    width: 100%;
+    padding: 16px;
+    border: 0;
+    border-radius: 14px;
+    background: var(--primary-color);
+    color: #fff;
+    font-family: inherit;
+    font-size: 17px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    cursor: pointer;
+    box-shadow: none;
+    transition: transform 0.2s var(--pl-ease), filter 0.2s, opacity 0.2s;
+}
+.pl-wz-next:active,
+.submit-button:not(:disabled):active { transform: scale(0.98); filter: brightness(0.94); box-shadow: none; }
+@media (hover: hover) and (pointer: fine) {
+    .pl-wz-next:hover,
+    .submit-button:not(:disabled):hover { filter: brightness(1.06); transform: none; box-shadow: none; }
+}
+/* 最後の画面では、本物の「予約する」ボタンを画面下に追従させる */
+body.pl-wz .form-content > .submit-button {
+    position: sticky;
+    bottom: calc(12px + var(--pl-safe-bottom));
+    z-index: 40;
+    margin-top: 22px;
+    box-shadow: 0 0 0 8px rgba(242, 242, 247, 0.9);
+}
+
+/* ---------- 見出しラベル: リストの上の小さなグレー文字 ---------- */
+.field { margin-bottom: 24px; }
+.field-label,
+.summary-title {
+    padding: 0 4px;
+    margin-bottom: 7px;
+    font-size: 13px;
+    font-weight: 500;
+    letter-spacing: 0.01em;
+    color: var(--pl-gray);
+}
+.field-label::before,
+.summary-title::before { display: none; }
+.field-label .required { background: transparent; color: var(--accent-color); padding: 0; margin-left: 8px; border-radius: 0; }
+.field-label .required::before { font-size: 12px; font-weight: 600; letter-spacing: 0; }
+.field > p { padding: 0 4px; }
+
+/* ---------- 入力欄: 白いセル ---------- */
+.input {
+    border: 1px solid transparent;
+    border-radius: var(--pl-r);
+    background-color: #fff;
+    padding: 15px 14px;
+    font-size: 17px;
+}
+.input:focus { border-color: var(--primary-color); box-shadow: 0 0 0 4px var(--pl-ring); }
+@media (hover: hover) and (pointer: fine) {
+    .input:hover:not(:focus) { border-color: var(--pl-line-strong); }
+}
+
+.notice-banner { background: #fff; border-color: transparent; color: var(--pl-navy); }
+.notice-banner::before { color: #ff9500; }
+.notice-link-buttons { margin-bottom: 24px; }
+.notice-link-button { background: #fff; border-color: transparent; color: var(--primary-color); font-weight: 600; padding: 14px 10px; }
+
+/* ---------- カテゴリー・メニュー: 白いセル。選択は色付き＋右のチェック ---------- */
+.category-header { border-color: transparent !important; box-shadow: none; }
+.category-header::after,
+.category-header.open::after { content: none; }
+.category-header .category-header-chevron { margin-left: auto; }
+.category-header + .category-section { border-color: var(--primary-color); background: #fff; }
+.menu-item,
+.submenu-item,
+.menu-option-item,
+.category-option-item,
+.choice-button,
+.choice-label { border-width: 1px !important; }
+.category-section .menu-item:not(.selected),
+.category-section .submenu-item:not(.selected) { background: var(--bg-color); border-color: transparent; }
+.choice-button.selected,
+.choice-label.selected,
+.menu-item.selected,
+.submenu-item.selected { box-shadow: none; }
+.menu-item.selected::before,
+.submenu-item.selected::before { content: none; }
+.menu-item.selected,
+.submenu-item.selected { flex-wrap: nowrap; }
+.choice-button.selected::after,
+.choice-label.selected::after,
+.menu-item.selected::after,
+.submenu-item.selected::after {
+    content: "✓";
+    order: 6;
+    flex: 0 0 auto;
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    margin: 0 0 0 12px;
+    padding: 0;
+    border-radius: 50%;
+    background: #fff;
+    color: var(--primary-color);
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: 0;
+    line-height: 1;
+}
+.choice-button.selected::after,
+.choice-label.selected::after { margin: 6px auto 0; }
+
+/* ---------- カレンダー: 白いカード ---------- */
+.calendar-container { border-color: transparent; border-radius: var(--pl-r-lg); margin-bottom: 0; }
+.calendar-header-bar { background: #fff; padding: 16px 14px 6px; justify-content: flex-start; }
+.calendar-header-bar .current-month { color: var(--pl-navy) !important; font-family: inherit; font-size: 20px; font-weight: 700; letter-spacing: 0; }
+.calendar-controls { border-bottom: 0; padding: 8px 12px 10px; }
+.month-button,
+.week-button { background-color: var(--bg-color) !important; border-color: transparent !important; color: var(--primary-color) !important; font-weight: 600 !important; }
+.month-button:hover,
+.week-button:hover { background-color: var(--pl-tint-2) !important; border-color: transparent !important; }
+#calendar-table thead th { background-color: #fff !important; }
+#calendar-table th:first-child,
+#calendar-table td:first-child { background-color: #fff !important; font-family: inherit; }
+#calendar-table td.calendar-cell.unavailable { background-color: #f7f7fa !important; color: #c7c7cc !important; }
+.marker-ng { background-color: #f7f7fa; color: #b4b4ba; }
+#calendar-table td.calendar-cell { font-weight: 500 !important; }
+
+/* ---------- ご予約内容: 区切り線だけの白いリスト ---------- */
+.summary-box { border: 0; border-radius: var(--pl-r-lg); background: #fff; padding: 4px 16px; margin-top: 0; }
+.summary-box::before,
+.summary-box::after { display: none; }
+.summary-title { border-bottom: 0; margin: 0; padding: 12px 0 4px; font-size: 13px; }
+.summary-item { padding: 13px 0 !important; font-size: 15px; }
+.summary-item + .summary-item { border-top: 0.5px solid var(--pl-line-strong); }
+.summary-edit-button { border: 0; background: none; color: var(--primary-color); font-size: 15px; font-weight: 500; padding: 4px 0 4px 10px; }
+.summary-edit-button:hover { background: none; color: var(--accent-color); }
+.agreement-box,
+.cancel-policy { border-color: transparent; background: #fff; border-radius: var(--pl-r-lg); }
+
+/* ---------- 完了画面 ---------- */
+.success.pl-success { background: #fff; border-radius: var(--pl-r-lg); margin-top: 20px; padding: 48px 16px 40px; }
+.pl-success-mark { background: var(--primary-color); box-shadow: none; }
+
+@media (max-width: 600px) {
+    .form-container { padding: 0 0 120px; }
+    .form-header { padding: 12px 16px 2px; }
+    .form-content { padding: 0 16px; }
+    .field-label { padding: 0 4px; font-size: 13px; }
+}
+
+/* ##########################################################################
+   第2版: 「改善分析.md」の E-1 〜 E-13（見た目の部分）
+   ########################################################################## */
+:root {
+    --pl-gray: #636368;
+    --pl-muted: #636368;
+    --pl-faint: #6d6d72;
+    --pl-required-bg: transparent;
+    --pl-required-ink: var(--accent-color);
+}
+.form-header { background: transparent !important; padding: 14px 16px 4px; }
+.pl-wz-next,
+.submit-button { background: var(--pl-fill); }
+
+/* E-2: 固定バーはほぼ不透明にして、下の文字が重なって見えないようにする */
+.pl-wz-head { background: rgba(242, 242, 247, 0.97); border-bottom: 0.5px solid var(--pl-line-strong); padding-bottom: 8px; }
+.pl-wz-bar { background: rgba(242, 242, 247, 0.97); transition: transform 0.3s var(--pl-ease), opacity 0.2s; }
+
+/* E-4: 文字を入力している間は、下の固定バーを隠す（キーボードの上に乗って入力欄を狭くしないため） */
+body.pl-wz-typing .pl-wz-bar { transform: translateY(110%); opacity: 0; pointer-events: none; }
+
+/* E-5: 進み具合の下にステップ名を並べる。済んだステップは押して戻れる */
+.pl-wz-names { display: flex; margin: 7px -4px 0; padding: 0; list-style: none; }
+.pl-wz-name {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 40px;
+    padding: 6px 2px;
+    border: 0;
+    background: none;
+    font-family: inherit;
+    font-size: 11.5px;
+    font-weight: 500;
+    color: var(--pl-faint);
+    text-align: center;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    cursor: default;
+}
+.pl-wz-name.is-visited { color: var(--pl-ink); cursor: pointer; }
+.pl-wz-name.is-visited::before { content: "✓ "; font-weight: 700; }
+.pl-wz-name.is-current { color: var(--pl-navy); font-weight: 700; }
+.pl-wz-name.is-current::before { content: none; }
+
+/* E-6: 1 画面に項目が 1 つだけのときは、項目ラベルを出さない（大きな見出しと説明で足りる） */
+body.pl-wz .form-content > .field.pl-wz-solo > .field-label { display: none; }
+
+/* E-8: 日時の画面では表の中だけをスクロールさせず、ページ全体でスクロールする */
+body.pl-wz .calendar-container { overflow: visible; overflow: clip; }
+body.pl-wz .calendar-table-wrapper { max-height: none !important; overflow: visible !important; }
+body.pl-wz #calendar-table thead th { top: var(--pl-wz-head-h, 96px); }
+body.pl-wz .calendar-scroll-hint { display: none !important; }
+
+/* E-9: 1 画面目は入力欄を先に。注意書きとリンクボタンは入力欄の下へ回す */
+body.pl-wz .form-content { display: flex; flex-direction: column; }
+body.pl-wz .form-content > .notice-banner,
+body.pl-wz .form-content > .notice-link-buttons { order: 5; }
+body.pl-wz .form-content > .notice-banner { margin-top: 6px; }
+
+/* E-11: PC 幅では下のバーをフォームの幅に合わせる */
+@media (min-width: 620px) {
+    .pl-wz-bar { left: calc(50% - 250px); right: calc(50% - 250px); border: 0.5px solid var(--pl-line-strong); border-bottom: 0; border-radius: 18px 18px 0 0; }
+}
+
+/* E-13: 「戻る」を押しやすく */
+.pl-wz-back { min-height: 44px; padding: 6px 12px 6px 6px; }
+.pl-wz-nav { min-height: 44px; }
+
+/* 選択中の印（右端の丸いチェック）と、オプションのチェックボックス */
+.choice-button.selected::after,
+.choice-label.selected::after,
+.menu-item.selected::after,
+.submenu-item.selected::after { border: 0; background: #fff; color: var(--pl-fill); }
+.category-header.open { background: #fff !important; border-color: var(--pl-fill) !important; }
+.menu-item.has-submenu.selected { background-color: var(--bg-color) !important; }
+.month-button,
+.week-button { color: var(--pl-ink) !important; }
+.summary-edit-button { color: var(--pl-ink); min-height: 44px; }
+.summary-edit-button:hover { background: none; color: var(--pl-navy); }
+.pl-todo { border-top: 0.5px solid var(--pl-line-strong); padding-bottom: 12px; }
+.pl-todo-chip { border-width: 1px; }
+.pl-booked { border: 0; background: var(--bg-color); }
+
+/* 満席の × を、空欄と見分けられる濃さに */
+#calendar-table td.calendar-cell.unavailable { color: #9a9aa2 !important; }
+.marker-ng { color: #8e8e94; }

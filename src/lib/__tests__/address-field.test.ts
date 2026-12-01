@@ -274,8 +274,15 @@ describe('予約フォーム / 抽選フォーム: 住所入力', () => {
 describe('住所検索の通信先が CSP で許可されている', () => {
   it('公開プロキシとプレビューの connect-src に zipcloud がある', async () => {
     const fs = await import('fs');
+    // CSP は共通の関数で作る（src/lib/form-csp.ts）。どのデザインのフォームでも zipcloud を許可している
+    const { buildFormContentSecurityPolicy } = await import('@/lib/form-csp');
+    const { FORM_DESIGN_FONTS_MARKER } = await import('@/lib/form-designs');
+    for (const html of ['<html></html>', FORM_DESIGN_FONTS_MARKER]) {
+      expect(buildFormContentSecurityPolicy(html)).toMatch(/connect-src[^;]*https:\/\/zipcloud\.ibsnet\.co\.jp/);
+    }
+    // 公開プロキシとプレビューの両方が、その関数を使っている
     for (const file of ['src/app/api/public-form/[...path]/route.ts', 'src/app/preview/[storeId]/forms/[formId]/route.ts']) {
-      expect(fs.readFileSync(file, 'utf8')).toMatch(/connect-src[^;]*https:\/\/zipcloud\.ibsnet\.co\.jp/);
+      expect(fs.readFileSync(file, 'utf8')).toContain("'Content-Security-Policy': buildFormContentSecurityPolicy(html)");
     }
   });
 });
