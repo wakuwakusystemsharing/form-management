@@ -63,6 +63,8 @@ jobs:
       - name: Build (${{ matrix.env }})
         env:
           NEXT_PUBLIC_APP_ENV: ${{ matrix.env }}
+          # ビルド中の型チェックが Node.js の既定のメモリ上限（約 2GB）を超えて落ちることがあるため、4GB まで使えるようにする
+          NODE_OPTIONS: --max-old-space-size=4096
         run: pnpm build
 
       - name: Upload build artifacts
