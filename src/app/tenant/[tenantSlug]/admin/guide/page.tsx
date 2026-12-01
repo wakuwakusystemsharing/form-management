@@ -29,7 +29,7 @@ export default function FeatureGuidePage() {
       </header>
       <main className="mx-auto max-w-4xl px-4 py-6">
         <p className="mb-5 text-sm text-muted-foreground">
-          このシステムでいま何ができるかをまとめた一覧です。まず 1 行の説明を読み、気になる機能を押すと「できること」「できないこと・注意」が開きます。
+          このシステムでいま何ができるかをまとめた一覧です。まず 1 行の説明を読み、気になる機能を押すと「できること」「できないこと・注意」が、さらに「くわしく」を押すと設定の場所と細かい決まりが開きます。
         </p>
         <FeatureGuideView initialAudience="builder" allowAudienceSwitch />
       </main>

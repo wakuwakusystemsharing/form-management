@@ -550,13 +550,15 @@ EMAIL_FROM_ADDRESS=                     # 例: 予約通知 <noreply@send.your-d
 - 後日抽選: `src/lib/lottery-deferred-service.ts`。応募（entered）→ 抽選実行（provisional）→ 手動修正 → 確定（drawn / lost）+ 当選者へ Bot push。仮当選はお客様には応募済みとして見せる。管理 UI は `LotteryDeferredPanel.tsx`
 - マイグレーション: `20260903000000_add_lottery.sql`（テーブル・RLS・DB 関数・監査ログの form_type 追加）/ `20260903000001_add_store_line_channel_id.sql`
 
-**機能ガイド（このシステムで何ができるかの資料。設計と進み具合: `docs/機能ガイドページ_構成案.md`。第 1 弾 = 全カードの「ひとことで」「できること」と運営向けのページ まで実装済み）:**
+**機能ガイド（このシステムで何ができるかの資料。設計と進み具合: `docs/機能ガイドページ_構成案.md`。第 1 弾 = 全カードの「ひとことで」「できること」と運営向けのページ、第 2 弾 = 「くわしく」・逆引き・早見表 まで実装済み）:**
 - クローザー（商談担当）・構築担当・ミーティング担当・店舗管理者の 4 種類の読み手に、同じ内容を出し分けて見せる。**内容は 1 か所にだけ書く**: `src/lib/feature-guide/` の `cards-form.ts`（予約フォーム / 予約のあと / 自動で送るメッセージ）・`cards-manage.ts`（予約管理 / 顧客管理 / アンケート）・`cards-engage.ts`（抽選 / 寄せ書き / LINE メッセージ / 配信 / リッチメニュー / トーク）・`cards-ops.ts`（店舗の運営まわり / 運営だけができること）。型 `GuideCard { id, category, title, summary（① ひとことで）, can（② できること）, notes（② できないこと・注意）, fitFor（こんな店舗に）, setBy（store / operator）, storeTab, storeOption }`
+- **「くわしく」（3 段目）と読み手ごとの欄**は、カードの ID をキーにして `details-form.ts` / `details-manage.ts` / `details-engage.ts` / `details-ops.ts` に書く（`GuideCardDetail { where（設定の場所）, detail（細かい決まり）, prerequisites（始める前に必要なもの）, pitfalls（つまずきやすい所）, pitch（商談での伝え方の下書き）, trigger（提案のきっかけの下書き） }`。**すべてのカードに必要**）。出し分けは `guideDetailFor(card, audience)`: `prerequisites` / `pitfalls` = 構築担当・ミーティング担当、`pitch` = クローザー・ミーティング担当、`trigger` = ミーティング担当、`where` = 運営が設定する機能のときは店舗管理者に出さない。「くわしく」は構築担当にだけ最初から開いて見せる
+- **逆引きと早見表**は `lookup.ts`: `GUIDE_GOALS`（やりたいこと → カード。`guideGoalsFor(audience)` がその読み手に見えるカードだけにする）と `GUIDE_REQUESTS`（よくある要望 → `can` 設定でできる / `partial` 条件つきでできる / `cannot` いまはできない + 答え方。**社内の人にだけ** = `showsRequestTable`。`filterGuideRequests`）。**できなかったことができるようになったら、早見表の `cannot` も直す**
 - **機能を足した・変えたら、対応するカードも直す**。画面に出ている見出し・ボタンと同じ言葉で、専門用語を使わずに書く。**料金・プランの金額は載せない**（「通数を使う」などの注意は書く）
 - 純粋ロジック `src/lib/feature-guide/index.ts`: `GUIDE_CATEGORIES`（14 分類。`internal: true` = 運営だけ）/ `GUIDE_AUDIENCES` / `filterGuideCards(cards, { audience, category, query })`（運営だけの分類は 構築担当・ミーティング担当 にだけ = `showsInternalCards`。検索は空白区切りの言葉をすべて含むカード）/ `groupGuideCards` / `showsFitFor`（「こんな店舗に」は店舗管理者に見せない）
-- 画面: 共通部品 `src/components/feature-guide/FeatureGuideView.tsx`（読み手の切り替え・検索・分類のチップ・押すと開くカード）。運営向けのページ `/tenant/{slug}/admin/guide`（テナント側のトップの右上「機能ガイド」。ログインはミドルウェアが確かめる）
-- **まだ無いもの**: 店舗管理者ページのタブ（`storeTab` / `storeOption` で店舗ごとに絞り込む予定）・クローザー用の合言葉つきリンク・「くわしく」の段・画面の画像
-- Vitest `feature-guide.test.ts`: **店舗管理者ページのタブ（`STORE_ADMIN_TAB_IDS`）と項目（`STORE_ADMIN_OPTION_KEYS`）のすべてに、対応するカードがあること**（タブ・項目を足すと、カードを足すまでテストが落ちる）、金額が載っていないこと、読み手ごとの出し分け
+- 画面: 共通部品 `src/components/feature-guide/FeatureGuideView.tsx`（読み手の切り替え・探し方のタブ「機能の一覧 / やりたいことから探す / 対応できるかの早見表」・検索・分類のチップ・押すと開くカード・その中の「くわしく」。早見表の「関係する機能」を押すと一覧のそのカードへ移る = `jumpTo`）。運営向けのページ `/tenant/{slug}/admin/guide`（テナント側のトップの右上「機能ガイド」。ログインはミドルウェアが確かめる）
+- **まだ無いもの**: 店舗管理者ページのタブ（`storeTab` / `storeOption` で店舗ごとに絞り込む予定）・クローザー用の合言葉つきリンク・印刷用の見た目・画面の画像
+- Vitest `feature-guide.test.ts`: **店舗管理者ページのタブ（`STORE_ADMIN_TAB_IDS`）と項目（`STORE_ADMIN_OPTION_KEYS`）のすべてに、対応するカードがあること**（タブ・項目を足すと、カードを足すまでテストが落ちる）、すべてのカードに「くわしく」があること、逆引き・早見表が指すカードが実在すること、金額が載っていないこと、読み手ごとの出し分け。`feature-guide-view.test.ts`（jsdom で画面を描き、開閉・読み手の切り替え・検索・逆引き・早見表からの移動を確かめる。testing-library は入れていないので `react-dom/client` + `act` で描く）
 
 **店舗セットアップヘルプ:**
 - `/tenant/{slug}/admin/help` - 店舗セットアップガイドページ
