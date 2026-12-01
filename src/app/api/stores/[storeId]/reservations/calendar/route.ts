@@ -6,6 +6,8 @@ import { createAdminClient } from '@/lib/supabase';
 import { authorizeStoreAccess } from '@/lib/store-access';
 import { fetchAllRows } from '@/lib/supabase-fetch-all';
 import { listCalendarEventsAll } from '@/lib/google-calendar';
+import { collectFormCalendarIds } from '@/lib/form-calendar';
+import { normalizeForm } from '@/lib/form-normalizer';
 import {
   STAY_LOOKBACK_DAYS,
   addDays,
@@ -96,18 +98,42 @@ export async function GET(request: Request, { params }: { params: Promise<{ stor
     let busy: BusyBlock[] = [];
     let google: 'ok' | 'none' | 'error' = 'none';
      
-    const { data: store } = await (adminClient as any).from('stores').select('google_calendar_id').eq('id', storeId).maybeSingle();
+    const { data: store } = await (adminClient as any).from('stores').select('google_calendar_id, google_calendar_source').eq('id', storeId).maybeSingle();
     const calendarId = typeof store?.google_calendar_id === 'string' ? store.google_calendar_id : '';
-    if (calendarId) {
+    // 予約フォームごとのマイカレンダー（src/lib/form-calendar.ts）の予定も「予約以外の予定」に出す。
+    // Google アカウントを連携している店舗だけ。フォームの設定が読めなくても、店舗のカレンダーの予定は出す
+    let formCalendarIds: string[] = [];
+    if (store?.google_calendar_source === 'store_oauth') {
       try {
-        const events = await listCalendarEventsAll(calendarId, `${from}T00:00:00+09:00`, `${addDays(to, 1)}T00:00:00+09:00`, storeId);
-        // このシステムの予約から作った予定は、予約として別に描くので除く（期間に掛からない予約のぶんも除くため、読んだ行すべてを見る）
-        const reservationEventIds = rows.map((r) => r.google_calendar_event_id).filter((id): id is string => typeof id === 'string' && id.length > 0);
-        busy = busyBlocksFromGoogle(events as GoogleEventInput[], { from, to, reservationEventIds });
-        google = 'ok';
+        const { data: formRows } = await (adminClient as any).from('reservation_forms').select('id, store_id, config').eq('store_id', storeId);
+        const configs = (Array.isArray(formRows) ? formRows : []).map((row: any) => {
+          try {
+            return normalizeForm(row).config;
+          } catch {
+            return null;
+          }
+        });
+        formCalendarIds = collectFormCalendarIds(configs, store);
       } catch (e) {
-        console.error('[API] reservations calendar: Google カレンダーの取得に失敗:', e instanceof Error ? e.message : e);
-        google = 'error';
+        console.error('[API] reservations calendar: フォームの設定の取得に失敗:', e instanceof Error ? e.message : e);
+      }
+    }
+    const busyCalendarIds = [...(calendarId ? [calendarId] : []), ...formCalendarIds];
+    if (busyCalendarIds.length > 0) {
+      // このシステムの予約から作った予定は、予約として別に描くので除く（期間に掛からない予約のぶんも除くため、読んだ行すべてを見る）
+      const reservationEventIds = rows.map((r) => r.google_calendar_event_id).filter((id): id is string => typeof id === 'string' && id.length > 0);
+      const results = await Promise.allSettled(
+        busyCalendarIds.map((id) => listCalendarEventsAll(id, `${from}T00:00:00+09:00`, `${addDays(to, 1)}T00:00:00+09:00`, storeId))
+      );
+      google = 'ok';
+      for (const result of results) {
+        if (result.status !== 'fulfilled') {
+          // 1 つでも読めなければ「読み込めませんでした」と知らせる（読めたカレンダーの予定は出す）
+          console.error('[API] reservations calendar: Google カレンダーの取得に失敗:', result.reason instanceof Error ? result.reason.message : result.reason);
+          google = 'error';
+          continue;
+        }
+        busy = [...busy, ...busyBlocksFromGoogle(result.value as GoogleEventInput[], { from, to, reservationEventIds })];
       }
     }
 
