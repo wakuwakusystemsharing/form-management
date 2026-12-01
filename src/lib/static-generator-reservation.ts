@@ -25,6 +25,7 @@ import { flattenConfigSubOptions, normalizeSubOptions, resolveSubOptionsHint, re
 import type { FlatMenuOption, SubOptionHost } from './sub-options';
 import { PRICE_RANGE_RUNTIME_JS, itemPriceText } from './price-range';
 import { REQUIRED_OPTIONS_RUNTIME_JS } from './required-options';
+import { MENU_CAPACITY_RUNTIME_JS, collectMenuCapacities } from './menu-capacity';
 import { ADDITIONAL_QUESTION_MAX_DEPTH, flattenAdditionalQuestions } from './additional-question-tree';
 
 export class StaticReservationGenerator {
@@ -300,6 +301,8 @@ const LINE_ONLY = ${lineOnly ? 'true' : 'false'};
 const PREVIEW_MODE = ${previewMode ? 'true' : 'false'};
 // 空き待ち（キャンセル待ち）: 満席（✕）の時間をタップして登録できる（LINE フォーム × カレンダー表示モードで ON のときだけ）
 const WAITLIST = ${JSON.stringify(waitlistConfig)};
+// メニュー / オプションごとの「同時刻に予約できる枠数」（キー = m:メニューID / o:オプションID。src/lib/menu-capacity.ts）
+const MENU_CAPACITY = ${JSON.stringify(collectMenuCapacities(safeConfig))};
 
 ${HOLIDAY_RUNTIME_JS}
 ${MULTIPLE_DATES_RUNTIME_JS}
@@ -314,6 +317,7 @@ ${EXTRA_MESSAGE_RUNTIME_JS}
 ${SUB_OPTIONS_RUNTIME_JS}
 ${PRICE_RANGE_RUNTIME_JS}
 ${REQUIRED_OPTIONS_RUNTIME_JS}
+${MENU_CAPACITY_RUNTIME_JS}
 ${WAITLIST_RUNTIME_JS}
 function formatDateTimeForDisplay(value) {
     // "2026-04-30T15:08[:00]" → "2026年04月30日 15:08"
@@ -386,6 +390,7 @@ class BookingForm {
         };
         this.currentDate = new Date();
         this.availabilityCache = {}; // カレンダー空き状況のキャッシュ
+        this.capacityBookings = null; // メニューごとの枠数の判定に使う、このフォームの予約（取得できていないときは null）
         this.availabilityData = null; // 現在の空き状況データ
         this.businessDays = []; // 営業日の情報
         // 流入経路の合言葉は、開いた直後に読んでおく（LIFF の初期化で URL が書き換わる前に）
@@ -2362,6 +2367,7 @@ class BookingForm {
         if (this.availabilityCache[cacheKey]) {
             this.availabilityData = this.availabilityCache[cacheKey].availability;
             this.businessDays = this.availabilityCache[cacheKey].businessDays;
+            this.capacityBookings = this.availabilityCache[cacheKey].capacity || null;
             this.renderCalendar();
             return;
         }
@@ -2371,6 +2377,8 @@ class BookingForm {
             (staffParam ? \`&staff_id=\${encodeURIComponent(staffParam)}&form_id=\${encodeURIComponent(FORM_ID || '')}\` : '') +
             (this.state.changeSource ? '&exclude_reservation=' + encodeURIComponent(this.state.changeSource.id) : '');
         
+        // メニューごとの枠数: このフォームの予約の件数も一緒に取る（失敗しても止めない。null を返す）
+        const capacityPromise = this.fetchCapacityBookings(startTime, endTime);
         try {
             const response = await fetch(url);
             if (!response.ok) {
@@ -2387,7 +2395,9 @@ class BookingForm {
             });
             
             // データをキャッシュに保存
-            this.availabilityCache[cacheKey] = { availability: data, businessDays: businessDays };
+            const capacity = await capacityPromise;
+            this.availabilityCache[cacheKey] = { availability: data, businessDays: businessDays, capacity: capacity };
+            this.capacityBookings = capacity;
             this.availabilityData = data;
             this.businessDays = businessDays;
             
@@ -2397,8 +2407,32 @@ class BookingForm {
             // エラー時は空き状況データをnullにして、営業時間のみで判定
             this.availabilityData = null;
             this.businessDays = [];
+            this.capacityBookings = await capacityPromise;
             this.renderCalendar();
         }
+    }
+
+    // メニューごとの枠数: このフォームの予約（時間 + 項目のキー）を取る。枠数の設定が無いフォームでは何も呼ばない
+    async fetchCapacityBookings(startTime, endTime) {
+        if (PREVIEW_MODE || Object.keys(MENU_CAPACITY).length === 0) return null;
+        try {
+            const res = await fetch(window.location.origin + '/api/stores/' + STORE_ID + '/menu-capacity' +
+                '?form_id=' + encodeURIComponent(FORM_ID || '') +
+                '&start=' + encodeURIComponent(startTime.toISOString()) + '&end=' + encodeURIComponent(endTime.toISOString()) +
+                (this.state.changeSource ? '&exclude_reservation=' + encodeURIComponent(this.state.changeSource.id) : ''));
+            if (!res.ok) return null;
+            const json = await res.json();
+            return Array.isArray(json && json.bookings) ? json.bookings : null;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    // いま選んでいるメニュー / オプションのキー（枠数の判定用）
+    getCapacityKeys() {
+        if (Object.keys(MENU_CAPACITY).length === 0) return [];
+        const sel = this.getSelectedOwnerIds();
+        return sel.menuIds.map(id => 'm:' + id).concat(sel.optionIds.map(id => 'o:' + id));
     }
     
     // カレンダーをレンダリング
@@ -2412,6 +2446,7 @@ class BookingForm {
     const nowAtRender = new Date();
     const today = new Date(nowAtRender);
     today.setHours(0,0,0,0);
+    const capacityKeys = this.getCapacityKeys();
     const ruleContexts = this.getRuleContexts().map(c => {
         // 事前予約可能日数の上限日を算出
         const days = (c.cs?.advance_booking_days ?? 30);
@@ -2536,6 +2571,11 @@ class BookingForm {
             ? slotEnd
             : new Date(slotStart.getTime() + timeInterval * 60000);
 
+        // メニュー / オプションごとの枠数（その項目を選んだ予約が、この時間に枠数ぶん入っていれば ✕）
+        const capacity = mcCheck(MENU_CAPACITY, capacityKeys, this.capacityBookings, slotStart.getTime(), overlapEnd.getTime());
+        // 「このメニューの枠数だけで決める」: 全体の枠数（同時刻に埋まるイベント数）を見ない。スタッフ選択のフォームではスタッフの空きを必ず見る
+        const ignoreTotal = capacity.ignoreTotal && !this.isStaffCalendarMode();
+
         // メニュー/オプションの対応時間設定（すべての時間帯に収まらないスロットは✕）
         let isWithinMenuWindows = true;
         if (menuTimeWindows.length > 0) {
@@ -2597,11 +2637,11 @@ class BookingForm {
                 }
                 return acc;
             }, 0);
-            slotEventCount = count;
+            slotEventCount = ignoreTotal ? 0 : count;
 
             // 同時刻に何件イベントがあれば予約不可にするかの閾値（1以上、デフォルト1）
             const rawMax = this.config?.calendar_settings?.max_concurrent_events;
-            const maxConcurrent = (typeof rawMax === 'number' && Number.isFinite(rawMax) && rawMax >= 1) ? Math.floor(rawMax) : 1;
+            const maxConcurrent = ignoreTotal ? Infinity : ((typeof rawMax === 'number' && Number.isFinite(rawMax) && rawMax >= 1) ? Math.floor(rawMax) : 1);
 
             // 空き状況の判定ロジック（count >= maxConcurrent で予約不可）
             if (this.isStaffCalendarMode()) {
@@ -2656,6 +2696,9 @@ class BookingForm {
             // カレンダーAPIから取得したデータがない場合、営業時間のみで判定
             isAvailable = true;
         }
+
+        // メニュー / オプションの枠数に達している時間は ✕（空き待ちの対象にはしない = slotFull は変えない）
+        if (isAvailable && capacity.full) isAvailable = false;
 
         const isSelected = this.state.selectedDate === dateStr && this.state.selectedTime === time;
                 // 選択中の日時がメニュー選択等で予約不可になった場合は選択をリセット

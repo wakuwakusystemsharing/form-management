@@ -69,6 +69,10 @@ export interface MenuOption {
   time_window_enabled?: boolean;
   time_window_start?: string;   // "09:00"
   time_window_end?: string;     // "15:00"
+  // 同時刻に予約できる枠数（ON のとき、この項目を選んだ予約が同じ時間に capacity_count 件入ると ✕。src/lib/menu-capacity.ts）
+  capacity_enabled?: boolean;
+  capacity_count?: number;
+  capacity_mode?: 'with_total' | 'own';  // メニューだけ。own = このメニューの枠数だけで決める（全体の枠数を見ない）
   additional_questions?: AdditionalQuestion[];  // 選択時に表示される追加質問
   extra_message?: OptionExtraMessage;  // 選択した状態で送信されたときに LINE トークへ追加で送るメッセージ
   // オプションのオプション（このオプションを選んだときに、さらに選べる追加のオプション。src/lib/sub-options.ts）
@@ -121,6 +125,10 @@ export interface MenuItem {
   time_window_enabled?: boolean;
   time_window_start?: string;   // "09:00"
   time_window_end?: string;     // "15:00"
+  // 同時刻に予約できる枠数（ON のとき、この項目を選んだ予約が同じ時間に capacity_count 件入ると ✕。src/lib/menu-capacity.ts）
+  capacity_enabled?: boolean;
+  capacity_count?: number;
+  capacity_mode?: 'with_total' | 'own';  // メニューだけ。own = このメニューの枠数だけで決める（全体の枠数を見ない）
   additional_questions?: AdditionalQuestion[];  // 選択時に表示される追加質問
   extra_message?: OptionExtraMessage;  // 選択した状態で送信されたときに LINE トークへ追加で送るメッセージ
   // ↓ カテゴリー共通オプション（MenuCategory.options）として使うときだけ意味を持つ
