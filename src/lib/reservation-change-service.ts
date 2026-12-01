@@ -25,6 +25,7 @@ import { dayBusinessHours, isSlotBookableForSettings } from '@/lib/staff-slot-ru
 import { resolveMaxConcurrentEvents, type CalendarEventLike } from '@/lib/staff-availability';
 import { collectMenuCapacities, reservationCapacityKeys } from '@/lib/menu-capacity';
 import { listMenuCapacityBookings } from '@/lib/menu-capacity-service';
+import { formAvailabilityCalendarIds, reservationEventCalendarId } from '@/lib/form-calendar';
 import type { FormConfig, StaticDeploy } from '@/types/form';
 import {
   CHANGE_DATES_PAGE_DAYS,
@@ -61,6 +62,8 @@ export interface ChangeStore {
   phone?: string | null;
   owner_email?: string | null;
   google_calendar_id?: string | null;
+  /** 'store_oauth' の店舗だけ、フォームごとのマイカレンダーを使う（src/lib/form-calendar.ts） */
+  google_calendar_source?: string | null;
 }
 
 type Message = Record<string, unknown>;
@@ -210,9 +213,13 @@ async function buildSlotContext(store: ChangeStore, reservation: any, config: Fo
     return { cs, durationMinutes, events, staffMode: true, capacity: 1, staffCap, otherStaffEvents, menuCapacity };
   }
 
-  const events = store.google_calendar_id
-    ? await fetchEvents(store.google_calendar_id, fromDate, toExclusive, store.id, ownEventId)
-    : undefined;
+  // 店舗のカレンダー（フォームごとのマイカレンダーを使うフォームは、そのカレンダー + 設定によって店舗のカレンダー）
+  const calendarIds = formAvailabilityCalendarIds(config, store);
+  let events: CalendarEventLike[] | null | undefined;
+  if (calendarIds.length > 0) {
+    const lists = await Promise.all(calendarIds.map((id) => fetchEvents(id, fromDate, toExclusive, store.id, ownEventId)));
+    events = lists.some((l) => l === null) ? null : lists.flatMap((l) => l || []);
+  }
   return { cs: formCs, durationMinutes, events, staffMode: false, capacity: resolveMaxConcurrentEvents(formCs), menuCapacity };
 }
 
@@ -289,7 +296,8 @@ async function applyReservationChange(adminClient: any, store: ChangeStore, rese
   }
 
   // Google カレンダーの予定（スタッフ選択の予約はスタッフのカレンダー、それ以外は店舗カレンダー）
-  const calendarId: string | null = updated.staff_calendar_id || store.google_calendar_id || null;
+  // スタッフのカレンダー → 予約に記録したカレンダー（フォームごとのマイカレンダー）→ 店舗カレンダー
+  const calendarId: string | null = reservationEventCalendarId(updated, store.google_calendar_id);
   if (calendarId && updated.google_calendar_event_id) {
     try {
       await updateReservationEvent(updated.google_calendar_event_id, buildEventParamsFromReservation(updated, calendarId, config, null), store.id);
@@ -502,7 +510,7 @@ export async function validateChangeTarget(args: {
       config = (await loadForm(adminClient, args.storeId, reservation.form_id))?.config || null;
       const { data: storeRow } = await (adminClient as any)
         .from('stores')
-        .select('id, name, phone, owner_email, google_calendar_id')
+        .select('id, name, phone, owner_email, google_calendar_id, google_calendar_source')
         .eq('id', args.storeId)
         .maybeSingle();
       store = storeRow || null;

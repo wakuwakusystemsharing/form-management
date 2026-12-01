@@ -3,6 +3,7 @@ import { getAppEnvironment } from '@/lib/env';
 import { createAdminClient } from '@/lib/supabase';
 import { listCalendarEvents } from '@/lib/google-calendar';
 import { normalizeForm } from '@/lib/form-normalizer';
+import { formAvailabilityCalendarIds } from '@/lib/form-calendar';
 import { normalizeEventTimeForClient } from '@/lib/staff-availability';
 import { getChangeExcludeEventId } from '@/lib/reservation-change-service';
 
@@ -39,7 +40,7 @@ export async function GET(
 
   const { data: store, error } = await (adminClient as any)
     .from('stores')
-    .select('google_calendar_id')
+    .select('google_calendar_id, google_calendar_source')
     .eq('id', storeId)
     .single();
 
@@ -53,19 +54,22 @@ export async function GET(
     ? [{ calendarId: store.google_calendar_id, staffId: null }]
     : [];
 
-  if (staffIdParam && formIdParam) {
+  if (formIdParam) {
     const { data: formRow } = await (adminClient as any)
       .from('reservation_forms')
       .select('config')
       .eq('id', formIdParam)
       .eq('store_id', storeId)
-      .single();
+      .maybeSingle();
 
     if (formRow?.config) {
       try {
         const normalized = normalizeForm({ id: formIdParam, store_id: storeId, config: formRow.config });
+        // フォームごとのマイカレンダーを使うフォーム: そのカレンダー（+ 設定によって店舗のカレンダー）の予定を返す
+        // （src/lib/form-calendar.ts。フォームの設定に登録されたカレンダーだけを読む）
+        targets = formAvailabilityCalendarIds(normalized.config, store).map((calendarId) => ({ calendarId, staffId: null }));
         const ss = normalized.config.staff_selection;
-        if (ss?.enabled === true) {
+        if (staffIdParam && ss?.enabled === true) {
           const staffWithCalendar = (ss.staff || []).filter((m) => m.name && m.calendar_id);
           if (staffIdParam === 'all') {
             if (staffWithCalendar.length > 0) {

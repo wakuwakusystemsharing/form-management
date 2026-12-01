@@ -4,6 +4,7 @@
  */
 
 import { Form, SpecialBusinessDay } from '@/types/form';
+import { sanitizeFormCalendar } from './form-calendar';
 import { resolveCancelRules } from './cancel-rules';
 import { normalizeStaffSchedule } from './staff-schedule';
 import { sanitizeNominationFee } from './nomination-fee';
@@ -281,6 +282,14 @@ export function normalizeForm(form: Form | Record<string, unknown>): Form {
           const raw = existingConfig?.basic_info?.complete_message
             ?? (typedConfig?.basic_info as Form['config']['basic_info'])?.complete_message;
           return typeof raw === 'string' ? raw : '';
+        })(),
+        // このフォームと連携するマイカレンダー（未設定のフォームはキーを持たない）
+        ...(() => {
+          const fc = sanitizeFormCalendar(
+            existingConfig?.basic_info?.form_calendar
+              ?? (typedConfig?.basic_info as Form['config']['basic_info'])?.form_calendar
+          );
+          return fc ? { form_calendar: fc } : {};
         })()
       },
       visit_options: (existingConfig?.visit_options || typedConfig?.visit_options || []) as Form['config']['visit_options'],

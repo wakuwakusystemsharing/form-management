@@ -42,7 +42,7 @@ export const FORM_SYNC_SECTIONS: SyncSection[] = [
 export const FORM_SYNC_SECTION_IDS: SyncSectionId[] = FORM_SYNC_SECTIONS.map((s) => s.id);
 
 /** 反映先で常に保持する項目（種別固有） */
-const PRESERVED_BASIC_INFO_KEYS: Array<keyof FormConfig['basic_info']> = ['form_name', 'liff_id', 'line_only', 'second_message'];
+const PRESERVED_BASIC_INFO_KEYS: Array<keyof FormConfig['basic_info']> = ['form_name', 'liff_id', 'line_only', 'second_message', 'form_calendar'];
 const PRESERVED_CALENDAR_KEYS: Array<keyof FormConfig['calendar_settings']> = ['show_customer_email', 'notification_email'];
 
 function clone<T>(v: T): T {
