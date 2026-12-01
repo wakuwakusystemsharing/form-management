@@ -659,8 +659,9 @@ export type ChatImageUploadResult = { ok: true; url: string } | { ok: false; sta
 /**
  * 返信で送る画像を受け取り、公開の置き場に保存して URL を返す（このあと sendChatReply に image_url として渡す）。
  * JPEG / PNG・1MB まで（画面で縮めてから送る。LINE のプレビュー画像の上限が 1MB のため）
+ * deps.now = 利用量を数える月を決める日時（省略 = いま。sendChatReply と同じく、テストから指定できる）
  */
-export async function uploadChatReplyImage(storeId: string, data: Buffer): Promise<ChatImageUploadResult> {
+export async function uploadChatReplyImage(storeId: string, data: Buffer, deps: { now?: Date } = {}): Promise<ChatImageUploadResult> {
   const { settings } = await getChatSettings(storeId);
   if (!settings.enabled) return { ok: false, status: 409, error: 'トーク機能が OFF のため、画像を送れません' };
   if (data.length === 0) return { ok: false, status: 400, error: '画像を選んでください' };
@@ -670,7 +671,7 @@ export async function uploadChatReplyImage(storeId: string, data: Buffer): Promi
   if (!info) return { ok: false, status: 400, error: '送れるのは JPEG か PNG の画像だけです' };
   try {
     const saved = await saveChatOutboundImage(storeId, data, info.type === 'png' ? 'png' : 'jpg');
-    await addChatUsageSafe(storeId, { image_bytes: data.length });
+    await addChatUsageSafe(storeId, { image_bytes: data.length }, deps.now ?? new Date());
     return { ok: true, url: saved.url };
   } catch (e) {
     console.error('[chat] 画像のアップロードエラー:', e instanceof Error ? e.message : e);
