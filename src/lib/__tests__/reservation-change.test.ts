@@ -228,6 +228,72 @@ describe('時間の〇✕', () => {
   });
 });
 
+describe('メニュー / オプションごとの枠数（予約を変更）', () => {
+  const T = (t: string) => new Date('2026-11-19T' + t + ':00+09:00').getTime();
+  const booking = (from: string, to: string, ids: string[]) => ({ start: T(from), end: T(to), ids });
+  const at = (c: ChangeSlotContext, t: string) => evaluateDaySlots(c, '2026-11-19', NOW).find((s) => s.time === t)?.ok;
+  const map = { 'm:room': { count: 1, own: false }, 'm:group': { count: 2, own: true }, 'o:patch': { count: 1, own: false } };
+
+  it('選んでいる項目が枠数に達している時間は ✕（重なる時間だけ）', () => {
+    const menuCapacity = { map, keys: ['m:room'], bookings: [booking('13:00', '14:00', ['m:room'])] };
+    expect(at(ctx({ menuCapacity }), '13:00')).toBe(false);
+    expect(at(ctx({ menuCapacity }), '14:00')).toBe(true);
+    // 所要時間が長いと、手前の時間も重なる
+    expect(at(ctx({ menuCapacity, durationMinutes: 120 }), '12:00')).toBe(false);
+  });
+
+  it('ほかの項目の予約は数えない。オプションの枠数も見る', () => {
+    const bookings = [booking('13:00', '14:00', ['o:patch'])];
+    expect(at(ctx({ menuCapacity: { map, keys: ['m:room'], bookings } }), '13:00')).toBe(true);
+    expect(at(ctx({ menuCapacity: { map, keys: ['m:cut', 'o:patch'], bookings } }), '13:00')).toBe(false);
+  });
+
+  it('カレンダーが無い店舗でも枠数は見る', () => {
+    const menuCapacity = { map, keys: ['m:room'], bookings: [booking('13:00', '14:00', ['m:room'])] };
+    expect(at(ctx({ events: undefined, menuCapacity }), '13:00')).toBe(false);
+    expect(at(ctx({ events: undefined, menuCapacity }), '15:00')).toBe(true);
+  });
+
+  it('「このメニューの枠数だけで決める」は全体の枠数を見ない（枠数までは入る）', () => {
+    const events = [ev('2026-11-19T13:00:00+09:00', '2026-11-19T14:00:00+09:00')];
+    const one = [booking('13:00', '14:00', ['m:group'])];
+    expect(at(ctx({ events }), '13:00')).toBe(false); // 設定なし = 全体の枠数で ✕
+    expect(at(ctx({ events, menuCapacity: { map, keys: ['m:group'], bookings: one } }), '13:00')).toBe(true);
+    expect(at(ctx({ events, menuCapacity: { map, keys: ['m:group'], bookings: [...one, ...one] } }), '13:00')).toBe(false);
+    // ほかのメニューも選んでいるときは、全体の枠数も守る
+    expect(at(ctx({ events, menuCapacity: { map, keys: ['m:group', 'm:cut'], bookings: one } }), '13:00')).toBe(false);
+  });
+
+  it('スタッフのカレンダーの予約は、「このメニューの枠数だけ」でもスタッフの空きを見る', () => {
+    const events = [ev('2026-11-19T13:00:00+09:00', '2026-11-19T14:00:00+09:00')];
+    expect(at(ctx({ events, staffMode: true, menuCapacity: { map, keys: ['m:group'], bookings: [] } }), '13:00')).toBe(false);
+  });
+
+  it('「営業日」の時間帯は、全体の枠数を見ないときも守る', () => {
+    const events = [ev('2026-11-19T12:00:00+09:00', '2026-11-19T15:00:00+09:00', '営業日')];
+    const slots = evaluateDaySlots(ctx({ events, menuCapacity: { map, keys: ['m:group'], bookings: [] } }), '2026-11-19', NOW);
+    expect(slots.filter((s) => s.ok).map((s) => s.time)).toEqual(['12:00', '13:00', '14:00']);
+  });
+
+  it('予約を読めなかったとき（bookings = null）は、枠数のある項目を選んでいれば ✕', () => {
+    expect(at(ctx({ menuCapacity: { map, keys: ['m:room'], bookings: null } }), '13:00')).toBe(false);
+    expect(at(ctx({ menuCapacity: { map, keys: ['m:cut'], bookings: null } }), '13:00')).toBe(true);
+  });
+
+  it('checkKeys があるときは、その項目だけ枠数を数える（全体の枠数を見るかは keys で決める）', () => {
+    const bookings = [booking('13:00', '14:00', ['m:room'])];
+    // いまの予約がもう持っている項目（m:room）は数えず、足した項目（o:patch）だけを見る
+    expect(at(ctx({ menuCapacity: { map, keys: ['m:room', 'o:patch'], checkKeys: ['o:patch'], bookings } }), '13:00')).toBe(true);
+    const events = [ev('2026-11-19T13:00:00+09:00', '2026-11-19T14:00:00+09:00')];
+    expect(at(ctx({ events, menuCapacity: { map, keys: ['m:group'], checkKeys: [], bookings: [] } }), '13:00')).toBe(true);
+  });
+
+  it('日付の一覧: 枠数で全部埋まっている日は「空きなし」', () => {
+    const menuCapacity = { map, keys: ['m:room'], bookings: [booking('10:00', '18:00', ['m:room'])] };
+    expect(evaluateChangeDays(ctx({ menuCapacity }), ['2026-11-19', '2026-11-20'], NOW).map((d) => d.status)).toEqual(['full', 'open']);
+  });
+});
+
 describe('カード', () => {
   it('最初のカード: 日時 / 時間 / メニューの変更ボタン', () => {
     const formUrl = buildChangeFormUrl(config(), DEPLOYED, RID);

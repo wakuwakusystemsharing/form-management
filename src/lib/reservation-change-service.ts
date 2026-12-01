@@ -23,6 +23,8 @@ import { hasDeployedFeature } from '@/lib/form-deploy-features';
 import { mergeStaffSchedule } from '@/lib/staff-schedule';
 import { dayBusinessHours, isSlotBookableForSettings } from '@/lib/staff-slot-rules';
 import { resolveMaxConcurrentEvents, type CalendarEventLike } from '@/lib/staff-availability';
+import { collectMenuCapacities, reservationCapacityKeys } from '@/lib/menu-capacity';
+import { listMenuCapacityBookings } from '@/lib/menu-capacity-service';
 import type { FormConfig, StaticDeploy } from '@/types/form';
 import {
   CHANGE_DATES_PAGE_DAYS,
@@ -38,6 +40,7 @@ import {
   reservationDurationMinutes,
   resolveChangeEligibility,
   resolveChangeWindowDays,
+  type ChangeMenuCapacity,
   type ChangeSlotContext,
 } from '@/lib/reservation-change';
 import {
@@ -144,9 +147,46 @@ async function fetchEvents(calendarId: string, fromDate: string, toDateExclusive
   }
 }
 
-/** 空きを判定する材料（設定 + カレンダーの予定）。fromDate 〜 toDate（両端含む）の予定を取る */
-async function buildSlotContext(store: ChangeStore, reservation: any, config: FormConfig, fromDate: string, toDate: string): Promise<ChangeSlotContext> {
+/**
+ * メニュー / オプションごとの枠数の材料（その予約が選んでいる項目 + 同じフォームのほかの予約）。
+ * 枠数を設定した項目を選んでいない予約では undefined（何も読まない）。
+ * checkKeys = 枠数を数える項目（省略 = 選んでいる項目すべて）
+ */
+async function loadChangeMenuCapacity(
+  storeId: string,
+  reservation: any,
+  config: FormConfig,
+  fromDate: string,
+  toDate: string,
+  checkKeys?: string[]
+): Promise<ChangeMenuCapacity | undefined> {
+  const map = collectMenuCapacities(config);
+  const keys = reservationCapacityKeys(reservation);
+  if (!keys.some((k) => !!map[k])) return undefined;
+  if (checkKeys && !checkKeys.some((k) => !!map[k])) return { map, keys, checkKeys, bookings: [] };
+  let bookings: ChangeMenuCapacity['bookings'] = null;
+  try {
+    bookings = await listMenuCapacityBookings({
+      storeId,
+      formId: String(reservation.form_id || ''),
+      map,
+      calendarSettings: config.calendar_settings,
+      // 前の日から日付をまたぐ予約も数える
+      fromDate: addDays(fromDate, -1),
+      toDate,
+      excludeReservationId: reservation.id,
+    });
+  } catch (e) {
+    // 読めなかったときは安全側（枠数のある項目を選んでいれば ✕）
+    console.error('[reservation-change] menu capacity load error:', e);
+  }
+  return { map, keys, checkKeys, bookings };
+}
+
+/** 空きを判定する材料（設定 + カレンダーの予定 + メニューごとの枠数）。fromDate 〜 toDate（両端含む）の予定を取る */
+async function buildSlotContext(store: ChangeStore, reservation: any, config: FormConfig, fromDate: string, toDate: string, capacityCheckKeys?: string[]): Promise<ChangeSlotContext> {
   const formCs = config.calendar_settings;
+  const menuCapacity = await loadChangeMenuCapacity(store.id, reservation, config, fromDate, toDate, capacityCheckKeys);
   const durationMinutes = reservationDurationMinutes(reservation);
   const ownEventId: string | null = reservation.google_calendar_event_id || null;
   const toExclusive = addDays(toDate, 1);
@@ -167,13 +207,13 @@ async function buildSlotContext(store: ChangeStore, reservation: any, config: Fo
       const others = staff.filter((m) => m && m.name && m.calendar_id && m.calendar_id !== reservation.staff_calendar_id);
       otherStaffEvents = await Promise.all(others.map((m) => fetchEvents(m.calendar_id, fromDate, toExclusive, store.id, ownEventId)));
     }
-    return { cs, durationMinutes, events, staffMode: true, capacity: 1, staffCap, otherStaffEvents };
+    return { cs, durationMinutes, events, staffMode: true, capacity: 1, staffCap, otherStaffEvents, menuCapacity };
   }
 
   const events = store.google_calendar_id
     ? await fetchEvents(store.google_calendar_id, fromDate, toExclusive, store.id, ownEventId)
     : undefined;
-  return { cs: formCs, durationMinutes, events, staffMode: false, capacity: resolveMaxConcurrentEvents(formCs) };
+  return { cs: formCs, durationMinutes, events, staffMode: false, capacity: resolveMaxConcurrentEvents(formCs), menuCapacity };
 }
 
 const menuNamesOf = (r: { menu_name?: string | null; submenu_name?: string | null; selected_menus?: unknown }): string => {
@@ -561,6 +601,7 @@ const asRecord = (v: unknown): Record<string, unknown> => (v && typeof v === 'ob
  * メニュー変更フォームの送信（と、送信前の「いまの時間に入るか」の確認）。
  * - 日時がそのまま: 所要時間が延びたときだけ、カレンダーの空き（自分の予定は除く）と営業時間の終わりを確認
  * - 日時を選び直した: フォームの規則（受付期間・営業時間など）とカレンダーの空きを確認
+ * - メニュー / オプションごとの枠数: 枠数に達している項目には変えられない（日時がそのままなら、新しく足した項目だけを数える）
  * 入らなければ 409 slot_taken（フォームが日時の選び直しを出す）
  */
 export async function changeReservationMenu(input: MenuChangeInput): Promise<MenuChangeResult> {
@@ -589,12 +630,38 @@ export async function changeReservationMenu(input: MenuChangeInput): Promise<Men
   }
   const slotChanged = date !== currentDate || time !== currentTime;
 
+  // メニュー / オプションごとの枠数: 日時を選び直したときは選んだ項目すべて、
+  // 日時がそのままのときは新しく足した項目だけを数える（いまの予約がもう持っている項目は数え直さない）
+  const newKeys = reservationCapacityKeys({ selected_menus: menus, selected_options: options });
+  const oldKeys = reservationCapacityKeys(reservation);
+  const capacityCheckKeys = slotChanged ? newKeys : newKeys.filter((k) => !oldKeys.includes(k));
+  const capacityMap = calendarMode && config ? collectMenuCapacities(config) : {};
+  const needCapacity = capacityCheckKeys.some((k) => !!capacityMap[k]);
+  // カレンダーの空き（local では見ない）
+  const calendarStore = getAppEnvironment() !== 'local' && (slotChanged || duration > oldDuration) ? store : null;
+
   let fits = true;
-  if (calendarMode && config && store && getAppEnvironment() !== 'local' && (slotChanged || duration > oldDuration)) {
-    const withNewDuration = { ...reservation, customer_info: { ...asRecord(reservation.customer_info), total_duration: duration } };
-    const ctx = await buildSlotContext(store, withNewDuration, config, date, date);
+  if (calendarMode && config && (calendarStore || needCapacity)) {
+    const withNew = {
+      ...reservation,
+      ...(menus.length > 0 ? { selected_menus: menus, selected_options: options } : {}),
+      customer_info: { ...asRecord(reservation.customer_info), total_duration: duration },
+    };
+    const ctx: ChangeSlotContext = calendarStore
+      ? await buildSlotContext(calendarStore, withNew, config, date, date, capacityCheckKeys)
+      : {
+          // 枠数だけを確かめる（カレンダーの予定は見ない）
+          cs: config.calendar_settings,
+          durationMinutes: duration,
+          events: undefined,
+          staffMode: false,
+          capacity: resolveMaxConcurrentEvents(config.calendar_settings),
+          menuCapacity: await loadChangeMenuCapacity(input.storeId, withNew, config, date, date, capacityCheckKeys),
+        };
     const free = isSlotFreeByEvents(ctx, date, time);
-    if (slotChanged) {
+    if (!calendarStore) {
+      fits = free;
+    } else if (slotChanged) {
       fits = free && listChangeWindowDates(config.calendar_settings, now).includes(date) && isSlotBookableForSettings(ctx.cs, { date, time, durationMinutes: duration, now });
     } else {
       // 日時はそのまま: 受付期間などは見直さず、延びたぶんが営業時間と次の予定に収まるかだけを見る
