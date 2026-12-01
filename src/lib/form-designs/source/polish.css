@@ -144,16 +144,20 @@ body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; 
     background-color: #fff6f6;
     line-height: 1.6;
 }
+/* アイコンは外部のアイコン用書体に頼らず、SVG をマスクにして描く。
+   フォームを配信するときの設定（CSP）では外部のアイコン用書体を読み込めないため。
+   色は color で決まる（デザインごとの層が color を上書きしている） */
 .notice-banner::before {
-    content: "\f06a";
-    font-family: "Font Awesome 6 Free";
-    font-weight: 900;
+    content: "";
     position: absolute;
     left: 15px;
     top: 13px;
-    font-size: 16px;
-    line-height: 1.4;
+    width: 16px;
+    height: 22px;
     color: #e5484d;
+    background-color: currentColor;
+    -webkit-mask: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill-rule='evenodd' d='M12 2a10 10 0 100 20 10 10 0 000-20zm-1.3 5h2.6v7.2h-2.6V7zm1.3 8.7a1.55 1.55 0 110 3.1 1.55 1.55 0 010-3.1z'/%3E%3C/svg%3E") center / contain no-repeat;
+    mask: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill-rule='evenodd' d='M12 2a10 10 0 100 20 10 10 0 000-20zm-1.3 5h2.6v7.2h-2.6V7zm1.3 8.7a1.55 1.55 0 110 3.1 1.55 1.55 0 010-3.1z'/%3E%3C/svg%3E") center / contain no-repeat;
 }
 .notice-link-buttons { margin-bottom: 26px; }
 .notice-link-button {
@@ -166,13 +170,22 @@ body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; 
 }
 .notice-link-button[href^="tel:"]::before,
 .notice-link-button[target="_blank"]::before {
-    font-family: "Font Awesome 6 Free";
-    font-weight: 900;
-    font-size: 13px;
+    content: "";
+    display: inline-block;
+    width: 13px;
+    height: 13px;
     margin-right: 7px;
+    vertical-align: -1px;
+    background-color: currentColor;
 }
-.notice-link-button[href^="tel:"]::before { content: "\f095"; }
-.notice-link-button[target="_blank"]::before { content: "\f35d"; }
+.notice-link-button[href^="tel:"]::before {
+    -webkit-mask: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M6.62 10.79c1.44 2.83 3.76 5.14 6.59 6.59l2.2-2.2c.27-.27.67-.36 1.02-.24 1.12.37 2.33.57 3.57.57.55 0 1 .45 1 1V20c0 .55-.45 1-1 1-9.39 0-17-7.61-17-17 0-.55.45-1 1-1h3.5c.55 0 1 .45 1 1 0 1.25.2 2.45.57 3.57.11.35.03.74-.25 1.02l-2.2 2.2z'/%3E%3C/svg%3E") center / contain no-repeat;
+    mask: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M6.62 10.79c1.44 2.83 3.76 5.14 6.59 6.59l2.2-2.2c.27-.27.67-.36 1.02-.24 1.12.37 2.33.57 3.57.57.55 0 1 .45 1 1V20c0 .55-.45 1-1 1-9.39 0-17-7.61-17-17 0-.55.45-1 1-1h3.5c.55 0 1 .45 1 1 0 1.25.2 2.45.57 3.57.11.35.03.74-.25 1.02l-2.2 2.2z'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+.notice-link-button[target="_blank"]::before {
+    -webkit-mask: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M19 19H5V5h7V3H5c-1.11 0-2 .9-2 2v14c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2v-7h-2v7zM14 3v2h3.59l-9.83 9.83 1.41 1.41L19 6.41V10h2V3h-7z'/%3E%3C/svg%3E") center / contain no-repeat;
+    mask: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M19 19H5V5h7V3H5c-1.11 0-2 .9-2 2v14c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2v-7h-2v7zM14 3v2h3.59l-9.83 9.83 1.41 1.41L19 6.41V10h2V3h-7z'/%3E%3C/svg%3E") center / contain no-repeat;
+}
 .notice-link-button:active { transform: scale(0.97); }
 @media (hover: hover) and (pointer: fine) {
     .notice-link-button:hover { background-color: var(--pl-tint); box-shadow: 0 4px 14px var(--pl-ring); }
@@ -909,13 +922,16 @@ a:focus-visible,
 .calendar-scroll-hint .scroll-hint-arrow { font-size: 0 !important; margin: 0; }
 .side-nav a span::before,
 .calendar-scroll-hint .scroll-hint-arrow::before {
-    content: "\f078";
-    font-family: "Font Awesome 6 Free";
-    font-weight: 900;
-    font-size: 17px;
-    line-height: 1;
+    content: "";
+    display: inline-block;
+    width: 17px;
+    height: 17px;
+    vertical-align: middle;
+    background-color: currentColor;
+    -webkit-mask: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M5 9l7 7 7-7' fill='none' stroke='black' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
+    mask: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M5 9l7 7 7-7' fill='none' stroke='black' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
 }
-.calendar-scroll-hint .scroll-hint-arrow::before { font-size: 11px; }
+.calendar-scroll-hint .scroll-hint-arrow::before { width: 11px; height: 11px; }
 
 /* ---------- 版-1: ヘッダーの高さを抑えて、入力欄を早く見せる ---------- */
 .form-header { padding: 22px 20px 20px; }

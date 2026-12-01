@@ -197,6 +197,29 @@ describe('層の中身', () => {
     expect(missing).toEqual([]);
   });
 
+  it('外部のアイコン用書体（Font Awesome）に頼らない（配信の設定で読み込めないため、アイコンは SVG で描く）', () => {
+    for (const file of fs.readdirSync(SOURCE_DIR)) {
+      const text = fs.readFileSync(path.join(SOURCE_DIR, file), 'utf8');
+      expect(text, file).not.toContain('Font Awesome');
+      // アイコン用書体の文字コード（content: "＼f06a" の形）も使わない
+      expect(/content:\s*"\\f[0-9a-f]{3}"/i.test(text), file).toBe(false);
+    }
+    const polish = fs.readFileSync(path.join(SOURCE_DIR, 'polish.css'), 'utf8');
+    // 注意書きの「！」・電話・外部リンク・矢印の 4 つを、マスクで描いている（-webkit- 付きと両方）
+    const count = (needle: string) => polish.split(needle).length - 1;
+    expect(count('\n    mask: url("data:image/svg+xml')).toBe(4);
+    expect(count('\n    -webkit-mask: url("data:image/svg+xml')).toBe(4);
+    // デザインを選んだフォームの配信の設定でも、アイコン用書体の読み込み元は許可していない（data: の画像は許可）
+    const csp = buildFormContentSecurityPolicy(generate(makeForm({ id: 'salon' })));
+    expect(csp).not.toContain('cdnjs');
+    expect(csp).toContain("img-src 'self' data: https:;");
+  });
+
+  it('「更新して他のフォームにも反映」の説明に、デザインも反映されることを書いている', async () => {
+    const { FORM_SYNC_SECTIONS } = await import('@/lib/form-sync');
+    expect(FORM_SYNC_SECTIONS.find((sec) => sec.id === 'basic_display')?.description).toContain('フォームのデザイン');
+  });
+
   it('層が頼っている「修正」ボタンの印・項目の ID が、いまのフォームにある', () => {
     const html = generate(makeForm());
     for (const needle of ['id="menu-field"', 'id="datetime-field"', 'id="message-field"', 'class="summary-box"', 'id="summary-content"', 'id="submit-button"', 'id="calendar-table"', 'id="current-month"', 'class="form-content"', 'class="form-header"']) {
