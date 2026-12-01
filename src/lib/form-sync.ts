@@ -29,7 +29,7 @@ export interface SyncSection {
 
 /** ダイアログに出す順。既定はすべて ON */
 export const FORM_SYNC_SECTIONS: SyncSection[] = [
-  { id: 'basic_display', label: '基本情報（共通部分）', description: 'テーマカラー・ロゴ・注意書き・ボタン文言・完了メッセージ（フォーム名・LIFF ID・種別固有の設定は除く）' },
+  { id: 'basic_display', label: '基本情報（共通部分）', description: 'フォームのデザイン・テーマカラー・ロゴ・注意書き・ボタン文言・完了メッセージ（フォーム名・LIFF ID・種別固有の設定は除く）' },
   { id: 'menu_structure', label: 'メニュー構成', description: 'カテゴリー・メニュー・サブメニュー・オプション・追加質問・画像・複数選択の設定' },
   { id: 'selections', label: '詳細設定（性別・ご来店回数・クーポン・スタッフ選択）', description: '各選択の ON/OFF・選択肢・追加時間・表示設定' },
   { id: 'custom_fields', label: 'カスタム項目・画像 or テキスト設置', description: 'カスタム項目（追加質問含む）と任意位置のテキスト / 画像ブロック' },
