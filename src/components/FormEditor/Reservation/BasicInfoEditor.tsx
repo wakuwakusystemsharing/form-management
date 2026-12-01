@@ -9,6 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 
 import { getReservationFormName } from '@/lib/form-display-name';
 import FormCalendarSettings from './FormCalendarSettings';
+import FormDesignPicker from './FormDesignPicker';
 interface BasicInfoEditorProps {
   form: Form;
   onUpdate: (form: Form) => void;
@@ -137,6 +138,9 @@ const BasicInfoEditor: React.FC<BasicInfoEditorProps> = ({
       {userRole === 'service_admin' && (
         <FormCalendarSettings form={form} onUpdate={onUpdate} theme={theme} />
       )}
+
+      {/* フォームのデザイン（テーマカラーの上） */}
+      <FormDesignPicker form={form} onUpdate={onUpdate} />
 
       <div className="space-y-2">
         <Label htmlFor="theme_color">テーマカラー</Label>
