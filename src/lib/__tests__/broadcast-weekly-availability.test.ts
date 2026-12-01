@@ -255,7 +255,9 @@ describe('選んだ曜日の実行（local）', () => {
     expect(b.payloads).toHaveLength(1);
     const payload = JSON.stringify(b.payloads);
     for (const word of ['今週の空き状況', '11/21(土)', '11/27(金)', '午前', '休み', 'A店']) expect(payload).toContain(word);
-    expect(Object.values(b.links)).toContain('https://liff.line.me/1234567890-abcdefgh');
+    // ボタンは予約フォーム（LIFF）へ直接（計測リンクにしない）
+    expect(payload).toContain('https://liff.line.me/1234567890-abcdefgh');
+    expect(b.links).toEqual({});
     const { recipients } = await repo.listBroadcastRecipients(b.id);
     expect(recipients.map((r) => r.display_name).sort()).toEqual(['佐藤', '鈴木']);
   });

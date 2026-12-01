@@ -1153,7 +1153,7 @@ export default function LineFlexEditorDialog({ storeId, store, forms, others = [
                   <Label htmlFor="flex_alt" className="text-xs">通知・トーク一覧に出る文（代替テキスト） <span className="text-destructive">*</span></Label>
                   <Input id="flex_alt" value={altText} maxLength={LINE_FLEX_ALT_TEXT_MAX} onChange={(e) => { setAltText(e.target.value); touch(); }} placeholder="例: メニューのご案内" />
                 </div>
-                <Check checked={trackTaps} onChange={(v) => { setTrackTaps(v); touch(); }} label="ボタンのタップ数を計測する" hint="ボタンの URL を計測リンク経由にします（リンク先は変わりません）。OFF にすると直接リンクになります" />
+                <Check checked={trackTaps} onChange={(v) => { setTrackTaps(v); touch(); }} label="ボタンのタップ数を計測する" hint="ボタンの URL を計測リンク経由にします（リンク先は変わりません）。OFF にすると直接リンクになります。予約フォームなど LIFF の URL（liff.line.me）は、計測リンクを通すと予約内容がトークに送られなくなるため、常に直接リンクです（タップ数は数えません）" />
                 <Check checked={showChoiceText} onChange={(v) => { setShowChoiceText(v); touch(); }} label="分岐ボタンを押したとき、選んだ内容をお客様のトークに表示する" hint="「押したら次のメッセージを送る」ボタン・分岐アンケートの選択肢が対象です。ON = ボタンの文言がお客様の発言として残ります / OFF = 何も表示せず次のメッセージだけ届きます" />
                 <Check checked={enabled} onChange={(v) => { setEnabled(v); touch(); }} label="有効" hint="OFF にするとキーワード応答・あいさつメッセージ・差し込みを止めます（内容は残ります）" />
               </section>
