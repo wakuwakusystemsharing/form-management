@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { reservationEventCalendarId } from '@/lib/form-calendar';
 import fs from 'fs';
 import path from 'path';
 import { getAppEnvironment } from '@/lib/env';
@@ -538,7 +539,8 @@ export async function PATCH(
     // （スタッフ選択予約はスタッフのカレンダーから、それ以外は従来どおり店舗カレンダーから削除）
     if (status === 'cancelled' && reservation.google_calendar_event_id) {
       try {
-        let targetCalendarId: string | null = (existing as { staff_calendar_id?: string | null }).staff_calendar_id || null;
+        // スタッフのカレンダー → 予約に記録したカレンダー（フォームごとのマイカレンダー）→ 店舗カレンダー
+        let targetCalendarId: string | null = reservationEventCalendarId(existing, null);
         if (!targetCalendarId) {
           const { data: storeData } = await (adminClient as any)
             .from('stores')
@@ -570,8 +572,9 @@ export async function PATCH(
           .eq('id', reservation.store_id)
           .single();
         const storeCalendarId: string | null = storeData?.google_calendar_id || null;
-        const oldCalendarId: string | null = existing.staff_calendar_id || storeCalendarId;
-        const newCalendarId: string | null = reservation.staff_calendar_id || storeCalendarId;
+        // 担当なしの予約は、予約に記録したカレンダー（フォームごとのマイカレンダー）→ 店舗カレンダー
+        const oldCalendarId: string | null = reservationEventCalendarId(existing, storeCalendarId);
+        const newCalendarId: string | null = reservationEventCalendarId(reservation, storeCalendarId);
 
         if (!formConfig) formConfig = await loadFormConfig(adminClient, reservation.form_id);
         const eventParams = buildEventParamsFromReservation(reservation, newCalendarId || '', formConfig, staffResolved);

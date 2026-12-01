@@ -9,6 +9,7 @@
  * - 設定: 月間上限・超過時の扱い・配信停止 / 再開キーワード・自動配信の実行時刻、LINE の今月の通数
  */
 import { randomUUID } from 'crypto';
+import { formAvailabilityCalendarIds } from '@/lib/form-calendar';
 import type { Broadcast, BroadcastAutomation, BroadcastAutomationInput, BroadcastSettings, BroadcastSticker, LineQuotaInfo } from '@/types/broadcast';
 import type { LineFlexMessage } from '@/types/line-flex';
 import { buildCustomerFacts, jstDateOf, normalizeAudience } from '@/lib/broadcast-audience';
@@ -424,8 +425,11 @@ export async function computeWeeklyAvailability(storeId: string, trigger: Weekly
       return { date, slots: [...byTime.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([time, ok]) => ({ time, ok })) };
     });
   } else {
-    const events = store?.google_calendar_id ? await fetchEvents(store.google_calendar_id) : undefined;
-    if (events === null) return fail(calendarError, staff);
+    // フォームごとのマイカレンダーを使うフォームは、そのカレンダー（+ 設定によって店舗のカレンダー）
+    const calendarIds = formAvailabilityCalendarIds(config, store);
+    const lists = await Promise.all(calendarIds.map((id) => fetchEvents(id)));
+    if (lists.some((l) => l === null)) return fail(calendarError, staff);
+    const events = calendarIds.length === 0 || lists.some((l) => l === undefined) ? undefined : lists.flatMap((l) => l || []);
     const ctx: ChangeSlotContext = { cs: formCs, durationMinutes, events, staffMode: false, capacity: resolveMaxConcurrentEvents(formCs) };
     daySlots = dates.map((date) => ({ date, slots: evaluateDaySlots(ctx, date, now) }));
   }

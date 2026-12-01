@@ -9,6 +9,7 @@
  * 予約・キャンセルの処理を巻き込まないよう、ここの関数は失敗しても例外を外に出さない（登録 API を除く）
  */
 import fs from 'fs';
+import { formAvailabilityCalendarIds } from '@/lib/form-calendar';
 import path from 'path';
 import { after } from 'next/server';
 import { getAppEnvironment } from '@/lib/env';
@@ -67,6 +68,7 @@ export interface WaitlistStore {
   name?: string | null;
   phone?: string | null;
   google_calendar_id?: string | null;
+  google_calendar_source?: string | null;
   line_channel_access_token?: string | null;
 }
 
@@ -93,7 +95,7 @@ export async function loadWaitlistStore(storeId: string): Promise<WaitlistStore 
   try {
     const client = createAdminClient() as any;
     if (!client) return null;
-    const { data } = await client.from('stores').select('id, name, phone, google_calendar_id, line_channel_access_token').eq('id', storeId).maybeSingle();
+    const { data } = await client.from('stores').select('id, name, phone, google_calendar_id, google_calendar_source, line_channel_access_token').eq('id', storeId).maybeSingle();
     return data || null;
   } catch {
     return null;
@@ -194,9 +196,12 @@ export async function evaluateWaitlistSlot(
 
   // 店舗カレンダーで見る（同時刻に埋まるイベント数まで）
   if (!isSlotBookableForSettings(formCs, input)) return 'closed';
-  if (!store.google_calendar_id) return 'open';
-  const events = await getEvents(cache, store.google_calendar_id, date, store.id);
-  if (events === null) return 'unknown';
+  // フォームごとのマイカレンダーを使うフォームは、そのカレンダー（+ 設定によって店舗のカレンダー）
+  const calendarIds = formAvailabilityCalendarIds(config, store);
+  if (calendarIds.length === 0) return 'open';
+  const lists = await Promise.all(calendarIds.map((id) => getEvents(cache, id, date, store.id)));
+  if (lists.some((l) => l === null)) return 'unknown';
+  const events = lists.flatMap((l) => l || []);
   const ctx: ChangeSlotContext = { cs: formCs, durationMinutes, events, staffMode: false, capacity: resolveMaxConcurrentEvents(formCs) };
   return isSlotFreeByEvents(ctx, date, time) ? 'open' : 'full';
 }
