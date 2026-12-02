@@ -7,7 +7,7 @@
  */
 import React, { useCallback, useEffect, useState } from 'react';
 import { fetchWithAuth } from '@/lib/client-auth';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { AnalyticsCard } from '@/components/analytics/AnalyticsParts';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
@@ -181,15 +181,12 @@ export default function ReservationSourcesPanel({ storeId, dateFrom = null, date
   return (
     <div className="space-y-3 md:space-y-4" data-slot="reservation-sources">
       {(hasStats || statsError) && (
-        <Card data-slot="reservation-source-stats">
-          <CardHeader>
-            <CardTitle className="text-base">経路ごとの予約</CardTitle>
-            <CardDescription>
-              {scopeLabel ? `集計対象: ${scopeLabel}。` : ''}
-              期間は予約日で数えます。キャンセル済みの予約は予約数・売上に含めません。
-            </CardDescription>
-          </CardHeader>
-          <CardContent className={`space-y-3 text-sm ${statsLoading ? 'opacity-60 transition-opacity' : ''}`} aria-busy={statsLoading || undefined}>
+        <AnalyticsCard
+          slot="reservation-source-stats"
+          title="経路ごとの予約"
+          hint={`${scopeLabel ? `集計対象: ${scopeLabel}。` : ''}期間は予約日で数えます。キャンセル済みの予約は予約数・売上に含めません。`}
+        >
+          <div className={`space-y-3 text-sm ${statsLoading ? 'opacity-60 transition-opacity' : ''}`} aria-busy={statsLoading || undefined}>
             {statsError && <p className="rounded-md border border-red-200 bg-red-50 p-3 text-red-700">{statsError}</p>}
             {stats && hasStats && (
               <>
@@ -240,18 +237,12 @@ export default function ReservationSourcesPanel({ storeId, dateFrom = null, date
                 </p>
               </>
             )}
-          </CardContent>
-        </Card>
+          </div>
+        </AnalyticsCard>
       )}
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">流入経路を作る</CardTitle>
-          <CardDescription>
-            店頭ポップ・チラシ・Instagram など、置き場所ごとに別々の URL と QR コードを作ると、どこから予約が入ったかが分かります。
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-3 text-sm">
+      <AnalyticsCard title="流入経路を作る" hint="店頭ポップ・チラシ・Instagram など、置き場所ごとに別々の URL と QR コードを作ると、どこから予約が入ったかが分かります。">
+        <div className="space-y-3 text-sm">
           {forms.length === 0 && !loading ? (
             <p className="text-muted-foreground">予約フォームがまだありません。先に予約フォームを作成してください。</p>
           ) : (
@@ -286,23 +277,17 @@ export default function ReservationSourcesPanel({ storeId, dateFrom = null, date
               {reachedMax && <p className="text-xs text-muted-foreground">経路は {max} 件まで作成できます。</p>}
             </>
           )}
-        </CardContent>
-      </Card>
+        </div>
+      </AnalyticsCard>
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">流入経路の一覧</CardTitle>
-          <CardDescription>
-            「読まれた数」は URL や QR コードが開かれた回数の目安です（開いただけで予約しなかった人も数えます）。
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-3 text-sm">
+      <AnalyticsCard title="流入経路の一覧" hint="「読まれた数」は URL や QR コードが開かれた回数の目安です（開いただけで予約しなかった人も数えます）。">
+        <div className="space-y-3 text-sm">
           {error && <p className="rounded-md border border-red-200 bg-red-50 p-3 text-red-700">{error}</p>}
           {loading && <p className="text-muted-foreground">読み込み中…</p>}
           {!loading && !error && sources.length === 0 && <p className="text-muted-foreground">まだ経路がありません。上の「流入経路を作る」から作成してください。</p>}
 
           {sources.map((s) => (
-            <div key={s.id} className={`space-y-2 rounded-lg border p-3 ${s.active ? '' : 'bg-muted/40'}`} data-slot="reservation-source">
+            <div key={s.id} className={`space-y-2 rounded-xl border p-3 ${s.active ? '' : 'bg-muted/40'}`} data-slot="reservation-source">
               <div className="flex flex-wrap items-center gap-2">
                 {editing?.id === s.id ? (
                   <>
@@ -364,8 +349,8 @@ export default function ReservationSourcesPanel({ storeId, dateFrom = null, date
               )}
             </div>
           ))}
-        </CardContent>
-      </Card>
+        </div>
+      </AnalyticsCard>
     </div>
   );
 }
