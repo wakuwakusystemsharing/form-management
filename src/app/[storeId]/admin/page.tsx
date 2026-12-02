@@ -4,11 +4,9 @@ import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useParams, useSearchParams, useRouter } from 'next/navigation';
 import Image from 'next/image';
 import { getSupabaseClient } from '@/lib/supabase';
-import ReservationInfoRows from '@/components/ReservationInfoRows';
 import { formatStayRangeShort, isStayReservation } from '@/lib/stay-display';
 import StoreAdminGuide, { GuideHint } from '@/components/StoreAdminGuide';
 import { STORE_ADMIN_HINTS } from '@/lib/store-admin-guide';
-import type { AdminReservationInput } from '@/lib/reservation-detail-items';
 import { User } from '@supabase/supabase-js';
 import { Store } from '@/types/store';
 import { Form } from '@/types/form';
@@ -33,20 +31,21 @@ import ChatPanel from '@/components/chat/ChatPanel';
 import StoreDashboard, { ReservationStatusChip } from '@/components/dashboard/StoreDashboard';
 import ChatNotificationSettings from '@/components/chat/ChatNotificationSettings';
 import ReservationAnalytics from '@/components/ReservationAnalytics';
-import WaitlistPanel from '@/components/WaitlistPanel';
+import ReservationsTab from '@/components/reservations/ReservationsTab';
+import ReservationDetail from '@/components/reservations/ReservationDetail';
+import { ManualEntryBadge } from '@/components/reservations/ReservationBadges';
+import { resolveReservationView } from '@/lib/reservation-list';
 import CustomerList from '@/components/CustomerList';
 import CustomerDetail from '@/components/CustomerDetail';
 import CustomerAnalytics from '@/components/CustomerAnalytics';
 import SurveyAnalytics from '@/components/SurveyAnalytics';
 import { ChipFilter } from '@/components/customers/ChipTabs';
-import ReservationEditForm from '@/components/ReservationEditForm';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useToast } from '@/components/ui/use-toast';
@@ -89,32 +88,6 @@ interface Reservation {
   source_medium?: string | null;
 }
 
-// 外部予約メール連携（媒体）バッジ
-const EXTERNAL_SOURCE_LABELS: Record<string, string> = {
-  salonboard: 'ホットペッパー',
-  ekiten: 'エキテン',
-};
-function externalBadge(reservation: unknown) {
-  const r = reservation as { is_external?: boolean; external_source?: string };
-  if (!r.is_external) return null;
-  return (
-    <span className="text-[10px] px-1.5 py-0.5 rounded-full font-medium bg-purple-50 text-purple-700 border border-purple-200 whitespace-nowrap">
-      {EXTERNAL_SOURCE_LABELS[r.external_source || ''] || '外部'}予約
-    </span>
-  );
-}
-
-// 店舗側手動予約フォーム（スタッフの代理登録）で作成された予約のバッジ
-function manualEntryBadge(reservation: unknown) {
-  const r = reservation as { customer_info?: { entry_source?: string }; line_user_id?: string | null };
-  if (r.customer_info?.entry_source !== 'staff_manual') return null;
-  return (
-    <span className="text-[10px] px-1.5 py-0.5 rounded-full font-medium bg-[rgb(254,225,190)] text-[rgb(200,100,10)] border border-[rgb(244,144,49)]/40 whitespace-nowrap">
-      店舗登録{r.line_user_id ? '' : '（LINEなし）'}
-    </span>
-  );
-}
-
 export default function StoreAdminPage() {
   const params = useParams();
   const searchParams = useSearchParams();
@@ -153,7 +126,6 @@ export default function StoreAdminPage() {
   // タブとフィルター
   const requestedTab = searchParams.get('tab') || 'dashboard';
   const [formSearchQuery, setFormSearchQuery] = useState('');
-  const [reservationFilterStatus, setReservationFilterStatus] = useState<string>('all');
   const [reservationSearchQuery, setReservationSearchQuery] = useState<string>('');
   const debouncedReservationSearch = useDebounce(reservationSearchQuery, 300);
   const [surveyResponseSearchQuery, setSurveyResponseSearchQuery] = useState<string>('');
@@ -161,7 +133,7 @@ export default function StoreAdminPage() {
   const [dashboardReservationSearch, setDashboardReservationSearch] = useState<string>('');
   const debouncedDashboardReservationSearch = useDebounce(dashboardReservationSearch, 300);
   const router = useRouter();
-  const reservationView = searchParams.get('view') || 'list';
+  const reservationViewParam = searchParams.get('view');
 
   // 顧客管理関連
   const [selectedCustomerId, setSelectedCustomerId] = useState<string | null>(null);
@@ -202,6 +174,7 @@ export default function StoreAdminPage() {
   const visibleTabIds = resolveVisibleTabs(visibleTabsForUser);
   // タブ内の項目単位の表示（フォーム管理 / 顧客詳細の履歴）。上位管理者はすべて表示
   const adminOptions = resolveAdminVisibleOptions(visibleTabsForUser, store?.admin_visible_options ?? null, !applyStoreSettings);
+  const reservationView = resolveReservationView(reservationViewParam, adminOptions.reservation_forms);
   // メニューに出す項目（タブ + カレンダー。カレンダーは未設定なら「予約管理」に連動）
   // トーク: 表示の設定（admin_visible_options.chat。未設定は非表示）が ON で、運営がトーク機能を ON にした店舗だけ出す
   const [chatState, setChatState] = useState<{ enabled: boolean; unread: number }>({ enabled: false, unread: 0 });
@@ -234,6 +207,7 @@ export default function StoreAdminPage() {
   const navIds = buildStoreAdminNav(visibleTabIds, { calendar: adminOptions.calendar, richMenu: adminOptions.rich_menu, chat: showChat, guide: adminOptions.feature_guide });
   const activeTab = navIds.includes(requestedTab as (typeof navIds)[number]) ? requestedTab : navIds[0];
   const wallTabVisible = visibleTabIds.includes('walls');
+  const customersTabVisible = visibleTabIds.includes('customers');
 
   // ダッシュボード用: 本日（JST）の抽選参加数
   useEffect(() => {
@@ -626,17 +600,39 @@ export default function StoreAdminPage() {
     return 'フォーム不明';
   }, [forms]);
 
+  // 予約の詳細（予約管理タブの右の欄と、予約詳細のダイアログで同じものを使う）
+  const renderReservationDetail = (reservation: Reservation) => (
+    <ReservationDetail
+      storeId={storeId}
+      reservation={reservation}
+      formConfig={forms.find((f) => f.id === reservation.form_id)?.config}
+      formName={getFormName(reservation.form_id)}
+      editing={isEditingReservation}
+      onEditingChange={setIsEditingReservation}
+      onChanged={(patch) => {
+        setSelectedReservation((prev) => (prev && prev.id === reservation.id ? ({ ...prev, ...patch } as Reservation) : prev));
+        setReservations((prev) => prev.map((r) => (r.id === reservation.id ? ({ ...r, ...patch } as Reservation) : r)));
+      }}
+      onOpenCustomer={
+        customersTabVisible
+          ? (customerId) => {
+              // 予約詳細のダイアログを閉じてから、顧客詳細を開く（2 つを重ねない）
+              setShowReservationDetail(false);
+              setIsEditingReservation(false);
+              setSelectedCustomerId(customerId);
+              setShowCustomerDetail(true);
+            }
+          : undefined
+      }
+    />
+  );
+
   // フィルタリング
   const filteredForms = forms.filter(form => {
     if (!formSearchQuery) return true;
     const query = formSearchQuery.toLowerCase();
     const formName = getReservationFormName(form, '');
     return formName.toLowerCase().includes(query);
-  });
-
-  const filteredReservations = reservations.filter(reservation => {
-    if (reservationFilterStatus === 'all') return true;
-    return reservation.status === reservationFilterStatus;
   });
 
   // 統計情報（早期リターンの前に定義）
@@ -690,6 +686,7 @@ export default function StoreAdminPage() {
               return;
             }
             setSelectedReservation(found);
+            setIsEditingReservation(false);
             setShowReservationDetail(true);
           }}
           recent={
@@ -717,11 +714,12 @@ export default function StoreAdminPage() {
                         className="dash-row flex w-full items-center justify-between gap-3 rounded-lg px-2 py-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         onClick={() => {
                           setSelectedReservation(reservation);
+                          setIsEditingReservation(false);
                           setShowReservationDetail(true);
                         }}
                       >
                         <span className="min-w-0 flex-1">
-                          <span className="flex items-center gap-1.5 font-semibold">{reservation.customer_name}{manualEntryBadge(reservation)}</span>
+                          <span className="flex items-center gap-1.5 font-semibold">{reservation.customer_name}<ManualEntryBadge reservation={reservation} /></span>
                           <span className="block text-xs text-muted-foreground">
                             {isStayReservation(reservation) ? formatStayRangeShort(reservation) : `${new Intl.DateTimeFormat('ja-JP').format(new Date(reservation.reservation_date))} ${reservation.reservation_time}`}
                           </span>
@@ -903,334 +901,44 @@ export default function StoreAdminPage() {
 
       case 'reservations':
         return (
-          <div className="space-y-5 p-4 lg:p-6">
-            <StoreAdminGuide tab="reservations" />
-            <Card className="shadow-sm">
-              <CardHeader className="pb-4">
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div className="space-y-1.5">
-                    <CardTitle className="text-base">予約管理</CardTitle>
-                    <CardDescription>予約の確認・管理を行います</CardDescription>
-                  </div>
-                  {adminOptions.calendar && (
-                    <Button type="button" variant="outline" size="sm" onClick={() => router.push(`/${storeId}/admin?tab=calendar`)}>
-                      カレンダーで見る
-                    </Button>
-                  )}
-                </div>
-              </CardHeader>
-              <CardContent className="space-y-6">
-                {/* フォーム管理セクション */}
-                {adminOptions.reservation_forms && (
-                <div className="space-y-4">
-                  <h3 className="text-lg font-semibold">フォーム管理</h3>
-                  <GuideHint text={STORE_ADMIN_HINTS.reservationForms} />
-                  {filteredForms.length === 0 ? (
-                    <div className="text-center py-8 text-muted-foreground">
-                      <FileText className="h-8 w-8 mx-auto mb-2 opacity-50" />
-                      <p className="text-sm">まだフォームが作成されていません</p>
-              </div>
-            ) : (
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                      {filteredForms.map((form) => (
-                        <Card key={form.id} className="shadow-sm hover:shadow-md transition-shadow border-border/60">
-                          <CardContent className="p-4">
-                            <div className="space-y-2.5">
-                              {/* フォーム名とステータス */}
-                              <div className="space-y-1">
-                                <div className="flex items-center gap-2 flex-wrap">
-                                  <h4 className="text-sm font-semibold">
-                          {getReservationFormName(form)}
-                                  </h4>
-                                  <Badge className={getFormStatusColor(form.status)}>
-                          {getFormStatusText(form.status)}
-                                  </Badge>
-                        {form.draft_status === 'draft' && (
-                                    <Badge variant="outline" className="text-[rgb(244,144,49)] border-[rgb(244,144,49)]">
-                            下書きあり
-                                    </Badge>
-                        )}
-                      </div>
-                                <div className="hidden md:flex items-center gap-3 text-xs text-muted-foreground">
-                        <div>
-                                    <span className="font-medium">フォームID:</span>
-                                    <span className="ml-1 font-mono">{form.id}</span>
-                        </div>
-                        <div>
-                                    <span className="font-medium">作成日:</span>
-                                    <span className="ml-1">{new Date(form.created_at).toLocaleDateString('ja-JP')}</span>
-                        </div>
-                        <div>
-                                    <span className="font-medium">最終更新:</span>
-                                    <span className="ml-1">{new Date(form.updated_at).toLocaleDateString('ja-JP')}</span>
-                        </div>
-                        </div>
-                      </div>
-                      
-                              {/* 店舗側手動予約フォーム（LINEタイプのみ） */}
-                              {(form.config?.form_type ?? 'line') === 'line' && (
-                                <div className="flex gap-2">
-                                  <Button
-                                    size="sm"
-                                    variant="outline"
-                                    className="flex-1 min-w-0 h-8 text-xs border-[rgb(244,144,49)]/60 text-[rgb(200,100,10)] hover:bg-[rgb(254,225,190)]"
-                                    onClick={() => window.open(`/api/stores/${storeId}/forms/${form.id}/manual-form`, '_blank')}
-                                  >
-                                    <UserPlus className="mr-1.5 h-3.5 w-3.5" />
-                                    店舗側手動予約フォーム
-                                  </Button>
-                                  <Button
-                                    size="sm"
-                                    variant="outline"
-                                    className="shrink-0 h-8 text-xs border-[rgb(244,144,49)]/60 text-[rgb(200,100,10)] hover:bg-[rgb(254,225,190)]"
-                                    data-slot="manual-form-settings-button"
-                                    title="店舗側手動予約フォームの設定"
-                                    onClick={() => setManualSettingsTarget({ id: form.id, name: getReservationFormName(form) })}
-                                  >
-                                    <SettingsIcon className="mr-1 h-3.5 w-3.5" />
-                                    設定
-                                  </Button>
-                                </div>
-                              )}
-
-                              {/* 公開中URL */}
-                      {(form as any).static_deploy?.deploy_url ? (
-                                <div className="space-y-2">
-                                  <div className="flex items-center justify-between">
-                                    <span className="text-sm font-medium">公開中URL</span>
-                                    <div className="flex gap-1">
-                                      <Button
-                                        variant="outline"
-                                        className="h-7 px-2 text-xs"
-                                        onClick={() => window.open(form.static_deploy?.deploy_url, '_blank')}
-                                      >
-                                        <ExternalLink className="h-3 w-3 mr-1" />
-                                        開く
-                                      </Button>
-                                      <Button
-                                        variant="outline"
-                                        className="h-7 px-2 text-xs"
-                                        onClick={() => copyToClipboard(getFormCopyUrl(form))}
-                                      >
-                                        <Copy className="h-3 w-3 mr-1" />
-                                        コピー
-                                      </Button>
-                            </div>
-                          </div>
-                                </div>
-                              ) : (
-                                <div className="text-xs text-muted-foreground bg-[rgb(254,225,190)] border border-[rgb(244,144,49)]/30 rounded p-2 text-[rgb(200,100,10)]">
-                                  📝 準備中 - 数秒後にページを再読み込みしてください
-                                </div>
-                              )}
-                              
-                              {/* 編集・プレビューボタン */}
-                              <div className="flex gap-2">
-                                <Button
-                                  variant="outline"
-                                  size="sm"
-                                  className="flex-1 h-9"
-                              onClick={() => {
-                                    setEditingForm(form);
-                                    setShowEditModal(true);
-                                  }}
-                                >
-                                  <Edit className="mr-2 h-4 w-4" />
-                                  編集
-                                </Button>
-                                <Button
-                                  variant="outline"
-                                  size="sm"
-                                  className="flex-1 h-9"
-                                  onClick={() => window.open(`/preview/${storeId}/forms/${form.id}`, '_blank')}
-                                >
-                                  <Eye className="mr-2 h-4 w-4" />
-                                  プレビュー
-                                </Button>
-                              </div>
-                            </div>
-                          </CardContent>
-                        </Card>
-                      ))}
-                    </div>
-                  )}
-                          </div>
-                )}
-                          
-                {/* 一覧・分析タブ */}
-                <div className="border-t pt-6">
-                  <Tabs value={reservationView === 'forms' ? 'list' : reservationView} onValueChange={(v) => {
-                    const params = new URLSearchParams(searchParams.toString());
-                    params.set('view', v);
-                    router.push(`/${storeId}/admin?tab=reservations&${params.toString()}`);
-                  }} className="space-y-6">
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <TabsList>
-                        <TabsTrigger value="list">
-                          <ClipboardList className="mr-2 h-4 w-4" />
-                          一覧
-                        </TabsTrigger>
-                        <TabsTrigger value="analytics">
-                          <Calendar className="mr-2 h-4 w-4" />
-                          分析
-                        </TabsTrigger>
-                      </TabsList>
-                      <Select value={reservationFilterStatus} onValueChange={setReservationFilterStatus}>
-                        <SelectTrigger className="w-[140px]" aria-label="ステータスで絞り込み">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="all">すべて</SelectItem>
-                          <SelectItem value="pending">保留中</SelectItem>
-                          <SelectItem value="confirmed">確認済み</SelectItem>
-                          <SelectItem value="cancelled">キャンセル</SelectItem>
-                          <SelectItem value="completed">完了</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </div>
-
-                    <TabsContent value="analytics" className="space-y-6">
-                      <ReservationAnalytics storeId={storeId} />
-                    </TabsContent>
-
-                    <TabsContent value="list" className="space-y-6">
-                      <GuideHint text={STORE_ADMIN_HINTS.reservationList} />
-                      {/* 空き待ち（キャンセル待ち）。1 件も無い店舗では表示されない */}
-                      <WaitlistPanel storeId={storeId} />
-                      <div className="mb-2">
-                        <SearchBar
-                          value={reservationSearchQuery}
-                          onChange={setReservationSearchQuery}
-                          placeholder="顧客名 / メール / 電話番号で検索…"
-                          ariaLabel="予約を検索"
-                        />
-                      </div>
-                      {filteredReservations.length === 0 ? (
-                        <div className="text-center text-muted-foreground py-8">
-                          {debouncedReservationSearch
-                            ? `「${debouncedReservationSearch}」に一致する予約が見つかりませんでした`
-                            : '予約がありません'}
-                        </div>
-                      ) : (
-                        <>
-                          {/* モバイル: カードリスト */}
-                          <div className="space-y-3 md:hidden">
-                            {filteredReservations.map((reservation) => (
-                              <div
-                                key={reservation.id}
-                                data-slot="list-item"
-                                className="border rounded-lg p-3 cursor-pointer hover:bg-[rgb(244,144,49)]/10 transition-colors"
-                                onClick={() => {
-                                  setSelectedReservation(reservation);
-                                  setShowReservationDetail(true);
-                                }}
-                              >
-                                <div className="flex items-center justify-between mb-2">
-                                  <span className="font-medium text-sm flex items-center gap-1.5">{reservation.customer_name}{externalBadge(reservation)}{manualEntryBadge(reservation)}</span>
-                                  <span data-slot="status-chip" className={`text-xs px-2 py-0.5 rounded-full font-medium border ${
-                                    reservation.status === 'confirmed' ? 'bg-[rgb(209,241,209)] text-[rgb(55,114,58)] border-[rgb(55,114,58)]/20' :
-                                    reservation.status === 'pending' ? 'bg-amber-50 text-amber-700 border-amber-200' :
-                                    reservation.status === 'cancelled' ? 'bg-red-50 text-red-600 border-red-200' :
-                                    'bg-[rgb(209,241,209)] text-[rgb(55,114,58)] border-[rgb(55,114,58)]/20'
-                                  }`}>
-                                    {reservation.status === 'pending' ? '保留中' :
-                                     reservation.status === 'confirmed' ? '確認済み' :
-                                     reservation.status === 'cancelled' ? 'キャンセル' : '完了'}
-                                  </span>
-                                </div>
-                                <div className="grid grid-cols-2 gap-1 text-xs text-muted-foreground">
-                                  <div>
-                                    <span className="font-medium">予約日時: </span>
-                                    {isStayReservation(reservation) ? formatStayRangeShort(reservation) : `${new Date(reservation.reservation_date).toLocaleDateString('ja-JP')} ${reservation.reservation_time}`}
-                                  </div>
-                                  <div>
-                                    <span className="font-medium">電話: </span>
-                                    {reservation.customer_phone}
-                                  </div>
-                                  <div className="col-span-2">
-                                    <span className="font-medium">メニュー: </span>
-                                    {(reservation as any).menu_name || (reservation.selected_menus && Array.isArray(reservation.selected_menus) && reservation.selected_menus.length > 0
-                                      ? (reservation.selected_menus as any[]).map((m: any) => m.menu_name || m.name).join(', ')
-                                      : 'メニュー不明')}
-                                    {(reservation as any).submenu_name && ` - ${(reservation as any).submenu_name}`}
-                                  </div>
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-
-                          {/* デスクトップ: テーブル */}
-                          <div className="hidden md:block overflow-x-auto">
-                            <Table>
-                              <TableHeader>
-                                <TableRow>
-                                  <TableHead>顧客名</TableHead>
-                                  <TableHead>フォーム</TableHead>
-                                  <TableHead>電話番号</TableHead>
-                                  <TableHead>予約日時</TableHead>
-                                  <TableHead>メニュー</TableHead>
-                                  <TableHead>ステータス</TableHead>
-                                </TableRow>
-                              </TableHeader>
-                              <TableBody>
-                                {filteredReservations.map((reservation) => (
-                                  <TableRow
-                                    key={reservation.id}
-                                    className="cursor-pointer hover:bg-[rgb(244,144,49)]/10"
-                                    onClick={() => {
-                                      setSelectedReservation(reservation);
-                                      setShowReservationDetail(true);
-                                    }}
-                                  >
-                                    <TableCell className="font-medium"><span className="flex items-center gap-1.5">{reservation.customer_name}{manualEntryBadge(reservation)}</span></TableCell>
-                                    <TableCell>
-                                      {(reservation as any).is_external ? (
-                                        <div className="text-sm">
-                                          {externalBadge(reservation)}
-                                          <div className="text-xs text-muted-foreground mt-1">メール連携で自動登録</div>
-                                        </div>
-                                      ) : (
-                                        <div className="text-sm">
-                                          <div className="font-medium">{getFormName(reservation.form_id)}</div>
-                                          <div className="text-xs text-muted-foreground font-mono">{reservation.form_id}</div>
-                                        </div>
-                                      )}
-                                    </TableCell>
-                                    <TableCell>{reservation.customer_phone}</TableCell>
-                                    <TableCell>
-                                      {isStayReservation(reservation) ? formatStayRangeShort(reservation) : `${new Date(reservation.reservation_date).toLocaleDateString('ja-JP')} ${reservation.reservation_time}`}
-                                    </TableCell>
-                                    <TableCell>
-                                      {(reservation as any).menu_name || (reservation.selected_menus && Array.isArray(reservation.selected_menus) && reservation.selected_menus.length > 0
-                                        ? (reservation.selected_menus as any[]).map((m: any) => m.menu_name || m.name).join(', ')
-                                        : 'メニュー不明')}
-                                      {(reservation as any).submenu_name && ` - ${(reservation as any).submenu_name}`}
-                                    </TableCell>
-                                    <TableCell>
-                                      <span data-slot="status-chip" className={`text-xs px-2 py-0.5 rounded-full font-medium border ${
-                                        reservation.status === 'confirmed' ? 'bg-[rgb(209,241,209)] text-[rgb(55,114,58)] border-[rgb(55,114,58)]/20' :
-                                        reservation.status === 'pending' ? 'bg-amber-50 text-amber-700 border-amber-200' :
-                                        reservation.status === 'cancelled' ? 'bg-red-50 text-red-600 border-red-200' :
-                                        'bg-[rgb(209,241,209)] text-[rgb(55,114,58)] border-[rgb(55,114,58)]/20'
-                                      }`}>
-                                        {reservation.status === 'pending' ? '保留中' :
-                                         reservation.status === 'confirmed' ? '確認済み' :
-                                         reservation.status === 'cancelled' ? 'キャンセル' : '完了'}
-                                      </span>
-                                    </TableCell>
-                                  </TableRow>
-                                ))}
-                              </TableBody>
-                            </Table>
-                          </div>
-                        </>
-                      )}
-                    </TabsContent>
-                  </Tabs>
-                            </div>
-              </CardContent>
-            </Card>
-                          </div>
+          <div>
+            <div className="px-4 pt-4 lg:px-6 lg:pt-6">
+              <StoreAdminGuide tab="reservations" />
+            </div>
+            <ReservationsTab
+              storeId={storeId}
+              view={reservationView}
+              onViewChange={(v) => {
+                const params = new URLSearchParams(searchParams.toString());
+                params.set('tab', 'reservations');
+                params.set('view', v);
+                router.push(`/${storeId}/admin?${params.toString()}`);
+              }}
+              canSeeForms={adminOptions.reservation_forms}
+              showCalendar={adminOptions.calendar}
+              onOpenCalendar={() => router.push(`/${storeId}/admin?tab=calendar`)}
+              reservations={reservations}
+              forms={forms}
+              search={reservationSearchQuery}
+              onSearchChange={setReservationSearchQuery}
+              appliedSearch={debouncedReservationSearch}
+              selectedId={selectedReservation && !showReservationDetail ? selectedReservation.id : null}
+              onSelect={(reservation, inline) => {
+                setSelectedReservation(reservation as Reservation);
+                setIsEditingReservation(false);
+                // 広い画面では一覧の右の欄に出す。狭い画面ではダイアログで開く
+                setShowReservationDetail(!inline);
+              }}
+              detail={selectedReservation && !showReservationDetail ? renderReservationDetail(selectedReservation) : null}
+              onEditForm={(form) => {
+                setEditingForm(form);
+                setShowEditModal(true);
+              }}
+              onManualSettings={setManualSettingsTarget}
+              onCopyFormUrl={(form) => copyToClipboard(getFormCopyUrl(form))}
+              analytics={<ReservationAnalytics storeId={storeId} />}
+            />
+          </div>
         );
 
       case 'surveys':
@@ -1738,7 +1446,7 @@ export default function StoreAdminPage() {
       default:
         return null;
     }
-  }, [activeTab, stats, filteredForms, filteredReservations, reservations, surveyForms, storeId, store, user, formSearchQuery, reservationFilterStatus, reservationSearchQuery, debouncedReservationSearch, surveyResponseSearchQuery, debouncedSurveyResponseSearch, dashboardReservationSearch, debouncedDashboardReservationSearch, reservationView, router, searchParams, copyToClipboard, getFormName, selectedSurveyFormId, surveyResponses, surveyView, customersView, customersRefreshKey, customersTotal, customersTagFilter, lotteryForms, lotteryTodayCount, adminOptions, wallStats, wallTabVisible, navIds, chatState, showReservationDetail, forms]);
+  }, [activeTab, stats, filteredForms, reservations, surveyForms, storeId, store, user, formSearchQuery, reservationSearchQuery, debouncedReservationSearch, surveyResponseSearchQuery, debouncedSurveyResponseSearch, dashboardReservationSearch, debouncedDashboardReservationSearch, reservationView, router, searchParams, copyToClipboard, getFormName, selectedSurveyFormId, surveyResponses, surveyView, customersView, customersRefreshKey, customersTotal, customersTagFilter, lotteryForms, lotteryTodayCount, adminOptions, wallStats, wallTabVisible, navIds, chatState, showReservationDetail, forms, selectedReservation, isEditingReservation, customersTabVisible]);
 
   // 認証チェック中
   if (checkingAuth) {
@@ -1990,249 +1698,10 @@ export default function StoreAdminPage() {
         <DialogContent className="store-admin-bg max-w-2xl max-h-[90vh] overflow-y-auto bg-gray-50">
           <DialogHeader>
             <DialogTitle>{isEditingReservation ? '予約内容を編集' : '予約詳細'}</DialogTitle>
-            <DialogDescription>
-              {selectedReservation && (
-                <>予約ID: {selectedReservation.id}</>
-              )}
-            </DialogDescription>
+            <DialogDescription className="sr-only">予約の内容の確認・変更・キャンセルができます</DialogDescription>
           </DialogHeader>
-          {selectedReservation && isEditingReservation && (
-            <ReservationEditForm
-              reservation={selectedReservation}
-              formConfig={forms.find(f => f.id === selectedReservation.form_id)?.config}
-              onCancel={() => setIsEditingReservation(false)}
-              onSaved={(updated) => {
-                const merged = { ...selectedReservation, ...updated } as Reservation;
-                setSelectedReservation(merged);
-                setReservations(prev => prev.map(r => r.id === merged.id ? { ...r, ...updated } : r));
-                setIsEditingReservation(false);
-              }}
-            />
-          )}
-          {selectedReservation && !isEditingReservation && (
-            <div className="space-y-4">
-              {/* 基本情報 */}
-              <Card>
-                <CardHeader>
-                  <CardTitle className="text-lg">基本情報</CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-3">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <Label className="text-sm text-muted-foreground">顧客名</Label>
-                      <p className="font-medium">{selectedReservation.customer_name}</p>
-                    </div>
-                    <div>
-                      <Label className="text-sm text-muted-foreground">電話番号</Label>
-                      <p className="font-medium">{selectedReservation.customer_phone}</p>
-                    </div>
-                    {selectedReservation.customer_email && (
-                      <div className="sm:col-span-2">
-                        <Label className="text-sm text-muted-foreground">メールアドレス</Label>
-                        <p className="font-medium text-sm break-all">{selectedReservation.customer_email}</p>
-                      </div>
-                    )}
-                    <div>
-                      <Label className="text-sm text-muted-foreground">{isStayReservation(selectedReservation) ? 'ご宿泊' : '予約日時'}</Label>
-                      <p className="font-medium">
-                        {isStayReservation(selectedReservation)
-                          ? `${formatStayRangeShort(selectedReservation)}（チェックイン ${String(selectedReservation.reservation_time || '').slice(0, 5)}）`
-                          : `${new Date(selectedReservation.reservation_date).toLocaleDateString('ja-JP')} ${selectedReservation.reservation_time}`}
-                      </p>
-                    </div>
-                    <div>
-                      <Label className="text-sm text-muted-foreground">ステータス</Label>
-                      <div className="mt-1">
-                        <span data-slot="status-chip" className={`text-xs px-2 py-0.5 rounded-full font-medium border ${
-                          selectedReservation.status === 'confirmed' ? 'bg-[rgb(209,241,209)] text-[rgb(55,114,58)] border-[rgb(55,114,58)]/20' :
-                          selectedReservation.status === 'pending' ? 'bg-amber-50 text-amber-700 border-amber-200' :
-                          selectedReservation.status === 'cancelled' ? 'bg-red-50 text-red-600 border-red-200' :
-                          'bg-[rgb(209,241,209)] text-[rgb(55,114,58)] border-[rgb(55,114,58)]/20'
-                        }`}>
-                          {selectedReservation.status === 'pending' ? '保留中' :
-                           selectedReservation.status === 'confirmed' ? '確認済み' :
-                           selectedReservation.status === 'cancelled' ? 'キャンセル' : '完了'}
-                        </span>
-                      </div>
-                    </div>
-                    <div>
-                      <Label className="text-sm text-muted-foreground">{(selectedReservation as any).is_external ? '予約媒体' : 'フォーム'}</Label>
-                      {(selectedReservation as any).is_external ? (
-                        <div className="mt-1 space-y-1">
-                          {externalBadge(selectedReservation)}
-                          {(selectedReservation as any).reservation_number && (
-                            <p className="text-xs text-muted-foreground">予約番号: {(selectedReservation as any).reservation_number}</p>
-                          )}
-                        </div>
-                      ) : (
-                        <>
-                          <p className="font-medium">{getFormName(selectedReservation.form_id)}</p>
-                          <p className="text-xs text-muted-foreground font-mono break-all">{selectedReservation.form_id}</p>
-                        </>
-                      )}
-                    </div>
-                    {selectedReservation.source_medium && (
-                      <div>
-                        <Label className="text-sm text-muted-foreground">流入経路</Label>
-                        <p className="font-medium">
-                          {({
-                            line: 'LINE',
-                            instagram: 'Instagram',
-                            facebook: 'Facebook',
-                            x_twitter: 'X（旧Twitter）',
-                            google_maps: 'Googleマップ',
-                            google_search: 'Google検索',
-                            yahoo_search: 'Yahoo!検索',
-                            direct: '直接アクセス',
-                          } as Record<string, string>)[selectedReservation.source_medium] || selectedReservation.source_medium}
-                        </p>
-                      </div>
-                    )}
-                  </div>
-                  {/* 予約内容（担当スタッフ・性別・ご来店回数・クーポン・カスタム項目・合計・第二/第三希望日・メッセージ） */}
-                  <ReservationInfoRows
-                    formConfig={forms.find(f => f.id === selectedReservation.form_id)?.config}
-                    reservation={selectedReservation as unknown as AdminReservationInput}
-                  />
-                </CardContent>
-              </Card>
-
-              {/* 選択メニュー */}
-              {(() => {
-                const menus = selectedReservation.selected_menus;
-                return menus && Array.isArray(menus) && menus.length > 0 ? (
-                  <Card>
-                    <CardHeader>
-                      <CardTitle className="text-lg">選択メニュー</CardTitle>
-                    </CardHeader>
-                    <CardContent>
-                      <div className="space-y-2">
-                        {(menus as any[]).map((menu: any, index: number) => (
-                          <div key={index} className="p-3 border rounded-lg">
-                            <div className="font-medium">{menu.menu_name || menu.name || 'メニュー'}</div>
-                            {menu.submenu_name && (
-                              <div className="text-sm text-muted-foreground">サブメニュー: {menu.submenu_name}</div>
-                            )}
-                            {menu.price && (
-                              <div className="text-sm text-muted-foreground">料金: ¥{menu.price.toLocaleString()}</div>
-                            )}
-                            {menu.duration && (
-                              <div className="text-sm text-muted-foreground">所要時間: {menu.duration}分</div>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                    </CardContent>
-                  </Card>
-                ) : null;
-              })()}
-
-              {/* 選択オプション */}
-              {(() => {
-                const options = selectedReservation.selected_options;
-                return options && Array.isArray(options) && options.length > 0 ? (
-                  <Card>
-                    <CardHeader>
-                      <CardTitle className="text-lg">選択オプション</CardTitle>
-                    </CardHeader>
-                    <CardContent>
-                      <div className="space-y-2">
-                        {(options as any[]).map((option: any, index: number) => (
-                          <div key={index} className="p-3 border rounded-lg">
-                            <div className="font-medium">{option.option_name || option.name || 'オプション'}</div>
-                            {option.price && (
-                              <div className="text-sm text-muted-foreground">料金: ¥{option.price.toLocaleString()}</div>
-                            )}
-                            {option.duration && (
-                              <div className="text-sm text-muted-foreground">所要時間: {option.duration}分</div>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                    </CardContent>
-                  </Card>
-                ) : null;
-              })()}
-
-              {/* 作成日時 */}
-              <div className="text-xs text-muted-foreground">
-                作成日時: {new Date(selectedReservation.created_at).toLocaleString('ja-JP')}
-              </div>
-
-              {/* ステータス変更ボタン */}
-              {selectedReservation.status !== 'cancelled' && (
-                <div className="flex gap-2 pt-2 border-t flex-wrap">
-                  {!(selectedReservation as any).is_external && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => setIsEditingReservation(true)}
-                    >
-                      <Edit className="mr-2 h-4 w-4" />
-                      予約内容を編集
-                    </Button>
-                  )}
-                  {selectedReservation.status !== 'confirmed' && !(selectedReservation as any).is_external && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="bg-[rgb(209,241,209)] text-[rgb(55,114,58)] border-[rgb(55,114,58)]/20 hover:bg-[rgb(55,114,58)] hover:text-white"
-                      onClick={async () => {
-                        if (!confirm('この予約を確認済みにしますか？')) return;
-                        try {
-                          const res = await fetchWithAuth(`/api/reservations/${selectedReservation.id}`, {
-                            method: 'PATCH',
-                            headers: { 'Content-Type': 'application/json' },
-                            credentials: 'include',
-                            body: JSON.stringify({ status: 'confirmed' }),
-                          });
-                          if (res.ok) {
-                            setSelectedReservation({ ...selectedReservation, status: 'confirmed' });
-                            setReservations(prev => prev.map(r => r.id === selectedReservation.id ? { ...r, status: 'confirmed' } : r));
-                          } else {
-                            alert('ステータスの更新に失敗しました');
-                          }
-                        } catch { alert('ステータスの更新に失敗しました'); }
-                      }}
-                    >
-                      確認済みにする
-                    </Button>
-                  )}
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="bg-red-50 text-red-600 border-red-200 hover:bg-red-600 hover:text-white"
-                    onClick={async () => {
-                      const isExternal = (selectedReservation as any).is_external === true;
-                      const confirmMsg = isExternal
-                        ? 'この予約をキャンセルしますか？（Googleカレンダーのイベントも削除されます。媒体側の予約は別途キャンセルしてください）'
-                        : 'この予約をキャンセルしますか？';
-                      if (!confirm(confirmMsg)) return;
-                      try {
-                        const cancelUrl = isExternal
-                          ? `/api/stores/${storeId}/external-reservations/${(selectedReservation as any).external_id}`
-                          : `/api/reservations/${selectedReservation.id}`;
-                        const res = await fetchWithAuth(cancelUrl, {
-                          method: 'PATCH',
-                          headers: { 'Content-Type': 'application/json' },
-                          credentials: 'include',
-                          body: JSON.stringify({ status: 'cancelled' }),
-                        });
-                        if (res.ok) {
-                          setSelectedReservation({ ...selectedReservation, status: 'cancelled' });
-                          setReservations(prev => prev.map(r => r.id === selectedReservation.id ? { ...r, status: 'cancelled' } : r));
-                        } else {
-                          alert('キャンセルに失敗しました');
-                        }
-                      } catch { alert('キャンセルに失敗しました'); }
-                    }}
-                  >
-                    キャンセルする
-                  </Button>
-                </div>
-              )}
-            </div>
-          )}
+          {/* 閉じるときの動きのあいだも中身を出しておく（閉じたあとは Dialog が中身ごと外す） */}
+          {selectedReservation && renderReservationDetail(selectedReservation)}
         </DialogContent>
       </Dialog>
 
