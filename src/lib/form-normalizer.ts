@@ -192,6 +192,7 @@ export function normalizeForm(form: Form | Record<string, unknown>): Form {
       show_customer_email: false,
       hide_datetime_until_menu_selected: true,
       notification_email: '',
+      notify_store_email_on_line: false,
       holidays_as_closed: false,
       excluded_holiday_types: []
     },
@@ -566,6 +567,8 @@ export function normalizeForm(form: Form | Record<string, unknown>): Form {
             ?? (typedConfig?.calendar_settings as Form['config']['calendar_settings'])?.notification_email;
           return typeof v === 'string' ? v : '';
         })(),
+        notify_store_email_on_line: (existingConfig?.calendar_settings?.notify_store_email_on_line
+          ?? (typedConfig?.calendar_settings as Form['config']['calendar_settings'])?.notify_store_email_on_line) === true,
         holidays_as_closed: existingConfig?.calendar_settings?.holidays_as_closed
           ?? (typedConfig?.calendar_settings as Form['config']['calendar_settings'])?.holidays_as_closed
           ?? false,
