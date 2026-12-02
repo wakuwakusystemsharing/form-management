@@ -2,15 +2,14 @@
 
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { fetchWithAuth } from '@/lib/client-auth';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Tabs, TabsContent } from '@/components/ui/tabs';
-import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { ChipFilter, ChipTabsList } from '@/components/customers/ChipTabs';
+import { ChipFilter } from '@/components/customers/ChipTabs';
 import ReservationSourcesPanel from '@/components/ReservationSourcesPanel';
-import { StatGrid, StatTile } from '@/components/customers/StatTile';
+import ColumnChart from '@/components/analytics/ColumnChart';
+import { AnalyticsCard, AnalyticsStat, RankBars, SegToggle, ShareList } from '@/components/analytics/AnalyticsParts';
+import { fillDaySeries, fillHourSeries, fillMonthSeries, peakRow, shareRows, topRows } from '@/lib/analytics-chart';
 import {
   ANALYTICS_PERIOD_OPTIONS,
   resolveAnalyticsPeriod,
@@ -42,6 +41,21 @@ const STATUS_LABELS: Record<string, string> = {
   completed: '完了',
 };
 
+const STATUS_ORDER = ['confirmed', 'completed', 'pending', 'cancelled'];
+const TOP_LIMIT = 10;
+
+type AnalyticsTab = 'overview' | 'menus' | 'time' | 'customers' | 'revenue' | 'sources';
+const ANALYTICS_TABS: Array<{ value: AnalyticsTab; label: string }> = [
+  { value: 'overview', label: '概要' },
+  { value: 'menus', label: 'メニュー' },
+  { value: 'time', label: '時間帯' },
+  { value: 'customers', label: '顧客属性' },
+  { value: 'revenue', label: '売上' },
+  { value: 'sources', label: '流入経路' },
+];
+
+const countText = (v: number) => `${v} 件`;
+
 /** "YYYY-MM-DD" → "M/D"（タイムゾーンに影響されないよう文字列で処理） */
 function formatDate(dateStr: string) {
   const [, m, d] = dateStr.split('-');
@@ -54,6 +68,19 @@ function formatMonth(monthStr: string) {
   return `${year}年${parseInt(month, 10)}月`;
 }
 
+/** "YYYY-MM" → 横軸用の "M月"（1 月と先頭には年を付ける） */
+function monthAxisLabel(monthStr: string, index: number) {
+  const [year, month] = monthStr.split('-');
+  const m = parseInt(month, 10);
+  return m === 1 || index === 0 ? `${year.slice(2)}年${m}月` : `${m}月`;
+}
+
+/** 金額の目盛り（1 万円以上は「万」） */
+function yenAxis(v: number) {
+  if (v >= 10000) return `${Math.round(v / 1000) / 10}万`;
+  return String(Math.round(v));
+}
+
 function formatPeriodLabel(period: { date_from: string | null; date_to: string | null }) {
   const f = (s: string) => {
     const [y, m, d] = s.split('-');
@@ -61,73 +88,6 @@ function formatPeriodLabel(period: { date_from: string | null; date_to: string |
   };
   if (!period.date_from && !period.date_to) return '全期間';
   return `${period.date_from ? f(period.date_from) : ''} 〜 ${period.date_to ? f(period.date_to) : ''}`;
-}
-
-// 横棒チャート: ラベル行とバー + 数値を分け、ラベルが長くても数値が押し出されない
-const BarChart = <T,>({
-  data,
-  getLabel,
-  getValue,
-  formatValue = (v: number) => String(v),
-  maxValue,
-}: {
-  data: T[];
-  getLabel: (item: T) => string;
-  getValue: (item: T) => number;
-  formatValue?: (v: number) => string;
-  maxValue?: number;
-}) => {
-  if (data.length === 0) return <p className="text-sm text-muted-foreground py-4 text-center">データがありません</p>;
-  const max = maxValue || Math.max(...data.map(getValue), 1);
-  return (
-    <div className="space-y-2.5">
-      {data.map((item, index) => {
-        const value = getValue(item);
-        const percentage = Math.max(0, Math.min(100, (value / max) * 100));
-        return (
-          <div key={index} className="grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1">
-            <span className="text-sm text-muted-foreground truncate">{getLabel(item)}</span>
-            <span className="text-sm font-medium tabular-nums">{formatValue(value)}</span>
-            <div className="col-span-2 h-2.5 rounded-full bg-secondary overflow-hidden">
-              <div className="h-full rounded-full bg-primary transition-all" style={{ width: `${percentage}%` }} />
-            </div>
-          </div>
-        );
-      })}
-    </div>
-  );
-};
-
-/** ラベル + 件数（人数）の簡易リスト（顧客属性用） */
-function CountList({ counts, unit }: { counts: Record<string, number>; unit: string }) {
-  const entries = Object.entries(counts).sort((a, b) => b[1] - a[1]);
-  if (entries.length === 0) return <p className="text-sm text-muted-foreground py-4 text-center">データがありません</p>;
-  const total = entries.reduce((s, [, n]) => s + n, 0);
-  return (
-    <div className="space-y-3">
-      {entries.map(([label, count]) => (
-        <div key={label} className="flex items-center justify-between gap-3">
-          <span className="text-sm truncate">{label}</span>
-          <span className="shrink-0 flex items-center gap-2">
-            <span className="text-xs text-muted-foreground tabular-nums">{total > 0 ? Math.round((count / total) * 100) : 0}%</span>
-            <Badge variant="secondary">{count}{unit}</Badge>
-          </span>
-        </div>
-      ))}
-    </div>
-  );
-}
-
-function Section({ title, description, children }: { title: string; description?: string; children: React.ReactNode }) {
-  return (
-    <Card>
-      <CardHeader className="p-4 pb-2 md:p-6 md:pb-3">
-        <CardTitle className="text-base md:text-lg">{title}</CardTitle>
-        {description && <CardDescription className="text-xs md:text-sm">{description}</CardDescription>}
-      </CardHeader>
-      <CardContent className="p-4 pt-1 md:p-6 md:pt-0">{children}</CardContent>
-    </Card>
-  );
 }
 
 /** フォーム別の予約数・売上の一覧（概要 / 売上分析で共用） */
@@ -143,6 +103,7 @@ function FormBreakdownTable({ rows, selectedFormId, onSelect }: { rows: Analytic
           <tr className="text-xs text-muted-foreground border-b">
             <th className="text-left font-medium py-2 pr-2">フォーム</th>
             <th className="text-right font-medium py-2 px-2 whitespace-nowrap">予約数</th>
+            <th className="text-right font-medium py-2 px-2 whitespace-nowrap">割合</th>
             <th className="text-right font-medium py-2 px-2 whitespace-nowrap">キャンセル</th>
             <th className="text-right font-medium py-2 pl-2 whitespace-nowrap">売上</th>
           </tr>
@@ -167,9 +128,9 @@ function FormBreakdownTable({ rows, selectedFormId, onSelect }: { rows: Analytic
                   ) : (
                     <span className="text-muted-foreground">{r.form_name}</span>
                   )}
-                  <span className="ml-2 text-xs text-muted-foreground tabular-nums">{total > 0 ? Math.round((r.count / total) * 100) : 0}%</span>
                 </td>
-                <td className="text-right py-2 px-2 tabular-nums">{r.count}</td>
+                <td className="text-right py-2 px-2 tabular-nums font-medium">{r.count}</td>
+                <td className="text-right py-2 px-2 tabular-nums text-muted-foreground">{total > 0 ? Math.round((r.count / total) * 100) : 0}%</td>
                 <td className="text-right py-2 px-2 tabular-nums text-muted-foreground">{r.cancelled}</td>
                 <td className="text-right py-2 pl-2 tabular-nums font-medium whitespace-nowrap">{yen.format(r.revenue)}</td>
               </tr>
@@ -180,6 +141,7 @@ function FormBreakdownTable({ rows, selectedFormId, onSelect }: { rows: Analytic
           <tr className="border-t text-xs text-muted-foreground">
             <td className="py-2 pr-2">合計</td>
             <td className="text-right py-2 px-2 tabular-nums">{total}</td>
+            <td />
             <td className="text-right py-2 px-2 tabular-nums">{totalCancelled}</td>
             <td className="text-right py-2 pl-2 tabular-nums whitespace-nowrap">{yen.format(totalRevenue)}</td>
           </tr>
@@ -193,7 +155,10 @@ export default function ReservationAnalytics({ storeId, defaultPeriod = 'last_12
   const [data, setData] = useState<AnalyticsData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState('overview');
+  const [activeTab, setActiveTab] = useState<AnalyticsTab>('overview');
+  const [trendUnit, setTrendUnit] = useState<'month' | 'day'>('month');
+  const [menuMetric, setMenuMetric] = useState<'count' | 'revenue'>('count');
+  const [optionMetric, setOptionMetric] = useState<'count' | 'revenue'>('count');
   const [period, setPeriod] = useState<AnalyticsPeriodPreset>(defaultPeriod);
   const [customFrom, setCustomFrom] = useState('');
   const [customTo, setCustomTo] = useState('');
@@ -236,18 +201,28 @@ export default function ReservationAnalytics({ storeId, defaultPeriod = 'last_12
     fetchAnalytics();
   }, [fetchAnalytics]);
 
-  // 日別は期間が長いと読めないので、直近 31 日分だけ出す
-  const dailyRows = useMemo(() => (data ? data.daily_stats.slice(-31) : []), [data]);
+  // 集計は予約のあった月・日・時刻だけを返すので、間の空いた所を 0 で埋めて並べる
+  const series = useMemo(() => {
+    if (!data) return null;
+    return {
+      months: fillMonthSeries(data.monthly_stats.map((r) => ({ month: r.month, value: r.count }))),
+      // 日ごとは期間が長いと読めないので、予約のある最後の日までの 31 日間だけ出す
+      days: fillDaySeries(data.daily_stats.map((r) => ({ date: r.date, value: r.count }))),
+      hours: fillHourSeries(data.time_slot_distribution),
+      revenueMonths: fillMonthSeries(data.revenue_analysis.by_month.map((r) => ({ month: r.month, value: r.revenue }))),
+    };
+  }, [data]);
 
   const controls = (
-    <div className="space-y-2">
+    <div className="flex flex-col gap-2 lg:flex-row lg:flex-wrap lg:items-end lg:justify-between lg:gap-x-4">
       <ChipFilter
         ariaLabel="集計期間"
         items={ANALYTICS_PERIOD_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
         value={period}
         onChange={setPeriod}
+        className="min-w-0"
       />
-      <div className="flex flex-col gap-2 md:flex-row md:items-end md:gap-3">
+      <div className="flex min-w-0 flex-col gap-2 md:flex-row md:items-end md:gap-3">
         {period === 'custom' && (
           <div className="grid grid-cols-2 gap-2 md:flex md:items-end">
             <div className="space-y-1">
@@ -260,10 +235,10 @@ export default function ReservationAnalytics({ storeId, defaultPeriod = 'last_12
             </div>
           </div>
         )}
-        <div className="space-y-1 md:ml-auto md:w-72">
-          <Label htmlFor="analytics-form" className="text-xs text-muted-foreground">フォーム</Label>
+        <div className="md:ml-auto md:w-64">
+          <Label htmlFor="analytics-form" className="sr-only">フォーム</Label>
           <Select value={formId} onValueChange={setFormId}>
-            <SelectTrigger id="analytics-form" className="h-9">
+            <SelectTrigger id="analytics-form" className="h-9 rounded-full bg-card">
               <SelectValue placeholder="すべてのフォーム" />
             </SelectTrigger>
             <SelectContent>
@@ -280,25 +255,21 @@ export default function ReservationAnalytics({ storeId, defaultPeriod = 'last_12
 
   if (loading && !data) {
     return (
-      <div className="space-y-3" aria-busy="true">
+      <div className="space-y-3" aria-busy="true" data-slot="reservation-analytics">
         {controls}
-        <StatGrid cols={4}>
-          {Array.from({ length: 4 }).map((_, i) => <div key={i} className="h-[4.25rem] rounded-lg bg-muted animate-pulse" />)}
-        </StatGrid>
-        <div className="h-48 rounded-lg bg-muted animate-pulse" />
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          {Array.from({ length: 4 }).map((_, i) => <div key={i} className="h-[5.5rem] animate-pulse rounded-2xl bg-muted" />)}
+        </div>
+        <div className="h-56 animate-pulse rounded-2xl bg-muted" />
       </div>
     );
   }
 
-  if (!data) {
+  if (!data || !series) {
     return (
-      <div className="space-y-3">
+      <div className="space-y-3" data-slot="reservation-analytics">
         {controls}
-        <Card>
-          <CardContent className="py-12">
-            <div className="text-center text-muted-foreground">{error || '分析データの取得に失敗しました'}</div>
-          </CardContent>
-        </Card>
+        <div className="rounded-2xl bg-card py-12 text-center text-sm text-muted-foreground ring-1 ring-black/[0.06]">{error || '分析データの取得に失敗しました'}</div>
       </div>
     );
   }
@@ -306,139 +277,155 @@ export default function ReservationAnalytics({ storeId, defaultPeriod = 'last_12
   const selectedFormName = formId !== ALL_FORMS ? data.forms.find((f) => f.id === formId)?.name : null;
   const scopeLabel = `${formatPeriodLabel(data.period)}${selectedFormName ? ` / ${selectedFormName}` : ''}`;
 
+  const attempts = data.summary.total + data.summary.cancelled;
+  const cancelRate = attempts > 0 ? Math.round((data.summary.cancelled / attempts) * 100) : null;
+  const peak = peakRow(series.hours);
+  const menuValue = (r: AnalyticsData['menu_popularity'][number]) => (menuMetric === 'count' ? r.count : r.revenue);
+  const optionValue = (r: AnalyticsData['option_popularity'][number]) => (optionMetric === 'count' ? r.count : r.revenue);
+  const metricItems = (countLabel: string) => [
+    { id: 'count' as const, label: countLabel },
+    { id: 'revenue' as const, label: '売上' },
+  ];
+  const formHint = 'フォーム名を押すと、そのフォームだけで集計します（絞り込み中でも全フォームを表示）';
+
   return (
-    <div className={`space-y-3 md:space-y-4 ${loading ? 'opacity-60 transition-opacity' : ''}`} aria-busy={loading || undefined}>
+    <div className={`min-w-0 space-y-3 md:space-y-4 ${loading ? 'opacity-60 transition-opacity' : ''}`} aria-busy={loading || undefined} data-slot="reservation-analytics">
       {controls}
       {error && <p className="text-sm text-destructive">{error}</p>}
 
-      <StatGrid cols={4}>
-        <StatTile label="予約数" value={<>{data.summary.total}<span className="text-sm font-medium ml-0.5">件</span></>} />
-        <StatTile label="キャンセル" value={<>{data.summary.cancelled}<span className="text-sm font-medium ml-0.5">件</span></>} />
-        <StatTile label="売上" value={yen.format(data.summary.total_revenue)} size="md" />
-        <StatTile label="1件あたり" value={yen.format(data.summary.average_revenue)} size="md" />
-      </StatGrid>
-      <p className="text-xs text-muted-foreground px-1">
+      <div className="grid grid-cols-[repeat(2,minmax(0,1fr))] gap-3 lg:grid-cols-[repeat(4,minmax(0,1fr))]">
+        <AnalyticsStat label="予約数" value={String(data.summary.total)} unit="件" />
+        <AnalyticsStat label="キャンセル" value={String(data.summary.cancelled)} unit="件" note={cancelRate === null ? undefined : `キャンセル率 ${cancelRate}%`} />
+        <AnalyticsStat label="売上" value={yen.format(data.summary.total_revenue)} />
+        <AnalyticsStat label="1件あたり" value={yen.format(data.summary.average_revenue)} />
+      </div>
+      <p className="px-1 text-xs text-muted-foreground">
         集計対象: {scopeLabel}。キャンセル済みの予約は予約数・メニュー・時間帯・売上に含めません（ステータス別集計のみ）。売上はメニュー料金とオプション料金の合計です
       </p>
 
-      <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
-        <ChipTabsList
-          desktopGrid
-          className="-mx-4 w-[calc(100%+2rem)] px-4 md:mx-0 md:w-full md:px-1"
-          items={[
-            { value: 'overview', label: '概要' },
-            { value: 'menus', label: 'メニュー分析' },
-            { value: 'time', label: '時間帯分析' },
-            { value: 'customers', label: '顧客属性' },
-            { value: 'revenue', label: '売上分析' },
-            { value: 'sources', label: '流入経路' },
-          ]}
-        />
+      <ChipFilter ariaLabel="分析の内容" items={ANALYTICS_TABS} value={activeTab} onChange={setActiveTab} />
 
-        {/* 流入経路（置き場所ごとの URL / QR コード） */}
-        <TabsContent value="sources" className="mt-3">
-          <ReservationSourcesPanel storeId={storeId} dateFrom={range.date_from} dateTo={range.date_to} formId={formId !== ALL_FORMS ? formId : null} scopeLabel={scopeLabel} />
-        </TabsContent>
+      {/* 流入経路（置き場所ごとの URL / QR コード） */}
+      {activeTab === 'sources' && (
+        <ReservationSourcesPanel storeId={storeId} dateFrom={range.date_from} dateTo={range.date_to} formId={formId !== ALL_FORMS ? formId : null} scopeLabel={scopeLabel} />
+      )}
 
-        {/* 概要 */}
-        <TabsContent value="overview" className="space-y-3 md:space-y-4 mt-3">
-          <div className="grid gap-3 md:gap-4 md:grid-cols-2">
-            <Section title="フォーム別の予約数" description="フォーム名をタップするとそのフォームだけで集計します（絞り込み中でも全フォームを表示）">
-              <FormBreakdownTable rows={data.by_form} selectedFormId={formId} onSelect={setFormId} />
-            </Section>
-            <Section title="ステータス別集計" description="キャンセルを含む件数">
-              {Object.keys(data.status_distribution).length > 0 ? (
-                <div className="space-y-3">
-                  {Object.entries(data.status_distribution).map(([status, count]) => (
-                    <div key={status} className="flex items-center justify-between">
-                      <span className="text-sm">{STATUS_LABELS[status] || status}</span>
-                      <Badge variant="secondary">{count}件</Badge>
-                    </div>
-                  ))}
-                </div>
+      {activeTab === 'overview' && (
+        <div className="space-y-3 md:space-y-4" data-slot="analytics-overview">
+          <div className="grid grid-cols-[minmax(0,1fr)] gap-3 md:gap-4 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+            <AnalyticsCard
+              title="予約数の移り変わり"
+              hint={trendUnit === 'month' ? 'キャンセルを除いた件数（予約日の月）' : '予約のある最後の日までの 31 日間'}
+              aside={
+                <SegToggle
+                  label="まとめ方"
+                  value={trendUnit}
+                  onChange={setTrendUnit}
+                  items={[
+                    { id: 'month', label: '月ごと' },
+                    { id: 'day', label: '日ごと' },
+                  ]}
+                />
+              }
+            >
+              {trendUnit === 'month' ? (
+                <ColumnChart
+                  ariaLabel="月ごとの予約数"
+                  formatValue={countText}
+                  items={series.months.map((r, i) => ({ label: monthAxisLabel(r.month, i), title: formatMonth(r.month), value: r.value }))}
+                />
               ) : (
-                <p className="text-sm text-muted-foreground py-4 text-center">データがありません</p>
+                <ColumnChart ariaLabel="日ごとの予約数" formatValue={countText} items={series.days.map((r) => ({ label: formatDate(r.date), value: r.value }))} />
               )}
-            </Section>
-            <Section title="日別予約数" description={data.daily_stats.length > dailyRows.length ? '予約のあった日の直近 31 日分' : '予約のあった日'}>
-              <BarChart data={dailyRows} getLabel={(item) => formatDate(item.date)} getValue={(item) => item.count} />
-            </Section>
-            <Section title="月別予約数">
-              <BarChart data={data.monthly_stats} getLabel={(item) => formatMonth(item.month)} getValue={(item) => item.count} />
-            </Section>
+            </AnalyticsCard>
+            <AnalyticsCard title="ステータス別集計" hint="キャンセルを含む件数">
+              <ShareList rows={shareRows(data.status_distribution, STATUS_ORDER)} unit="件" getLabel={(s) => STATUS_LABELS[s] || s} />
+            </AnalyticsCard>
           </div>
-        </TabsContent>
+          <AnalyticsCard title="フォーム別の予約数" hint={formHint}>
+            <FormBreakdownTable rows={data.by_form} selectedFormId={formId} onSelect={setFormId} />
+          </AnalyticsCard>
+        </div>
+      )}
 
-        {/* メニュー分析 */}
-        <TabsContent value="menus" className="space-y-3 md:space-y-4 mt-3">
-          <div className="grid gap-3 md:gap-4 md:grid-cols-2">
-            <Section title="メニュー別人気度（予約数）" description="上位 10 件。サブメニューは「メニュー > サブメニュー」で表示">
-              <BarChart
-                data={data.menu_popularity.slice(0, 10)}
-                getLabel={(item) => `${item.category_name ? item.category_name + ' > ' : ''}${item.menu_name}`}
-                getValue={(item) => item.count}
-              />
-            </Section>
-            <Section title="オプション別人気度（選択数）" description="上位 10 件">
-              <BarChart data={data.option_popularity.slice(0, 10)} getLabel={(item) => item.option_name} getValue={(item) => item.count} />
-            </Section>
-            <Section title="メニュー別売上" description="メニュー（サブメニュー）料金の合計。オプション料金は含みません">
-              <BarChart data={data.revenue_analysis.by_menu.slice(0, 10)} getLabel={(item) => item.menu_name} getValue={(item) => item.revenue} formatValue={(v) => yen.format(v)} />
-            </Section>
-            <Section title="オプション別売上">
-              <BarChart
-                data={[...data.option_popularity].sort((a, b) => b.revenue - a.revenue).slice(0, 10)}
-                getLabel={(item) => item.option_name}
-                getValue={(item) => item.revenue}
+      {activeTab === 'menus' && (
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-3 md:gap-4 lg:grid-cols-[repeat(2,minmax(0,1fr))]" data-slot="analytics-menus">
+          <AnalyticsCard
+            title="メニュー"
+            hint={`上位 ${TOP_LIMIT} 件。売上にオプション料金は含みません`}
+            aside={<SegToggle label="メニューの並べ方" value={menuMetric} onChange={setMenuMetric} items={metricItems('予約数')} />}
+          >
+            <RankBars
+              rows={topRows(data.menu_popularity, menuValue, TOP_LIMIT)}
+              getLabel={(item) => `${item.category_name ? item.category_name + ' > ' : ''}${item.menu_name}`}
+              formatValue={menuMetric === 'count' ? countText : (v) => yen.format(v)}
+            />
+          </AnalyticsCard>
+          <AnalyticsCard
+            title="オプション"
+            hint={`上位 ${TOP_LIMIT} 件`}
+            aside={<SegToggle label="オプションの並べ方" value={optionMetric} onChange={setOptionMetric} items={metricItems('選ばれた数')} />}
+          >
+            <RankBars rows={topRows(data.option_popularity, optionValue, TOP_LIMIT)} getLabel={(item) => item.option_name} formatValue={optionMetric === 'count' ? countText : (v) => yen.format(v)} />
+          </AnalyticsCard>
+        </div>
+      )}
+
+      {activeTab === 'time' && (
+        <div data-slot="analytics-time">
+          <AnalyticsCard title="時間帯別予約分布" hint="予約開始時刻を 1 時間ごとにまとめた件数">
+            {peak && (
+              <p className="mb-3 flex flex-wrap items-baseline gap-x-2.5 gap-y-1 rounded-xl bg-primary/10 px-3.5 py-2.5 text-[13px]" data-slot="analytics-peak">
+                <span>いちばん多い時間帯</span>
+                <span className="text-[15px] font-bold tabular-nums">{peak.row.hour} 時台</span>
+                <span className="tabular-nums">
+                  {peak.row.count} 件（{peak.percent}%）
+                </span>
+              </p>
+            )}
+            <ColumnChart ariaLabel="時間帯ごとの予約数" formatValue={countText} items={series.hours.map((r) => ({ label: `${r.hour}時`, title: `${r.hour} 時台`, value: r.count }))} />
+          </AnalyticsCard>
+        </div>
+      )}
+
+      {activeTab === 'customers' && (
+        <div className="space-y-3 md:space-y-4" data-slot="analytics-customers">
+          <p className="px-1 text-xs text-muted-foreground">予約フォームで選択された内容の集計です（フォームで項目を表示していない予約は数えません）</p>
+          <div className="grid grid-cols-[minmax(0,1fr)] gap-3 md:grid-cols-[repeat(3,minmax(0,1fr))] md:gap-4">
+            <AnalyticsCard title="性別">
+              <ShareList rows={shareRows(data.customer_demographics.gender)} unit="件" />
+            </AnalyticsCard>
+            <AnalyticsCard title="ご来店回数">
+              <ShareList rows={shareRows(data.customer_demographics.visit_count)} unit="件" />
+            </AnalyticsCard>
+            <AnalyticsCard title="クーポン利用">
+              <ShareList rows={shareRows(data.customer_demographics.coupon_usage)} unit="件" />
+            </AnalyticsCard>
+          </div>
+        </div>
+      )}
+
+      {activeTab === 'revenue' && (
+        <div className="space-y-3 md:space-y-4" data-slot="analytics-revenue">
+          <div className="grid grid-cols-[minmax(0,1fr)] gap-3 md:gap-4 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+            <AnalyticsCard title="月別売上" hint="メニュー料金とオプション料金の合計（予約日の月）">
+              <ColumnChart
+                ariaLabel="月ごとの売上"
+                axisWidth={44}
+                formatAxis={yenAxis}
                 formatValue={(v) => yen.format(v)}
+                items={series.revenueMonths.map((r, i) => ({ label: monthAxisLabel(r.month, i), title: formatMonth(r.month), value: r.value }))}
               />
-            </Section>
+            </AnalyticsCard>
+            <AnalyticsCard title="メニュー別売上" hint={`上位 ${TOP_LIMIT} 件。メニュー（サブメニュー）料金の合計`}>
+              <RankBars rows={topRows(data.revenue_analysis.by_menu, (r) => r.revenue, TOP_LIMIT)} getLabel={(item) => item.menu_name} formatValue={(v) => yen.format(v)} />
+            </AnalyticsCard>
           </div>
-        </TabsContent>
-
-        {/* 時間帯分析 */}
-        <TabsContent value="time" className="space-y-3 md:space-y-4 mt-3">
-          <Section title="時間帯別予約分布" description="予約開始時刻を 1 時間ごとにまとめた件数">
-            <BarChart data={data.time_slot_distribution} getLabel={(item) => `${item.time}〜`} getValue={(item) => item.count} />
-          </Section>
-        </TabsContent>
-
-        {/* 顧客属性 */}
-        <TabsContent value="customers" className="space-y-3 md:space-y-4 mt-3">
-          <p className="text-xs text-muted-foreground px-1">予約フォームで選択された内容の集計です（フォームで項目を表示していない予約は数えません）</p>
-          <div className="grid gap-3 md:gap-4 md:grid-cols-3">
-            <Section title="性別">
-              <CountList counts={data.customer_demographics.gender} unit="件" />
-            </Section>
-            <Section title="ご来店回数">
-              <CountList counts={data.customer_demographics.visit_count} unit="件" />
-            </Section>
-            <Section title="クーポン利用">
-              <CountList counts={data.customer_demographics.coupon_usage} unit="件" />
-            </Section>
-          </div>
-        </TabsContent>
-
-        {/* 売上分析 */}
-        <TabsContent value="revenue" className="space-y-3 md:space-y-4 mt-3">
-          <StatGrid cols={3}>
-            <StatTile label="売上合計" value={yen.format(data.revenue_analysis.total_revenue)} size="md" />
-            <StatTile label="1件あたり" value={yen.format(data.summary.average_revenue)} size="md" />
-            <StatTile label="メニュー種類" value={<>{data.revenue_analysis.by_menu.length}<span className="text-sm font-medium ml-0.5">種類</span></>} />
-          </StatGrid>
-          <div className="grid gap-3 md:gap-4 md:grid-cols-2">
-            <Section title="月別売上">
-              <BarChart data={data.revenue_analysis.by_month} getLabel={(item) => formatMonth(item.month)} getValue={(item) => item.revenue} formatValue={(v) => yen.format(v)} />
-            </Section>
-            <Section title="フォーム別売上">
-              <FormBreakdownTable rows={data.by_form} selectedFormId={formId} onSelect={setFormId} />
-            </Section>
-            <Section title="メニュー別売上（トップ10）" description="メニュー（サブメニュー）料金の合計">
-              <BarChart data={data.revenue_analysis.by_menu.slice(0, 10)} getLabel={(item) => item.menu_name} getValue={(item) => item.revenue} formatValue={(v) => yen.format(v)} />
-            </Section>
-          </div>
-        </TabsContent>
-      </Tabs>
+          <AnalyticsCard title="フォーム別売上" hint={formHint}>
+            <FormBreakdownTable rows={data.by_form} selectedFormId={formId} onSelect={setFormId} />
+          </AnalyticsCard>
+        </div>
+      )}
     </div>
   );
 }

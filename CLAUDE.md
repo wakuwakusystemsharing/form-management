@@ -251,7 +251,10 @@ EMAIL_FROM_ADDRESS=                     # 例: 予約通知 <noreply@send.your-d
   - 顧客属性（性別 / ご来店回数 / クーポン）は送信時のラベル `customer_info.*_label` → 既定値の日本語 → 生の値（`demographicLabel`）
   - `by_form`: フォーム別の予約数・キャンセル数・売上（`form_id` で絞り込んでも全フォーム分を返す。削除済みフォームは「削除されたフォーム」）。フォーム名はローカル `data/forms_{storeId}.json` / Supabase `reservation_forms.config.basic_info.form_name`
   - 期間プリセット `ANALYTICS_PERIOD_OPTIONS` / `resolveAnalyticsPeriod(preset)`（今月 / 先月 / 過去3か月 / 過去12か月 / 全期間 / 期間指定。JST 基準）
-- `ReservationAnalytics.tsx` - 上部に期間チップ + フォームのプルダウン（既定は過去12か月 / すべてのフォーム）、予約数・キャンセル・売上・1件あたりのタイル、概要（フォーム別 / ステータス別 / 日別 / 月別）・メニュー分析（メニュー・オプションの人気と売上）・時間帯分析・顧客属性・売上分析（月別 / フォーム別 / メニュー別）。`fetchWithAuth` を使う。店舗管理者ページとテナント側 店舗ページで共用
+- `ReservationAnalytics.tsx`（**デザインの一新の 2 つ目の後半**。出す数字・集計の決まり・API は変えていない）- 上に期間チップ + フォームのプルダウン（既定は過去12か月 / すべてのフォーム）、数字のタイル（予約数 / キャンセル + キャンセル率 = キャンセル ÷（予約数 + キャンセル）/ 売上 / 1件あたり）、その下のチップで 6 つを切り替える（概要 / メニュー / 時間帯 / 顧客属性 / 売上 / 流入経路。**切り替えは画面の中の状態だけ**で、選んでいる内容だけを描く）。`fetchWithAuth` を使う。店舗管理者ページ・テナント側 店舗ページ・テナント側の全予約一覧・`/{storeId}/reservations` で共用（**4 か所とも同じ見た目になる**）
+  - 概要 = 「予約数の移り変わり」（縦の棒グラフ。「月ごと / 日ごと」を欄の中で切り替え。日ごとは予約のある最後の日までの 31 日間）+ ステータス別集計（確認済み → 完了 → 保留中 → キャンセル の順。割合つき）+ フォーム別の予約数（フォーム名を押すと絞り込み）/ メニュー = 「メニュー」「オプション」の 2 欄。それぞれ「予約数（選ばれた数）/ 売上」を切り替え、上位 10 件を割合つきの横棒で出す（**前は 4 つの欄だった**）/ 時間帯 = 1 時間ごとの縦の棒グラフ + 「いちばん多い時間帯」/ 顧客属性 = 性別・ご来店回数・クーポン利用 / 売上 = 月別売上（縦の棒グラフ）・メニュー別売上・フォーム別売上（**前にあった「メニュー種類」などのタイルは無くした**）/ 流入経路 = `ReservationSourcesPanel`（中身と操作はそのまま。欄の見た目だけそろえた）
+  - **グラフのライブラリは入れていない**。縦の棒グラフ `src/components/analytics/ColumnChart.tsx`（SVG。欄の幅を `ResizeObserver` で測ってその幅で描く。グラフは高さを決めた入れ物の中に浮かせて切り取る = グラフの幅が欄を押し広げない・測り直すまでとなりの欄にはみ出さない。棒に重ねる / 押すと名前と数字。読み上げ用に同じ内容の表（`sr-only`）。色は 1 色 `CHART_COLOR` = `#d96c0b`）と、欄・切り替え・横棒・割合の一覧・タイル `src/components/analytics/AnalyticsParts.tsx`（`AnalyticsCard` / `SegToggle` / `RankBars` / `ShareList` / `AnalyticsStat`）
+  - 純粋ロジック `src/lib/analytics-chart.ts`: `niceAxisMax` / `axisTicks`（縦軸は 0・半分・上限）/ `labelStep`（横軸のラベルの間引き）/ `shareRows`（名前 → 件数 を割合つきに。順番の指定可）/ `topRows`（上位 N 件。割合は全体に対して）/ `peakRow` / **`fillMonthSeries` / `fillDaySeries` / `fillHourSeries`（集計は予約のあった月・日・時刻だけを返すので、間の空いた所を 0 で埋めて並べる。日付は文字列と UTC の計算だけで扱う）**。Vitest: `analytics-chart.test.ts` / `reservation-analytics-view.test.ts`（jsdom。グラフの中身は読み上げ用の表から読む。**絞り込み中は上のプルダウンにも同じフォーム名のボタンが出るので、表の中だけを探す**）
 - 顧客分析 API（`/customers/analytics`）も `fetchAllRows` で全件取得。月別新規顧客数は JST の月で数える
 
 **予約カレンダー（「カレンダー」タブ。設計: `docs/店舗管理者ページ_追加4機能_実装設計.md` の 6 章。②-1 = 表示、②-2 = ドラッグで移動・空いている所から手動予約、②-3 = スタッフごとの列。すべて実装済み）:**
@@ -428,9 +431,9 @@ EMAIL_FROM_ADDRESS=                     # 例: 予約通知 <noreply@send.your-d
   - 動きは CSS だけ（`globals.css` の「店舗管理者ページの新しい枠とダッシュボードの動き」= `dash-press` / `dash-row` / `admin-nav-item`）。DB の変更なし
   - Vitest: `store-dashboard.test.ts` / `store-dashboard-api.local.test.ts` / `admin-api-auth.test.ts`
 
-**店舗管理者ページの「予約管理」タブ（デザインの一新の 2 つ目。予約一覧・フォーム・予約詳細。分析の中身は次の回）:**
+**店舗管理者ページの「予約管理」タブ（デザインの一新の 2 つ目。予約一覧・フォーム・予約詳細。分析の中身は上の「予約分析機能」）:**
 - 部品は `src/components/reservations/`: `ReservationsTab.tsx`（タブ全体）/ `ReservationDetail.tsx`（予約の詳細）/ `ReservationBadges.tsx`（`ExternalBadge` = 外部予約メール連携の媒体 / `ManualEntryBadge` = 店舗登録）。**予約の読み込み・保存の状態はページ（`admin/page.tsx`）が持ち、部品は表示と絞り込みだけ**
-- **上の切り替えで 3 つに分ける**（`?tab=reservations&view=list|forms|analytics`。`resolveReservationView(view, canSeeForms)` = 既定は予約一覧。`reservation_forms` を出していない店舗では「フォーム」を出さず、`view=forms` は一覧になる）。前は 1 ページに フォーム管理 → 一覧 / 分析 が縦に並んでいた。「分析」は今までの `ReservationAnalytics` をそのまま入れている
+- **上の切り替えで 3 つに分ける**（`?tab=reservations&view=list|forms|analytics`。`resolveReservationView(view, canSeeForms)` = 既定は予約一覧。`reservation_forms` を出していない店舗では「フォーム」を出さず、`view=forms` は一覧になる）。前は 1 ページに フォーム管理 → 一覧 / 分析 が縦に並んでいた。「分析」は共用の部品 `ReservationAnalytics` を入れている（上の「予約分析機能」）
 - **予約一覧**（純粋ロジック `src/lib/reservation-list.ts`）: まとまり `RESERVATION_SCOPES` = これから（キャンセル以外で、予約日が今日から先。宿泊はチェックアウト日で見る）/ 過去 / キャンセル / すべて（`reservationScopeOf` / `countReservationScopes` / `filterReservationList`）。**前のステータスのプルダウンは無くした**。日付ごとにまとめる（`groupReservationsByDay` = 「これから」は近い日から、ほかは新しい日から。同じ日の中は早い時刻から。見出しは 今日 / 明日 / 昨日 / 12月5日（土）= `reservationDayLabel`）
   - 一度に出すのは `RESERVATION_PAGE_SIZE` = 100 件（「さらに表示」）。**並べてから切り出す**（`sortReservationList`。API は遠い予約が先なので、切り出してから並べると「これから」で遠い予約が出る）
   - 検索はサーバー（今までどおり `GET /api/stores/{storeId}/reservations?search=`）。**探し始めると「すべて」に切り替え、消すと「これから」に戻す**（過去・キャンセルの予約も見つかるように）
