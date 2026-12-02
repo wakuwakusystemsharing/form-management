@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { reservationEventCalendarId } from '@/lib/form-calendar';
 import { createAdminClient } from '@/lib/supabase';
+import { phoneForReservationLimit } from '@/lib/reservation-limit';
 import { parseRichMenuPostback } from '@/lib/line-rich-menu';
 import { resolveRichMenuReply } from '@/lib/line-rich-menu-service';
 import { createReservationEvent, deleteCalendarEvent, listCalendarEvents } from '@/lib/google-calendar';
@@ -1094,7 +1095,8 @@ async function handleLineWebhook(req: NextRequest): Promise<NextResponse> {
           adminClient,
           storeId,
           userId,
-          details.phone || null
+          // 「未記入」（電話番号なし）どうしを同じ人として数えない
+          phoneForReservationLimit(details.phone)
         );
         if (activeCount > maxLimit) {
           await replyFlexMessage(replyToken, accessToken, '予約通知', [{
