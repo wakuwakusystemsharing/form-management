@@ -21,7 +21,7 @@ export const GUIDE_IMAGES: Record<string, GuideImage[]> = {
   'lm-templates': [phone('line-flex', 'LINE のトーク画面に届くクーポンのカード', 'トーク画面での見え方（クーポン・キャンペーンのテンプレート）')],
   'rsv-calendar': [screen('admin-calendar', '管理画面のカレンダー（週の表示）', '管理画面: 色は予約の状態です。パソコンでは、予約をつかんで別の日時に動かせます')],
   'rsv-analytics': [screen('admin-analytics', '管理画面の予約の分析', '管理画面: 期間とフォームを選んで、予約数・キャンセル・売上を見ます')],
-  'cus-list': [screen('admin-customers', '管理画面の顧客一覧', '管理画面: 名前・電話番号・タグで探せます（写っている名前と電話番号は見本です）')],
+  'cus-list': [screen('admin-customers', '管理画面の顧客一覧', '管理画面: 名前・電話番号・タグで探せます。行を押すと右に顧客詳細が出ます（写っている名前・電話番号・内容は見本です）')],
   'chat-talk': [screen('admin-chat', '管理画面のトーク', '管理画面: 左に会話の一覧、まんなかに会話、右に顧客の情報が出ます')],
   'ops-digest': [screen('admin-report', '管理画面の月次レポート', '管理画面: 月ごとの 予約数・売上・リピート率・人気メニュー')],
 };
