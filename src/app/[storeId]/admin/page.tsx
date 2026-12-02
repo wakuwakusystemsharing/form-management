@@ -1706,7 +1706,7 @@ export default function StoreAdminPage() {
 
       case 'guide':
         return (
-          <div className="space-y-5 p-4 lg:p-6">
+          <div className="space-y-5 p-4 lg:p-6 [--guide-bottom:8.5rem] lg:[--guide-bottom:1rem]">
             <div>
               <h2 className="text-lg font-semibold">機能ガイド</h2>
               <p className="text-sm text-muted-foreground">このシステムでできることの一覧です</p>

@@ -8,9 +8,9 @@
  *   クローザー用のページ・店舗管理者のタブは、サーバーで作った内容を FeatureGuideContent に直接渡す
  */
 import { useMemo, useState } from 'react';
-import { Button } from '@/components/ui/button';
 import { GUIDE_AUDIENCES, buildGuideViewData, type GuideAudience } from '@/lib/feature-guide';
 import FeatureGuideContent from './FeatureGuideContent';
+import GuidePillTabs from './GuidePillTabs';
 
 interface FeatureGuideViewProps {
   /** 最初に選んでおく読み手 */
@@ -27,16 +27,10 @@ export default function FeatureGuideView({ initialAudience, allowAudienceSwitch 
   return (
     <div className="space-y-5" data-slot="feature-guide">
       {allowAudienceSwitch && (
-        <div className="rounded-lg border bg-card p-3 sm:p-4">
-          <p className="text-xs font-medium text-muted-foreground mb-2">だれ向けの表示にしますか</p>
-          <div className="flex flex-wrap gap-2">
-            {GUIDE_AUDIENCES.map((a) => (
-              <Button key={a.id} type="button" size="sm" variant={a.id === audience ? 'default' : 'outline'} onClick={() => setAudience(a.id)} aria-pressed={a.id === audience}>
-                {a.label}
-              </Button>
-            ))}
-          </div>
-          {audienceInfo && <p className="mt-2 text-xs text-muted-foreground">{audienceInfo.description}</p>}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <p className="text-xs font-medium text-muted-foreground">だれ向けの表示にしますか</p>
+          <GuidePillTabs items={GUIDE_AUDIENCES.map((a) => ({ id: a.id, label: a.label }))} value={audience} onChange={setAudience} label="だれ向けの表示にするか" kind="toggle" />
+          {audienceInfo && <p className="text-xs text-muted-foreground">{audienceInfo.description}</p>}
         </div>
       )}
       <FeatureGuideContent data={data} printTitle={audienceInfo ? `機能ガイド（${audienceInfo.label}向け）` : '機能ガイド'} />
