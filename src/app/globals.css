@@ -473,6 +473,111 @@ html[data-ui="m3e"] [data-slot="loading"] {
 }
 
 /* ---------------------------------------------------------------------------
+   機能ガイドの画面（FeatureGuideContent）の動き
+   - 付けるのは「押した結果が分かる動き」だけ。検索で打つたびの並び替えには付けない
+   - 動かすのは transform と opacity（「くわしく」の開く動きだけ、高さの代わりに grid の行を使う）
+   - 「動きを減らす」設定の端末では、位置の動きをやめて、薄く出るだけにする
+   --------------------------------------------------------------------------- */
+:root {
+  --guide-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --guide-ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+}
+.guide-no-scrollbar {
+  scrollbar-width: none;
+}
+.guide-no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+/* 切り替えの背景・目次の現在地の線 */
+.guide-pill-move {
+  transition: transform 250ms var(--guide-ease-out), width 250ms var(--guide-ease-out);
+}
+.guide-mark-move {
+  transition: transform 250ms var(--guide-ease-out), height 250ms var(--guide-ease-out);
+}
+/* 一覧の 1 件: 選んでいるものは、左に色の線を出す */
+.guide-item {
+  box-shadow: inset 0 0 0 0 hsl(var(--primary));
+  transition: box-shadow 160ms ease, background-color 160ms ease;
+}
+.guide-item[aria-current='true'] {
+  box-shadow: inset 4px 0 0 0 hsl(var(--primary));
+  background-color: color-mix(in srgb, hsl(var(--primary)) 10%, hsl(var(--card)));
+}
+@media (hover: hover) and (pointer: fine) {
+  .guide-item:hover {
+    box-shadow: inset 4px 0 0 0 hsl(var(--primary) / 0.45);
+  }
+  .guide-item[aria-current='true']:hover {
+    box-shadow: inset 4px 0 0 0 hsl(var(--primary));
+  }
+}
+.guide-item:active {
+  transform: scale(0.985);
+  transition: transform 120ms var(--guide-ease-out);
+}
+/* 右の欄: 選んだ機能が入れ替わるとき（何度も押す所なので、短く薄く） */
+.guide-pane-in {
+  animation: guide-fade 150ms ease;
+}
+@keyframes guide-fade {
+  from {
+    opacity: 0;
+  }
+}
+/* 「くわしく」: 開くときだけ、行の高さを 0 から広げる */
+.guide-fold-in {
+  display: grid;
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transition: grid-template-rows 240ms var(--guide-ease-out), opacity 200ms ease;
+}
+@starting-style {
+  .guide-fold-in {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+}
+/* 幅が狭いときのシート: 下から出て、下へ帰る */
+.guide-sheet-panel {
+  animation: guide-sheet-in 420ms var(--guide-ease-drawer);
+}
+.guide-sheet-backdrop {
+  animation: guide-fade 200ms ease;
+}
+[data-slot='feature-guide-sheet'][data-state='closing'] .guide-sheet-panel {
+  transform: translateY(100%);
+  transition: transform 240ms var(--guide-ease-drawer);
+}
+[data-slot='feature-guide-sheet'][data-state='closing'] .guide-sheet-backdrop {
+  opacity: 0;
+  transition: opacity 240ms ease;
+}
+@keyframes guide-sheet-in {
+  from {
+    transform: translateY(100%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .guide-pill-move,
+  .guide-mark-move,
+  .guide-fold-in {
+    transition: none;
+  }
+  .guide-item:active {
+    transform: none;
+  }
+  .guide-sheet-panel {
+    animation: guide-fade 150ms ease;
+  }
+  [data-slot='feature-guide-sheet'][data-state='closing'] .guide-sheet-panel {
+    transform: none;
+    opacity: 0;
+    transition: none;
+  }
+}
+
+/* ---------------------------------------------------------------------------
    機能ガイドの印刷（「印刷・PDF にする」）
    印刷用の一覧（.guide-print-root）を body の直下に描き、印刷のときはそれ以外を隠す。
    画面では印刷用の一覧を隠す

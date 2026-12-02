@@ -37,17 +37,17 @@ export default async function CloserGuidePage({ params }: { params: Promise<{ to
 
   const data = buildGuideViewData('closer');
   return (
-    <div className="min-h-screen bg-background">
+    <div className="store-admin-bg min-h-screen bg-background">
       <header className="sticky top-0 z-10 border-b bg-background/95 backdrop-blur">
-        <div className="mx-auto flex h-14 max-w-4xl items-center gap-2 px-4">
+        <div className="flex h-14 w-full px-4 sm:px-6 lg:px-8 2xl:px-12 items-center gap-2">
           <BookOpen className="h-4 w-4 text-muted-foreground" />
           <h1 className="text-sm font-semibold">機能ガイド</h1>
           <span className="ml-auto text-xs text-muted-foreground">社内用（転送しないでください）</span>
         </div>
       </header>
-      <main className="mx-auto max-w-4xl px-4 py-6">
-        <p className="mb-5 text-sm text-muted-foreground">
-          このシステムでいま何ができるかをまとめた一覧です。まず 1 行の説明を読み、気になる機能を押すと「できること」「できないこと・注意」と「商談での伝え方」が開きます。料金・プランは載せていません。
+      <main className="w-full px-4 sm:px-6 lg:px-8 2xl:px-12 py-6 [--guide-top:4.5rem]">
+        <p className="mb-5 max-w-3xl text-sm text-muted-foreground">
+          このシステムでいま何ができるかをまとめた一覧です。一覧で 1 行の説明を読み、気になる機能を押すと、「できること」「できないこと・注意」と「商談での伝え方」が出ます。料金・プランは載せていません。
         </p>
         <FeatureGuideContent data={data} printTitle="機能ガイド（クローザー向け）" />
       </main>
