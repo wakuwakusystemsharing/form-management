@@ -472,6 +472,45 @@ html[data-ui="m3e"] [data-slot="loading"] {
   html[data-ui="m3e"] [data-slot="loading"] { animation: none; opacity: 0.8; }
 }
 
+/* ============================================
+   店舗管理者ページの新しい枠とダッシュボードの動き
+   - 押した結果が分かる動きだけ（押したときの沈み込み・重ねたときの色）
+   - 表示スタイル（標準 / M3E）のどちらでも同じ見た目にする
+   ============================================ */
+.dash-press {
+  transition: transform 120ms var(--guide-ease-out), background-color 150ms;
+}
+.dash-press:active {
+  transform: scale(0.97);
+}
+.dash-row {
+  transition: background-color 150ms;
+}
+@media (hover: hover) and (pointer: fine) {
+  .dash-row:hover {
+    background-color: hsl(var(--muted));
+  }
+  .dash-row[data-phase='next']:hover {
+    background-color: hsl(var(--primary) / 0.14);
+  }
+}
+.admin-nav-item {
+  transition: background-color 150ms, color 150ms;
+}
+@media (hover: hover) and (pointer: fine) {
+  .admin-nav-item:not([aria-current='page']):hover {
+    background-color: hsl(var(--foreground) / 0.05);
+    color: hsl(var(--foreground));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dash-press,
+  .dash-press:active {
+    transition: none;
+    transform: none;
+  }
+}
+
 /* ---------------------------------------------------------------------------
    機能ガイドの画面（FeatureGuideContent）の動き
    - 付けるのは「押した結果が分かる動き」だけ。検索で打つたびの並び替えには付けない

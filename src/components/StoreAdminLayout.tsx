@@ -16,18 +16,16 @@ import {
   StickyNote,
   Send,
   Settings,
-  Menu,
+  MoreHorizontal,
   LogOut,
   ChevronLeft,
   ChevronRight,
   Users
 } from 'lucide-react';
 import { Sheet, SheetContent, SheetTrigger, SheetTitle } from '@/components/ui/sheet';
-import { Button } from '@/components/ui/button';
-import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { cn } from '@/lib/utils';
 import { applyUiStyle, applyM3Palette, clearUiStyle, UI_STYLE_CHANGE_EVENT } from '@/lib/ui-style';
-import { buildStoreAdminNav, resolveVisibleTabs, type StoreAdminNavId, type StoreAdminTabId } from '@/lib/store-admin-tabs';
+import { buildStoreAdminNav, groupStoreAdminNav, resolveVisibleTabs, splitBottomNav, type StoreAdminNavId, type StoreAdminTabId } from '@/lib/store-admin-tabs';
 
 interface StoreAdminLayoutProps {
   children: React.ReactNode;
@@ -66,102 +64,72 @@ const allMenuItems: { id: StoreAdminNavId; label: string; icon: typeof LayoutDas
   { id: 'settings', label: '設定', icon: Settings },
 ];
 
-interface MenuContentProps {
-  menuItems: typeof allMenuItems;
-  onItemClick?: () => void;
-  storeName?: string;
-  userEmail?: string;
+type MenuItem = (typeof allMenuItems)[number];
+
+/** スマホの下のメニューでは、短い名前で出す */
+const BOTTOM_NAV_LABELS: Partial<Record<StoreAdminNavId, string>> = { dashboard: 'ホーム', reservations: '予約', customers: '顧客', surveys: 'アンケート', lotteries: '抽選' };
+
+function NavBadge({ count, className }: { count: number; className?: string }) {
+  if (count <= 0) return null;
+  return (
+    <span data-slot="nav-badge" aria-label={`未読 ${count} 件`} className={cn('rounded-full bg-red-500 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white', className)}>
+      {count > 99 ? '99+' : count}
+    </span>
+  );
+}
+
+interface NavListProps {
+  groups: { label: string; items: MenuItem[] }[];
   activeTab: string;
   onTabChange: (tabId: string) => void;
-  onLogout?: () => void;
   isCollapsed?: boolean;
   /** メニューの項目に出す数（未読など） */
   badges?: Partial<Record<StoreAdminNavId, number>>;
 }
 
-const MenuContent = ({ menuItems, onItemClick, storeName, userEmail, activeTab, onTabChange, onLogout, isCollapsed = false, badges }: MenuContentProps) => (
-    <div className="flex flex-col h-full">
-      <div className={cn("border-b", isCollapsed ? "p-2" : "p-4")}>
-        {isCollapsed ? (
-          <div className="flex justify-center">
-            <Avatar className="h-8 w-8">
-              <AvatarFallback className="text-xs bg-[rgb(244,144,49)] text-white">{storeName?.charAt(0) || 'S'}</AvatarFallback>
-            </Avatar>
-          </div>
-        ) : (
-          <div className="flex items-center space-x-3">
-            <Avatar className="h-10 w-10">
-              <AvatarFallback className="bg-[rgb(244,144,49)] text-white">{storeName?.charAt(0) || 'S'}</AvatarFallback>
-            </Avatar>
-            <div className="flex-1 min-w-0">
-              <p className="text-sm font-semibold truncate">{storeName || '店舗'}</p>
-              {userEmail && (
-                <p className="text-xs text-muted-foreground truncate">{userEmail}</p>
-              )}
-            </div>
-          </div>
-        )}
-      </div>
-      
-      <nav className={cn("flex-1 space-y-1", isCollapsed ? "p-2" : "p-4")}>
-        {menuItems.map((item) => {
-          const Icon = item.icon;
-          const isActive = activeTab === item.id;
-          const badge = badges?.[item.id] ?? 0;
-          
-          return (
-            <button
-              key={item.id}
-              onClick={() => {
-                onTabChange(item.id);
-                onItemClick?.();
-              }}
-              title={isCollapsed ? item.label : undefined}
-              className={cn(
-                "relative w-full flex items-center rounded-lg text-sm font-medium transition-[background-color,color] duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-none",
-                isCollapsed ? "justify-center px-2 py-2" : "space-x-3 px-3 py-2",
-                isActive
-                  ? "bg-primary text-primary-foreground"
-                  : "text-muted-foreground hover:bg-accent hover:text-accent-foreground"
-              )}
-            >
-              <Icon className="h-5 w-5" aria-hidden="true" />
-              {!isCollapsed && <span>{item.label}</span>}
-              {badge > 0 && (
-                <span
-                  data-slot="nav-badge"
-                  aria-label={`未読 ${badge} 件`}
-                  className={cn(
-                    "rounded-full bg-red-500 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white",
-                    isCollapsed ? "absolute right-0.5 top-0.5" : "!ml-auto"
-                  )}
-                >
-                  {badge > 99 ? '99+' : badge}
-                </span>
-              )}
-            </button>
-          );
-        })}
-      </nav>
-      
-      {onLogout && (
-        <div className={cn("border-t", isCollapsed ? "p-2" : "p-4")}>
-          <Button
-            variant="ghost"
-            className={cn(
-              "w-full transition-colors",
-              isCollapsed ? "justify-center px-2" : "justify-start"
-            )}
-            onClick={onLogout}
-            title={isCollapsed ? "ログアウト" : undefined}
-          >
-            <LogOut className="h-5 w-5" aria-hidden="true" />
-            {!isCollapsed && <span className="ml-3">ログアウト</span>}
-          </Button>
+/** まとまり（毎日 / お客様 / 集客 / そのほか）ごとに並べたメニュー */
+function NavList({ groups, activeTab, onTabChange, isCollapsed = false, badges }: NavListProps) {
+  return (
+    <>
+      {groups.map((group, index) => (
+        <div key={group.label} role="group" aria-label={group.label} data-slot="admin-nav-group">
+          {isCollapsed ? index > 0 && <div className="mx-2 my-2 border-t border-border" /> : <p className={cn('px-2.5 pb-1 text-[11px] text-muted-foreground', index === 0 ? 'pt-1' : 'pt-4')}>{group.label}</p>}
+          {group.items.map((item) => {
+            const Icon = item.icon;
+            const isActive = activeTab === item.id;
+            const badge = badges?.[item.id] ?? 0;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onTabChange(item.id)}
+                title={isCollapsed ? item.label : undefined}
+                aria-current={isActive ? 'page' : undefined}
+                className={cn(
+                  'admin-nav-item relative flex w-full items-center rounded-[10px] text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                  isCollapsed ? 'justify-center px-2 py-2.5' : 'gap-2.5 px-2.5 py-2',
+                  isActive ? 'bg-card font-semibold text-foreground shadow-sm' : 'text-muted-foreground'
+                )}
+              >
+                <Icon className={cn('h-[18px] w-[18px] shrink-0', isActive && 'text-primary')} aria-hidden="true" />
+                {!isCollapsed && <span className="min-w-0 truncate">{item.label}</span>}
+                <NavBadge count={badge} className={isCollapsed ? 'absolute right-0.5 top-0.5' : 'ml-auto'} />
+              </button>
+            );
+          })}
         </div>
-      )}
-    </div>
+      ))}
+    </>
   );
+}
+
+function StoreMark({ storeName, size }: { storeName?: string; size: 'sm' | 'md' }) {
+  return (
+    <span aria-hidden="true" className={cn('grid shrink-0 place-items-center bg-primary font-bold text-primary-foreground', size === 'md' ? 'h-9 w-9 rounded-[11px]' : 'h-8 w-8 rounded-[10px] text-sm')}>
+      {storeName?.charAt(0) || 'S'}
+    </span>
+  );
+}
 
 export default function StoreAdminLayout({
   children,
@@ -224,78 +192,59 @@ export default function StoreAdminLayout({
     setMobileMenuOpen(false);
   };
 
+  const itemOf = (id: StoreAdminNavId) => allMenuItems.find((item) => item.id === id);
+  const toGroups = (ids: StoreAdminNavId[]) =>
+    groupStoreAdminNav(ids).map((g) => ({ label: g.label, items: g.ids.map(itemOf).filter((item): item is MenuItem => !!item) }));
+  const groups = toGroups(visibleIds);
+  // スマホの下のメニュー: 毎日使うものを先頭に 4 つ + 残りは「その他」
+  const bottom = splitBottomNav(visibleIds);
+  const bottomItems = bottom.main.map(itemOf).filter((item): item is MenuItem => !!item);
+  const restGroups = toGroups(bottom.rest);
+  const restActive = bottom.rest.includes(activeTab as StoreAdminNavId);
+  const restBadge = bottom.rest.reduce((sum, id) => sum + (badges[id] ?? 0), 0);
+
   return (
     <div className="store-admin-bg flex h-dvh bg-background" data-slot="store-admin-root">
-      {/* デスクトップサイドバー */}
-      <aside className={cn(
-        "hidden lg:flex lg:flex-col lg:border-r transition-[width] duration-300 relative bg-white",
-        sidebarCollapsed ? "lg:w-16" : "lg:w-64"
-      )}>
-        <MenuContent
-          menuItems={menuItems}
-          storeName={storeName}
-          userEmail={userEmail}
-          activeTab={activeTab}
-          onTabChange={handleTabChange}
-          onLogout={onLogout}
-          isCollapsed={sidebarCollapsed}
-          badges={badges}
-        />
-        {/* 折りたたみボタン */}
-        <Button
-          variant="ghost"
-          size="icon"
-          className={cn(
-            "absolute rounded-full border border-[rgb(244,144,49)]/40 bg-[rgb(254,225,190)] text-[rgb(200,100,10)] shadow-sm hover:bg-[rgb(244,144,49)] hover:text-white hover:border-[rgb(244,144,49)] z-10 transition-all duration-150",
-            sidebarCollapsed 
-              ? "-right-3 top-4 h-6 w-6" 
-              : "-right-3 top-4 h-6 w-6"
+      {/* パソコン: 左のメニュー（背景は画面と同じ色。選んでいる項目だけ白く浮かせる） */}
+      <div className={cn('relative hidden shrink-0 transition-[width] duration-200 lg:flex lg:flex-col', sidebarCollapsed ? 'lg:w-[4.25rem]' : 'lg:w-[14.5rem]')} data-slot="admin-sidebar">
+        <div className={cn('flex items-center gap-2.5 pb-3 pt-4', sidebarCollapsed ? 'justify-center px-2' : 'px-5')}>
+          <StoreMark storeName={storeName} size="md" />
+          {!sidebarCollapsed && (
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-semibold leading-tight">{storeName || '店舗'}</p>
+              <p className="text-[11px] text-muted-foreground">店舗管理</p>
+            </div>
           )}
-          onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
-          aria-label={sidebarCollapsed ? "サイドバーを展開" : "サイドバーを折りたたむ"}
-        >
-          {sidebarCollapsed ? (
-            <ChevronRight className="h-4 w-4" />
-          ) : (
-            <ChevronLeft className="h-4 w-4" />
+        </div>
+        <nav className="flex-1 overflow-y-auto px-3 pb-3" aria-label="メニュー">
+          <NavList groups={groups} activeTab={activeTab} onTabChange={handleTabChange} isCollapsed={sidebarCollapsed} badges={badges} />
+        </nav>
+        <div className={cn('grid gap-1 pb-3', sidebarCollapsed ? 'px-2' : 'px-3')}>
+          {!sidebarCollapsed && userEmail && <p className="truncate px-2.5 text-[11px] text-muted-foreground">{userEmail}</p>}
+          {onLogout && (
+            <button type="button" onClick={onLogout} title={sidebarCollapsed ? 'ログアウト' : undefined} className={cn('admin-nav-item flex w-full items-center rounded-[10px] text-sm text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring', sidebarCollapsed ? 'justify-center px-2 py-2.5' : 'gap-2.5 px-2.5 py-2')}>
+              <LogOut className="h-[18px] w-[18px]" aria-hidden="true" />
+              {!sidebarCollapsed && <span>ログアウト</span>}
+            </button>
           )}
-        </Button>
-      </aside>
+          <button
+            type="button"
+            onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
+            aria-label={sidebarCollapsed ? 'サイドバーを展開' : 'サイドバーを折りたたむ'}
+            className={cn('admin-nav-item flex w-full items-center rounded-[10px] text-sm text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring', sidebarCollapsed ? 'justify-center px-2 py-2.5' : 'gap-2.5 px-2.5 py-2')}
+          >
+            {sidebarCollapsed ? <ChevronRight className="h-[18px] w-[18px]" aria-hidden="true" /> : <ChevronLeft className="h-[18px] w-[18px]" aria-hidden="true" />}
+            {!sidebarCollapsed && <span>メニューをたたむ</span>}
+          </button>
+        </div>
+      </div>
 
       {/* メインコンテンツ */}
       <div className="flex-1 min-w-0 w-full flex flex-col overflow-hidden">
-        {/* モバイルヘッダー */}
-        <header className="lg:hidden border-b bg-white shadow-sm" data-slot="mobile-header">
-          <div className="flex items-center justify-between p-4">
-            <div className="flex items-center space-x-3">
-              <Sheet open={mobileMenuOpen} onOpenChange={setMobileMenuOpen}>
-                <SheetTrigger asChild>
-                  <Button variant="ghost" size="icon" aria-label="メニューを開く">
-                    <Menu className="h-5 w-5" aria-hidden="true" />
-                  </Button>
-                </SheetTrigger>
-                <SheetContent side="left" className="w-64 p-0">
-                  <SheetTitle className="sr-only">メニュー</SheetTitle>
-                  <MenuContent
-                    menuItems={menuItems}
-                    onItemClick={() => setMobileMenuOpen(false)}
-                    storeName={storeName}
-                    userEmail={userEmail}
-                    activeTab={activeTab}
-                    onTabChange={handleTabChange}
-                    onLogout={onLogout}
-                    badges={badges}
-                  />
-                </SheetContent>
-              </Sheet>
-              <div>
-                <h1 className="text-lg font-semibold">{storeName || '店舗管理'}</h1>
-                {userEmail && (
-                  <p className="text-xs text-muted-foreground">{userEmail}</p>
-                )}
-              </div>
-            </div>
-          </div>
+        {/* スマホ: 上の帯（店舗名だけ。メニューは下にまとめる） */}
+        <header className="flex items-center gap-2.5 px-4 py-2.5 lg:hidden" data-slot="admin-topbar">
+          <StoreMark storeName={storeName} size="sm" />
+          <h1 className="min-w-0 flex-1 truncate text-base font-semibold">{storeName || '店舗管理'}</h1>
         </header>
 
         {/* コンテンツエリア */}
@@ -303,14 +252,10 @@ export default function StoreAdminLayout({
           {children}
         </main>
 
-        {/* モバイル下部ナビゲーション（片手操作用。PC はサイドバー） */}
-        <nav
-          className="lg:hidden shrink-0 border-t bg-white pb-[env(safe-area-inset-bottom)]"
-          aria-label="主要メニュー"
-          data-slot="mobile-nav"
-        >
-          <ul className="grid" style={{ gridTemplateColumns: `repeat(${menuItems.length}, minmax(0, 1fr))` }}>
-            {menuItems.map((item) => {
+        {/* スマホ: 下のメニュー（毎日使うもの + 「その他」） */}
+        <nav className="shrink-0 border-t border-border bg-card px-2 pb-[env(safe-area-inset-bottom)] lg:hidden" aria-label="主要メニュー" data-slot="admin-bottom-nav">
+          <ul className="grid" style={{ gridTemplateColumns: `repeat(${bottomItems.length + (bottom.rest.length > 0 ? 1 : 0)}, minmax(0, 1fr))` }}>
+            {bottomItems.map((item) => {
               const Icon = item.icon;
               const isActive = activeTab === item.id;
               return (
@@ -319,33 +264,48 @@ export default function StoreAdminLayout({
                     type="button"
                     onClick={() => handleTabChange(item.id)}
                     aria-current={isActive ? 'page' : undefined}
-                    data-slot="mobile-nav-item"
-                    data-active={isActive ? 'true' : undefined}
-                    className={cn(
-                      "w-full min-h-14 flex flex-col items-center justify-center gap-0.5 px-1 py-2 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
-                      isActive ? "text-primary" : "text-muted-foreground"
-                    )}
+                    className={cn('flex min-h-14 w-full flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[11px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring', isActive ? 'font-semibold text-foreground' : 'text-muted-foreground')}
                   >
-                    <span data-slot="mobile-nav-indicator" className={cn(
-                      "relative flex items-center justify-center h-7 w-12 rounded-full transition-colors",
-                      isActive && "bg-primary/15"
-                    )}>
+                    <span className={cn('relative grid h-7 w-[3.25rem] place-items-center rounded-full transition-colors', isActive && 'bg-primary/15 text-primary')}>
                       <Icon className="h-5 w-5" aria-hidden="true" />
-                      {(badges[item.id] ?? 0) > 0 && (
-                        <span data-slot="nav-badge" className="absolute -top-1 right-0 rounded-full bg-red-500 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">
-                          {(badges[item.id] ?? 0) > 99 ? '99+' : badges[item.id]}
-                        </span>
-                      )}
+                      <NavBadge count={badges[item.id] ?? 0} className="absolute -top-1 right-0" />
                     </span>
-                    <span className="truncate max-w-full">{item.label.replace(' β', '')}</span>
+                    <span className="max-w-full truncate">{BOTTOM_NAV_LABELS[item.id] ?? item.label}</span>
                   </button>
                 </li>
               );
             })}
+            {bottom.rest.length > 0 && (
+              <li>
+                <Sheet open={mobileMenuOpen} onOpenChange={setMobileMenuOpen}>
+                  <SheetTrigger asChild>
+                    <button type="button" aria-label="その他のメニューを開く" className={cn('flex min-h-14 w-full flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[11px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring', restActive ? 'font-semibold text-foreground' : 'text-muted-foreground')}>
+                      <span className={cn('relative grid h-7 w-[3.25rem] place-items-center rounded-full transition-colors', restActive && 'bg-primary/15 text-primary')}>
+                        <MoreHorizontal className="h-5 w-5" aria-hidden="true" />
+                        <NavBadge count={restBadge} className="absolute -top-1 right-0" />
+                      </span>
+                      <span>その他</span>
+                    </button>
+                  </SheetTrigger>
+                  <SheetContent side="bottom" className="store-admin-bg max-h-[85dvh] overflow-y-auto rounded-t-2xl bg-background p-4 pb-[calc(1rem+env(safe-area-inset-bottom))]" data-slot="admin-more-sheet">
+                    <SheetTitle className="sr-only">その他のメニュー</SheetTitle>
+                    <NavList groups={restGroups} activeTab={activeTab} onTabChange={handleTabChange} badges={badges} />
+                    <div className="mt-4 border-t border-border pt-3">
+                      {userEmail && <p className="truncate px-2.5 pb-1 text-[11px] text-muted-foreground">{userEmail}</p>}
+                      {onLogout && (
+                        <button type="button" onClick={onLogout} className={cn('admin-nav-item flex w-full items-center rounded-[10px] text-sm text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring', 'gap-2.5 px-2.5 py-2')}>
+                          <LogOut className="h-[18px] w-[18px]" aria-hidden="true" />
+                          ログアウト
+                        </button>
+                      )}
+                    </div>
+                  </SheetContent>
+                </Sheet>
+              </li>
+            )}
           </ul>
         </nav>
       </div>
     </div>
   );
 }
-

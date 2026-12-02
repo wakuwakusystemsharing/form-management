@@ -30,6 +30,7 @@ import ReservationCalendar from '@/components/ReservationCalendar';
 import RichMenuPanel from '@/components/rich-menu/RichMenuPanel';
 import StoreFeatureGuide from '@/components/feature-guide/StoreFeatureGuide';
 import ChatPanel from '@/components/chat/ChatPanel';
+import StoreDashboard, { ReservationStatusChip } from '@/components/dashboard/StoreDashboard';
 import ChatNotificationSettings from '@/components/chat/ChatNotificationSettings';
 import ReservationAnalytics from '@/components/ReservationAnalytics';
 import WaitlistPanel from '@/components/WaitlistPanel';
@@ -668,125 +669,74 @@ export default function StoreAdminPage() {
       );
     }
     return (
-          <div className="space-y-5 p-4 lg:p-6">
-            <StoreAdminGuide tab="dashboard" />
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card px-4 py-3" data-slot="card">
-              <div className="min-w-0">
-                <p className="text-sm font-semibold">月次レポート</p>
-                <p className="text-xs text-muted-foreground">{STORE_ADMIN_HINTS.monthlyReport}</p>
-              </div>
-              <Button type="button" variant="outline" size="sm" onClick={() => router.push(`/${storeId}/admin?tab=dashboard&report=`)}>月次レポートを見る</Button>
-            </div>
-            {/* 統計カード */}
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-              <Card className="shadow-sm">
-                <CardContent className="p-4">
-                  <p className="text-xs font-medium text-muted-foreground mb-1" title="作成済みの予約フォームの数">フォーム数</p>
-                  <div className="text-2xl font-bold text-[rgb(55,114,58)]">{stats.total}</div>
-                </CardContent>
-              </Card>
-              <Card className="shadow-sm">
-                <CardContent className="p-4">
-                  <p className="text-xs font-medium text-muted-foreground mb-1" title="お客様が実際に使える状態の予約フォームの数">公開中</p>
-                  <div className="text-2xl font-bold text-[rgb(55,114,58)]">{stats.active}</div>
-                </CardContent>
-              </Card>
-              <Card className="shadow-sm">
-                <CardContent className="p-4">
-                  <p className="text-xs font-medium text-muted-foreground mb-1" title="作成済みのアンケートフォームの数">アンケート</p>
-                  <div className="text-2xl font-bold text-[rgb(55,114,58)]">{stats.surveys}</div>
-                </CardContent>
-              </Card>
-              <Card className="shadow-sm">
-                <CardContent className="p-4">
-                  <p className="text-xs font-medium text-muted-foreground mb-1" title="これまでに受け付けた予約の合計（キャンセルを除く）">予約数</p>
-                  <div className="text-2xl font-bold text-[rgb(55,114,58)]">{stats.reservations}</div>
-                </CardContent>
-              </Card>
-              {lotteryForms.length > 0 && (
-                <Card className="shadow-sm">
-                  <CardContent className="p-4">
-                    <p className="text-xs font-medium text-muted-foreground mb-1" title="今日、抽選に参加したお客様の数">本日の抽選参加</p>
-                    <div className="text-2xl font-bold text-[rgb(55,114,58)]">{lotteryTodayCount ?? '–'}</div>
-                  </CardContent>
-                </Card>
-              )}
-          </div>
-
-            {wallStats?.enabled && wallTabVisible && wallStats.pending + wallStats.review > 0 && (
-              <a
-                href={`/${storeId}/admin?tab=walls`}
-                className="flex items-center justify-between gap-3 rounded-lg border border-orange-300 bg-orange-50 px-4 py-3 text-sm text-orange-900"
-              >
-                <span>寄せ書きに確認が必要な付箋があります（承認待ち {wallStats.pending} 件 / 通報で確認待ち {wallStats.review} 件）</span>
-                <span className="shrink-0 font-medium underline">確認する</span>
-              </a>
-            )}
-
-            {/* 最近の予約 */}
-            <Card className="shadow-sm">
-              <CardHeader>
-          <div className="flex items-center justify-between">
-                  <CardTitle className="text-base">最近の予約</CardTitle>
-                  <a href={`/${storeId}/admin?tab=reservations`}>
-                    <Button variant="outline" size="sm">
-                      すべて見る
-                    </Button>
-                  </a>
+      <div>
+        <div className="px-4 pt-4 lg:px-6 lg:pt-6">
+          <StoreAdminGuide tab="dashboard" />
         </div>
-                <GuideHint text={STORE_ADMIN_HINTS.dashboardRecent} className="mt-2" />
-              </CardHeader>
-              <CardContent>
-                <div className="mb-3">
-                  <SearchBar
-                    value={dashboardReservationSearch}
-                    onChange={setDashboardReservationSearch}
-                    placeholder="顧客名 / メール / 電話番号で検索…"
-                    ariaLabel="ダッシュボードから予約を検索"
-                  />
-                </div>
-                {dashboardReservations.length === 0 ? (
-                  <p className="text-sm text-muted-foreground text-center py-4">
-                    {debouncedDashboardReservationSearch
-                      ? `「${debouncedDashboardReservationSearch}」に一致する予約が見つかりませんでした`
-                      : 'まだ予約がありません'}
-                  </p>
-                ) : (
-                  <div className="space-y-2">
-                    {dashboardReservations.map((reservation) => (
+        <StoreDashboard
+          storeId={storeId}
+          nav={navIds}
+          includeNotes={adminOptions.customer_reservation_history}
+          canEditForms={adminOptions.reservation_forms}
+          chatUnread={chatState.unread}
+          wall={wallStats?.enabled && wallTabVisible ? { pending: wallStats.pending, review: wallStats.review } : null}
+          manualForms={forms.filter((f: any) => (f.config?.form_type ?? 'line') === 'line').map((f: any) => ({ id: f.id, name: getReservationFormName(f) }))}
+          detailOpen={showReservationDetail}
+          onNavigate={(query) => router.push(`/${storeId}/admin?${query}`)}
+          onOpenReservation={(reservationId) => {
+            const found = reservations.find((r) => r.id === reservationId);
+            if (!found) {
+              router.push(`/${storeId}/admin?tab=reservations`);
+              return;
+            }
+            setSelectedReservation(found);
+            setShowReservationDetail(true);
+          }}
+          recent={
+            <>
+              <div className="mb-2">
+                <SearchBar
+                  value={dashboardReservationSearch}
+                  onChange={setDashboardReservationSearch}
+                  placeholder="顧客名 / メール / 電話番号で検索…"
+                  ariaLabel="ダッシュボードから予約を検索"
+                />
+              </div>
+              {dashboardReservations.length === 0 ? (
+                <p className="py-4 text-center text-sm text-muted-foreground">
+                  {debouncedDashboardReservationSearch
+                    ? `「${debouncedDashboardReservationSearch}」に一致する予約が見つかりませんでした`
+                    : 'まだ予約がありません'}
+                </p>
+              ) : (
+                <ul>
+                  {dashboardReservations.map((reservation, index) => (
+                    <li key={reservation.id} className={index === 0 ? '' : 'border-t border-border'}>
                       <button
-                        key={reservation.id}
                         type="button"
-                        className="w-full flex items-center justify-between p-3 border rounded-lg cursor-pointer hover:bg-[rgb(244,144,49)]/10 transition-[background-color] duration-150 text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-none"
+                        className="dash-row flex w-full items-center justify-between gap-3 rounded-lg px-2 py-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         onClick={() => {
                           setSelectedReservation(reservation);
                           setShowReservationDetail(true);
                         }}
                       >
-                        <div className="flex-1 min-w-0">
-                          <p className="font-medium flex items-center gap-1.5">{reservation.customer_name}{manualEntryBadge(reservation)}</p>
-                          <p className="text-sm text-muted-foreground">
+                        <span className="min-w-0 flex-1">
+                          <span className="flex items-center gap-1.5 font-semibold">{reservation.customer_name}{manualEntryBadge(reservation)}</span>
+                          <span className="block text-xs text-muted-foreground">
                             {isStayReservation(reservation) ? formatStayRangeShort(reservation) : `${new Intl.DateTimeFormat('ja-JP').format(new Date(reservation.reservation_date))} ${reservation.reservation_time}`}
-                          </p>
-      </div>
-                        <span data-slot="status-chip" className={`text-xs px-2 py-0.5 rounded-full font-medium border ${
-                          reservation.status === 'confirmed' ? 'bg-[rgb(209,241,209)] text-[rgb(55,114,58)] border-[rgb(55,114,58)]/20' :
-                          reservation.status === 'pending' ? 'bg-amber-50 text-amber-700 border-amber-200' :
-                          reservation.status === 'cancelled' ? 'bg-red-50 text-red-600 border-red-200' :
-                          'bg-[rgb(209,241,209)] text-[rgb(55,114,58)] border-[rgb(55,114,58)]/20'
-                        }`}>
-                          {reservation.status === 'pending' ? '保留中' :
-                           reservation.status === 'confirmed' ? '確認済み' :
-                           reservation.status === 'cancelled' ? 'キャンセル' : '完了'}
+                          </span>
                         </span>
+                        <ReservationStatusChip status={reservation.status} />
                       </button>
-                    ))}
-          </div>
-                )}
-              </CardContent>
-            </Card>
-          </div>
-        );
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </>
+          }
+        />
+      </div>
+    );
       }
 
       case 'forms':
@@ -1788,7 +1738,7 @@ export default function StoreAdminPage() {
       default:
         return null;
     }
-  }, [activeTab, stats, filteredForms, filteredReservations, reservations, surveyForms, storeId, store, user, formSearchQuery, reservationFilterStatus, reservationSearchQuery, debouncedReservationSearch, surveyResponseSearchQuery, debouncedSurveyResponseSearch, dashboardReservationSearch, debouncedDashboardReservationSearch, reservationView, router, searchParams, copyToClipboard, getFormName, selectedSurveyFormId, surveyResponses, surveyView, customersView, customersRefreshKey, customersTotal, customersTagFilter, lotteryForms, lotteryTodayCount, adminOptions, wallStats, wallTabVisible]);
+  }, [activeTab, stats, filteredForms, filteredReservations, reservations, surveyForms, storeId, store, user, formSearchQuery, reservationFilterStatus, reservationSearchQuery, debouncedReservationSearch, surveyResponseSearchQuery, debouncedSurveyResponseSearch, dashboardReservationSearch, debouncedDashboardReservationSearch, reservationView, router, searchParams, copyToClipboard, getFormName, selectedSurveyFormId, surveyResponses, surveyView, customersView, customersRefreshKey, customersTotal, customersTagFilter, lotteryForms, lotteryTodayCount, adminOptions, wallStats, wallTabVisible, navIds, chatState, showReservationDetail, forms]);
 
   // 認証チェック中
   if (checkingAuth) {

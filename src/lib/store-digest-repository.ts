@@ -280,6 +280,18 @@ export async function listDigestReservations(storeId: string, date: string): Pro
   return fetchAllRows<DigestReservation>((from, to) => c.from('reservations').select('*').eq('store_id', storeId).eq('reservation_date', date).order('id').range(from, to));
 }
 
+/** 予約日が from 〜 to（どちらも含む）の予約（ダッシュボードの「今日」「明日からの 1 週間」） */
+export async function listDigestReservationsBetween(storeId: string, from: string, to: string): Promise<DigestReservation[]> {
+  if (isLocal()) {
+    return readArray('reservations.json').filter((r) => {
+      const d = String(r.reservation_date || '').slice(0, 10);
+      return r.store_id === storeId && d >= from && d <= to;
+    }) as unknown as DigestReservation[];
+  }
+  const c = client();
+  return fetchAllRows<DigestReservation>((a, b) => c.from('reservations').select('*').eq('store_id', storeId).gte('reservation_date', from).lte('reservation_date', to).order('id').range(a, b));
+}
+
 const CUSTOMER_COLUMNS = 'id,name,line_user_id,total_visits,total_spent,birthday,allergies,medical_history';
 
 /** 予約に紐付く顧客（顧客 ID → LINE ユーザー ID） */
