@@ -51,6 +51,7 @@ export const STORE_ADMIN_OPTION_KEYS = [
   'calendar',
   'rich_menu',
   'chat',
+  'feature_guide',
 ] as const;
 export type StoreAdminOptionKey = (typeof STORE_ADMIN_OPTION_KEYS)[number];
 
@@ -86,6 +87,7 @@ export const STORE_ADMIN_OPTIONS: StoreAdminOptionDef[] = [
   { key: 'rich_menu', tab: 'broadcasts', label: 'リッチメニューを表示', description: '公式 LINE のトーク画面の下に出るメニューを、店舗管理者が作って反映できるタブ。チェックを入れた店舗だけに出ます', followsTab: 'broadcasts', independent: true, defaultHidden: true },
   { key: 'chat', tab: 'customers', label: 'トークを表示', description: 'お客様が公式 LINE に送ったメッセージを読んで返信するタブ。運営がトーク機能を ON にした店舗で、チェックを入れたときだけ出ます', followsTab: 'customers', independent: true, defaultHidden: true },
   { key: 'store_digest', tab: 'settings', label: '今日の予約まとめ・月次レポートを表示', description: '朝の「今日の予約まとめ」と月次レポートを、メールや LINE で受け取る設定の欄', followsTab: 'settings' },
+  { key: 'feature_guide', tab: 'settings', label: '機能ガイドを表示', description: 'このシステムで何ができるかをまとめた「機能ガイド」のタブ。その店舗で表示している機能だけが載ります。チェックを入れた店舗だけに出ます', followsTab: 'settings', independent: true, defaultHidden: true },
 ];
 
 export function isStoreAdminOptionKey(value: unknown): value is StoreAdminOptionKey {
@@ -138,14 +140,16 @@ export function resolveAdminVisibleOptions(
  * （未設定は「予約管理」に連動。admin_visible_tabs に足すと、タブを絞り込んでいる既存の店舗で
  *  「予約管理は出ているのにカレンダーだけ出ない」になるため、タブの一覧には入れない）
  */
-export type StoreAdminNavId = StoreAdminTabId | 'calendar' | 'richmenu' | 'chat';
+export type StoreAdminNavId = StoreAdminTabId | 'calendar' | 'richmenu' | 'chat' | 'guide';
 
-const STORE_ADMIN_NAV_ORDER: StoreAdminNavId[] = ['dashboard', 'reservations', 'calendar', 'customers', 'chat', 'surveys', 'lotteries', 'walls', 'broadcasts', 'richmenu', 'settings'];
+const STORE_ADMIN_NAV_ORDER: StoreAdminNavId[] = ['dashboard', 'reservations', 'calendar', 'customers', 'chat', 'surveys', 'lotteries', 'walls', 'broadcasts', 'richmenu', 'guide', 'settings'];
 
 /**
- * 表示するタブ + カレンダー・リッチメニュー・トーク（表示するとき）を、メニューの並び順で返す。
+ * 表示するタブ + カレンダー・リッチメニュー・トーク・機能ガイド（表示するとき）を、メニューの並び順で返す。
  * トークは「表示の設定（admin_visible_options.chat）が ON」かつ「運営がトーク機能を ON にした店舗」のときだけ、呼び出し側が chat = true を渡す
  */
-export function buildStoreAdminNav(visibleTabs: StoreAdminTabId[], show: { calendar: boolean; richMenu?: boolean; chat?: boolean }): StoreAdminNavId[] {
-  return STORE_ADMIN_NAV_ORDER.filter((id) => (id === 'calendar' ? show.calendar : id === 'richmenu' ? !!show.richMenu : id === 'chat' ? !!show.chat : visibleTabs.includes(id)));
+export function buildStoreAdminNav(visibleTabs: StoreAdminTabId[], show: { calendar: boolean; richMenu?: boolean; chat?: boolean; guide?: boolean }): StoreAdminNavId[] {
+  return STORE_ADMIN_NAV_ORDER.filter((id) =>
+    id === 'calendar' ? show.calendar : id === 'richmenu' ? !!show.richMenu : id === 'chat' ? !!show.chat : id === 'guide' ? !!show.guide : visibleTabs.includes(id)
+  );
 }

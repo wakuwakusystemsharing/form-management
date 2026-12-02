@@ -28,6 +28,7 @@ import MonthlyReportView from '@/components/MonthlyReportView';
 import { buildStoreAdminNav, resolveAdminVisibleOptions, resolveVisibleTabs } from '@/lib/store-admin-tabs';
 import ReservationCalendar from '@/components/ReservationCalendar';
 import RichMenuPanel from '@/components/rich-menu/RichMenuPanel';
+import StoreFeatureGuide from '@/components/feature-guide/StoreFeatureGuide';
 import ChatPanel from '@/components/chat/ChatPanel';
 import ChatNotificationSettings from '@/components/chat/ChatNotificationSettings';
 import ReservationAnalytics from '@/components/ReservationAnalytics';
@@ -226,7 +227,7 @@ export default function StoreAdminPage() {
     };
   }, [storeId, user, chatOptionOn]);
   const showChat = chatOptionOn && chatState.enabled;
-  const navIds = buildStoreAdminNav(visibleTabIds, { calendar: adminOptions.calendar, richMenu: adminOptions.rich_menu, chat: showChat });
+  const navIds = buildStoreAdminNav(visibleTabIds, { calendar: adminOptions.calendar, richMenu: adminOptions.rich_menu, chat: showChat, guide: adminOptions.feature_guide });
   const activeTab = navIds.includes(requestedTab as (typeof navIds)[number]) ? requestedTab : navIds[0];
   const wallTabVisible = visibleTabIds.includes('walls');
 
@@ -1674,6 +1675,19 @@ export default function StoreAdminPage() {
           </div>
         );
 
+      case 'guide':
+        return (
+          <div className="space-y-5 p-4 lg:p-6">
+            <div>
+              <h2 className="text-lg font-semibold">機能ガイド</h2>
+              <p className="text-sm text-muted-foreground">このシステムでできることの一覧です</p>
+            </div>
+            <StoreAdminGuide tab="guide" />
+            {/* トークは「表示の設定が ON」かつ「運営がトーク機能を ON にした店舗」のときだけ載せる */}
+            <StoreFeatureGuide storeId={storeId} storeName={store?.name} scope={{ tabs: visibleTabIds, options: { ...adminOptions, chat: showChat } }} />
+          </div>
+        );
+
       case 'richmenu':
         return (
           <div className="space-y-5 p-4 lg:p-6">
@@ -1855,6 +1869,7 @@ export default function StoreAdminPage() {
         showCalendar={adminOptions.calendar}
         showRichMenu={adminOptions.rich_menu}
         showChat={showChat}
+        showGuide={adminOptions.feature_guide}
         chatUnread={chatState.unread}
       >
         <div className="flex items-center justify-center h-full">
@@ -1880,6 +1895,7 @@ export default function StoreAdminPage() {
         showCalendar={adminOptions.calendar}
         showRichMenu={adminOptions.rich_menu}
         showChat={showChat}
+        showGuide={adminOptions.feature_guide}
         chatUnread={chatState.unread}
       >
         <div className="flex items-center justify-center h-full p-4">
@@ -1906,6 +1922,7 @@ export default function StoreAdminPage() {
       showCalendar={adminOptions.calendar}
       showRichMenu={adminOptions.rich_menu}
       showChat={showChat}
+      showGuide={adminOptions.feature_guide}
       chatUnread={chatState.unread}
     >
       {isUpperAdminUser && (

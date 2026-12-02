@@ -471,3 +471,77 @@ html[data-ui="m3e"] [data-slot="loading"] {
 @media (prefers-reduced-motion: reduce) {
   html[data-ui="m3e"] [data-slot="loading"] { animation: none; opacity: 0.8; }
 }
+
+/* ---------------------------------------------------------------------------
+   機能ガイドの印刷（「印刷・PDF にする」）
+   印刷用の一覧（.guide-print-root）を body の直下に描き、印刷のときはそれ以外を隠す。
+   画面では印刷用の一覧を隠す
+   --------------------------------------------------------------------------- */
+.guide-print-root {
+  display: none;
+}
+@media print {
+  html.guide-print,
+  html.guide-print body {
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    background: #fff !important;
+  }
+  html.guide-print body > *:not(.guide-print-root) {
+    display: none !important;
+  }
+  html.guide-print .guide-print-root {
+    display: block;
+    color: #111;
+    font-size: 10.5pt;
+    line-height: 1.6;
+  }
+  .guide-print-root h1 {
+    font-size: 18pt;
+    font-weight: 700;
+    margin: 0 0 2pt;
+  }
+  .guide-print-root h2 {
+    font-size: 13pt;
+    font-weight: 700;
+    margin: 16pt 0 2pt;
+    padding-bottom: 2pt;
+    border-bottom: 1.5pt solid #111;
+    break-after: avoid;
+  }
+  .guide-print-root h3 {
+    font-size: 11pt;
+    font-weight: 700;
+    margin: 0 0 2pt;
+    break-after: avoid;
+  }
+  .guide-print-root p {
+    margin: 0 0 4pt;
+  }
+  .guide-print-root ul {
+    margin: 0 0 4pt;
+  }
+  .guide-print-root .guide-print-meta {
+    color: #555;
+    font-size: 9pt;
+  }
+  .guide-print-root .guide-print-card {
+    margin: 8pt 0;
+    padding: 6pt 8pt;
+    border: 0.75pt solid #999;
+    border-radius: 4pt;
+    break-inside: avoid;
+  }
+  .guide-print-root .guide-print-tag {
+    margin-left: 6pt;
+    padding: 0 4pt;
+    border: 0.75pt solid #777;
+    border-radius: 3pt;
+    font-size: 8pt;
+    font-weight: 400;
+  }
+  @page {
+    margin: 14mm 12mm;
+  }
+}

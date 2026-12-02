@@ -5,6 +5,7 @@ import { useSearchParams } from 'next/navigation';
 import { useRouter } from 'next/navigation';
 import {
   LayoutDashboard,
+  BookOpen,
   FileText,
   Calendar,
   CalendarDays,
@@ -44,6 +45,8 @@ interface StoreAdminLayoutProps {
   showRichMenu?: boolean;
   /** 「トーク」をメニューに出すか（表示の設定が ON で、トーク機能が ON の店舗） */
   showChat?: boolean;
+  /** 「機能ガイド」をメニューに出すか（admin_visible_options.feature_guide の判定結果。未設定は非表示） */
+  showGuide?: boolean;
   /** トークの未読の合計（メニューにバッジで出す） */
   chatUnread?: number;
 }
@@ -59,6 +62,7 @@ const allMenuItems: { id: StoreAdminNavId; label: string; icon: typeof LayoutDas
   { id: 'walls', label: '寄せ書き', icon: StickyNote },
   { id: 'broadcasts', label: '配信', icon: Send },
   { id: 'richmenu', label: 'リッチメニュー', icon: PanelBottom },
+  { id: 'guide', label: '機能ガイド', icon: BookOpen },
   { id: 'settings', label: '設定', icon: Settings },
 ];
 
@@ -170,6 +174,7 @@ export default function StoreAdminLayout({
   showCalendar = false,
   showRichMenu = false,
   showChat = false,
+  showGuide = false,
   chatUnread = 0,
 }: StoreAdminLayoutProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -178,7 +183,7 @@ export default function StoreAdminLayout({
   const router = useRouter();
 
   // 店舗設定で非表示にされたタブを除外（null = すべて表示）
-  const visibleIds = buildStoreAdminNav(resolveVisibleTabs(visibleTabs), { calendar: showCalendar, richMenu: showRichMenu, chat: showChat });
+  const visibleIds = buildStoreAdminNav(resolveVisibleTabs(visibleTabs), { calendar: showCalendar, richMenu: showRichMenu, chat: showChat, guide: showGuide });
   const menuItems = allMenuItems.filter((item) => visibleIds.includes(item.id));
   const badges: Partial<Record<StoreAdminNavId, number>> = { chat: chatUnread };
 

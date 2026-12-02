@@ -12,11 +12,14 @@ import { ENGAGE_GUIDE_DETAILS } from './details-engage';
 import { FORM_GUIDE_DETAILS } from './details-form';
 import { MANAGE_GUIDE_DETAILS } from './details-manage';
 import { OPS_GUIDE_DETAILS } from './details-ops';
-import { GUIDE_GOALS } from './lookup';
+import { GUIDE_GOALS, GUIDE_REQUESTS } from './lookup';
+import { GUIDE_OPERATOR_NOTE_FOR_STORE, normalizeGuideQuery, type GuideViewData } from './view';
 import type { GuideAudience, GuideCard, GuideCardDetail, GuideCategory, GuideCategoryId, GuideGoal, GuideRequest, GuideVerdict } from './types';
 
 export type { GuideAudience, GuideCard, GuideCardDetail, GuideCategory, GuideCategoryId, GuideGoal, GuideRequest, GuideSetBy, GuideVerdict } from './types';
 export { GUIDE_GOALS, GUIDE_REQUESTS } from './lookup';
+export { normalizeGuideQuery, scopeGuideViewData, guideCardStoreState } from './view';
+export type { GuideStoreScope, GuideViewCard, GuideViewData, GuideViewGoal, GuideViewRequest } from './view';
 
 export const GUIDE_CATEGORIES: GuideCategory[] = [
   { id: 'form', label: '予約フォーム', description: 'お客様が予約するフォームの作り方と、聞ける内容・日時の選び方' },
@@ -73,16 +76,6 @@ export function showsFitFor(audience: GuideAudience): boolean {
 /** その読み手に見せる分類 */
 export function guideCategoriesFor(audience: GuideAudience): GuideCategory[] {
   return GUIDE_CATEGORIES.filter((c) => !c.internal || showsInternalCards(audience));
-}
-
-/** 検索の言葉を正規化（前後の空白を取り、英字は小文字に、全角の空白は半角に） */
-export function normalizeGuideQuery(query: string): string[] {
-  return query
-    .replace(/　/g, ' ')
-    .toLowerCase()
-    .split(' ')
-    .map((w) => w.trim())
-    .filter(Boolean);
 }
 
 function cardText(card: GuideCard): string {
@@ -154,4 +147,33 @@ export function filterGuideRequests(requests: GuideRequest[], query: string): Gu
     const text = [r.request, r.answer].join(' ').toLowerCase();
     return words.every((w) => text.includes(w));
   });
+}
+
+/**
+ * その読み手に見せる内容だけを集めた「画面に渡す形」を作る。
+ * 画面の部品はこの結果だけを描くので、クローザー用のページ・店舗管理者のタブでは、
+ * サーバー側でこれを作って渡す（見せない欄がブラウザに届かない）
+ */
+export function buildGuideViewData(audience: GuideAudience): GuideViewData {
+  const cards = filterGuideCards(GUIDE_CARDS, { audience }).map((card) => ({
+    id: card.id,
+    category: card.category,
+    title: card.title,
+    summary: card.summary,
+    can: card.can,
+    notes: card.notes,
+    fitFor: showsFitFor(audience) ? card.fitFor : undefined,
+    operatorNote: card.setBy === 'operator' ? (audience === 'store' ? GUIDE_OPERATOR_NOTE_FOR_STORE : '運営が設定') : undefined,
+    detail: guideDetailFor(card, audience),
+    storeTab: card.storeTab,
+    storeOption: card.storeOption,
+  }));
+  return {
+    audience,
+    categories: guideCategoriesFor(audience),
+    cards,
+    goals: guideGoalsFor(audience).map(({ goal, cards: list }) => ({ id: goal.id, label: goal.label, cardIds: list.map((c) => c.id) })),
+    requests: showsRequestTable(audience) ? GUIDE_REQUESTS.map((r) => ({ ...r, verdictLabel: GUIDE_VERDICT_LABELS[r.verdict] })) : null,
+    detailOpenByDefault: audience === 'builder',
+  };
 }

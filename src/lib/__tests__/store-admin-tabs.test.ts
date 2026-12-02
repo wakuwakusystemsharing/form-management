@@ -35,12 +35,20 @@ describe('resolveAdminVisibleOptions', () => {
       calendar: false,                     // 予約管理 OFF に連動
       rich_menu: false,                    // 未設定は非表示
       chat: false,                         // 未設定は非表示
+      feature_guide: false,                // 未設定は非表示
     });
     // 何も設定していない店舗: リッチメニュー・トーク以外はすべて表示
     const all = resolveAdminVisibleOptions(null, null);
     expect(all.rich_menu).toBe(false);
     expect(all.chat).toBe(false);
-    expect(Object.entries(all).filter(([k]) => k !== 'rich_menu' && k !== 'chat').every(([, v]) => v)).toBe(true);
+    expect(all.feature_guide).toBe(false);
+    expect(Object.entries(all).filter(([k]) => k !== 'rich_menu' && k !== 'chat' && k !== 'feature_guide').every(([, v]) => v)).toBe(true);
+    // 機能ガイド: チェックを入れた店舗だけ。「設定」を隠していても出せる。運営が開いたときは常に表示
+    expect(resolveAdminVisibleOptions(['dashboard', 'settings'], null).feature_guide).toBe(false);
+    expect(resolveAdminVisibleOptions(['dashboard'], { feature_guide: true }).feature_guide).toBe(true);
+    expect(resolveAdminVisibleOptions(null, null, true).feature_guide).toBe(true);
+    expect(buildStoreAdminNav(['dashboard', 'settings'], { calendar: false, guide: true })).toEqual(['dashboard', 'guide', 'settings']);
+    expect(buildStoreAdminNav(['dashboard', 'settings'], { calendar: false })).not.toContain('guide');
   });
   it('今日の予約まとめ・月次レポートは「設定」に連動し、個別に隠せる', () => {
     expect(resolveAdminVisibleOptions(['dashboard', 'settings'], null).store_digest).toBe(true);
