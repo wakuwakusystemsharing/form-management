@@ -153,3 +153,29 @@ export function buildStoreAdminNav(visibleTabs: StoreAdminTabId[], show: { calen
     id === 'calendar' ? show.calendar : id === 'richmenu' ? !!show.richMenu : id === 'chat' ? !!show.chat : id === 'guide' ? !!show.guide : visibleTabs.includes(id)
   );
 }
+
+/** メニューのまとまり（左のメニューの見出し）。並びは、毎日使うものが上 */
+export const STORE_ADMIN_NAV_GROUPS: { label: string; ids: StoreAdminNavId[] }[] = [
+  { label: '毎日', ids: ['dashboard', 'calendar', 'reservations', 'chat'] },
+  { label: 'お客様', ids: ['customers', 'surveys'] },
+  { label: '集客', ids: ['broadcasts', 'richmenu', 'lotteries', 'walls'] },
+  { label: 'そのほか', ids: ['guide', 'settings'] },
+];
+
+/** 出しているメニューの項目を、まとまりごとに分ける（空のまとまりは出さない） */
+export function groupStoreAdminNav(nav: StoreAdminNavId[]): { label: string; ids: StoreAdminNavId[] }[] {
+  return STORE_ADMIN_NAV_GROUPS.map((g) => ({ label: g.label, ids: g.ids.filter((id) => nav.includes(id)) })).filter((g) => g.ids.length > 0);
+}
+
+/** スマホの下のメニューに出す数（残りは「その他」にまとめる） */
+export const STORE_ADMIN_BOTTOM_NAV_MAX = 4;
+
+/**
+ * スマホの下のメニュー: まとまりの順（毎日使うものが先）に先頭の 4 つ + 残り（「その他」の中）。
+ * 項目が 5 つ以下なら、すべて並べて「その他」は作らない
+ */
+export function splitBottomNav(nav: StoreAdminNavId[]): { main: StoreAdminNavId[]; rest: StoreAdminNavId[] } {
+  const ordered = groupStoreAdminNav(nav).flatMap((g) => g.ids);
+  if (ordered.length <= STORE_ADMIN_BOTTOM_NAV_MAX + 1) return { main: ordered, rest: [] };
+  return { main: ordered.slice(0, STORE_ADMIN_BOTTOM_NAV_MAX), rest: ordered.slice(STORE_ADMIN_BOTTOM_NAV_MAX) };
+}

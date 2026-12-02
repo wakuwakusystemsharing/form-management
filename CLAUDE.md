@@ -415,6 +415,19 @@ EMAIL_FROM_ADDRESS=                     # 例: 予約通知 <noreply@send.your-d
 - `?tab=customers&customerId=...` で顧客詳細を直接開ける
 - PC 表示は従来どおり（`md:` 以上で Card・テーブル・ヘッダー右上のボタン）
 
+**店舗管理者ページの枠（メニュー）とダッシュボード（デザインの一新の 1 つ目。店舗管理者ページは、タブごとに順に新しい見た目にしていく）:**
+- **枠 `StoreAdminLayout.tsx`**: パソコン = 左のメニュー（`data-slot="admin-sidebar"`。背景は画面と同じ色で、選んでいる項目だけ白く浮かせる。下に メールアドレス・ログアウト・「メニューをたたむ」）。項目は**まとまり**で分ける（`src/lib/store-admin-tabs.ts` の `STORE_ADMIN_NAV_GROUPS` = 毎日: ダッシュボード / カレンダー / 予約管理 / トーク、お客様: 顧客管理 / アンケート管理、集客: 配信 / リッチメニュー / 抽選管理 / 寄せ書き、そのほか: 機能ガイド / 設定。`groupStoreAdminNav(nav)` = 出している項目だけ・空のまとまりは出さない）。**メニューに項目を足すときは、`STORE_ADMIN_NAV_ORDER` とまとまりの両方に入れる**（まとまりに無い項目はメニューに出ない）
+  - スマホ = 上の帯（`data-slot="admin-topbar"`。店舗名だけ。前のハンバーガーメニューは無い）+ 下のメニュー（`data-slot="admin-bottom-nav"`。`splitBottomNav(nav)` = まとまりの順に先頭の `STORE_ADMIN_BOTTOM_NAV_MAX` = 4 つ + 「その他」。項目が 5 つ以下ならすべて並べる。短い名前は `BOTTOM_NAV_LABELS` = ホーム / 予約 など）。「その他」は下からのシート（`data-slot="admin-more-sheet"`。残りの項目・メールアドレス・ログアウト）。残りの項目の未読は「その他」にまとめて出す
+  - **表示スタイル（標準 / M3E）の仕組みは残している**（色は今までどおり切り替わる）。新しい枠は M3E の CSS が狙う `data-slot`（`mobile-header` / `mobile-nav` / `mobile-nav-item` / `store-admin-root > aside`）を使っていないので、形は両方で同じ。**M3E をやめて 1 つにまとめるのは、ほかのタブを作り替えるときに行う**（スマホでは全タブの色が変わるため）
+- **ダッシュボード `src/components/dashboard/StoreDashboard.tsx`（今日の予定が主役）**: 見出し「今日の予約は N 件。次は 14:00 の 〇〇 様です」（`dashboardHeadline`）+ 右上の「カレンダー」「予約を入れる」（店舗側手動予約フォーム。フォームが 2 つ以上なら選ぶ欄を出す）。並びは 今日の予約 → 対応が必要なもの → よく使う操作 → 明日からの 1 週間 → 最近入った予約 → 今月の数字（パソコンの広い幅 = 部品の横幅 56rem 以上では 2 列。コンテナクエリ）
+  - 内容は `GET /api/stores/{storeId}/dashboard?notes=0`（`authorizeStoreAccess`。`src/lib/store-dashboard-service.ts` の `getStoreDashboard`。**新しい保存先は無い** = 朝のまとめ・月次レポートと同じ読み込み + `listDigestReservationsBetween`）。「最近入った予約」と検索だけは、ページが持っている一覧を `recent` で渡す。予約詳細のダイアログを閉じたとき・別のタブから戻ったとき（1 分以上たっていれば）に読み込み直す
+  - 純粋ロジック `src/lib/store-dashboard.ts` の `buildStoreDashboard`: **今日の予約** = `buildMorningDigest` の行（しるし 新規 / VIP / 誕生月・`caution` = 注意あり・申し送り）+ 状態 + 所要時間 + `phase`（`done` = 終わった / `next` = 次（対応中を含む）/ `later`）。**アレルギー・既往歴の中身は返さない**。申し送りは `notes=0`（`customer_reservation_history` が OFF の店舗）で載せない / **明日からの 1 週間** = 日ごとの件数と時刻順の予約（1 日 `DASHBOARD_WEEK_ROWS` = 5 件まで + 「ほか N 件」）/ **今月の数字（今日まで）** = 今月 1 日 〜 今日（予約日）の 予約数・売上・キャンセル・新規のお客様を、**先月の同じ日まで**と比べる（`computeMonthlyReport` に、その日までの予約だけを渡す。先月のほうが日数の少ない月末は先月の末日まで）+ `daily`（その月の日ごとの予約数。これからの予約も入れる）/ `pending` = 保留中の予約（今日から先）
+  - **対応が必要なもの** `buildDashboardTodos(counts, nav)`: 保留中の予約 / トークの未読 / 寄せ書きの確認待ち / 今日の日時への空き待ち。**その店舗に出しているタブのものだけ・数のあるものだけ**。「よく使う操作」も、出しているタブのものだけ（フォームの編集は `reservation_forms` が ON のとき）
+  - 棒グラフ `DashboardMonthChart.tsx`（今日まで = 濃い色 `#d96c0b` = 白に対して 3:1 以上 / これから = 薄い色。欄の幅を測って描く。重ねると「12/5 3 件」。読み上げ用に同じ内容の表）
+  - **前のダッシュボードにあった「フォーム数 / 公開中 / アンケート / 予約数 / 本日の抽選参加」のタイルは無くした**
+  - 動きは CSS だけ（`globals.css` の「店舗管理者ページの新しい枠とダッシュボードの動き」= `dash-press` / `dash-row` / `admin-nav-item`）。DB の変更なし
+  - Vitest: `store-dashboard.test.ts` / `store-dashboard-api.local.test.ts` / `admin-api-auth.test.ts`
+
 **店舗管理者ページの「このページの使い方」（説明表示）:**
 - 各タブ（ダッシュボード / 予約管理 / 顧客管理 / アンケート管理 / 抽選管理 / 設定）の冒頭に折りたたみの説明カード `StoreAdminGuide`（`src/components/StoreAdminGuide.tsx`、`data-slot="guide"`）を表示。初回は開いた状態、閉じると端末ごとに記憶（localStorage `store_admin_guide_open_{tab}`）
 - 見出しの下の 1 行ヒントは `GuideHint`（`data-slot="guide-hint"`）。文言はすべて `src/lib/store-admin-guide.ts`（`STORE_ADMIN_GUIDES` = タブごとの intro / items / tips、`STORE_ADMIN_HINTS` = 見出し下の 1 行）で管理し、画面の見出し・ボタン名と同じ言葉を使う（Vitest で主要項目名の一致を検証）
