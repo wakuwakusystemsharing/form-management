@@ -43,7 +43,7 @@ export const FORM_SYNC_SECTION_IDS: SyncSectionId[] = FORM_SYNC_SECTIONS.map((s)
 
 /** 反映先で常に保持する項目（種別固有） */
 const PRESERVED_BASIC_INFO_KEYS: Array<keyof FormConfig['basic_info']> = ['form_name', 'liff_id', 'line_only', 'second_message', 'form_calendar'];
-const PRESERVED_CALENDAR_KEYS: Array<keyof FormConfig['calendar_settings']> = ['show_customer_email', 'notification_email'];
+const PRESERVED_CALENDAR_KEYS: Array<keyof FormConfig['calendar_settings']> = ['show_customer_email', 'notification_email', 'notify_store_email_on_line'];
 
 function clone<T>(v: T): T {
   return v === undefined ? v : (JSON.parse(JSON.stringify(v)) as T);

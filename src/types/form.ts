@@ -575,6 +575,10 @@ export interface FormConfig {
     hide_datetime_until_menu_selected?: boolean;
     // 店舗側通知メールの宛先（空 / 未設定時は store.owner_email にフォールバック）
     notification_email?: string;
+    // LINE 予約フォームでも予約のメールを送る（未設定 = false）。true のとき、お客様が LINE 予約フォームから予約すると
+    // 店舗（notification_email > owner_email）へ通知メール、メールアドレスの入力があればお客様へ確認メールを送る。
+    // 店舗側手動予約フォームからの登録では送らない。Web 予約フォームはこの設定に関係なく常に送る
+    notify_store_email_on_line?: boolean;
   };
 
   // スタッフ選択（メニュー選択の後に単一選択ボタンを表示。
