@@ -4,6 +4,7 @@
  */
 
 import { Form, SpecialBusinessDay } from '@/types/form';
+import { normalizeManualFormSettings } from './manual-form-settings';
 import { sanitizeFormCalendar } from './form-calendar';
 import { sanitizeFormDesign } from './form-designs';
 import { resolveCancelRules } from './cancel-rules';
@@ -651,21 +652,11 @@ export function normalizeForm(form: Form | Record<string, unknown>): Form {
       cancel_rules: resolveCancelRules({
         cancel_rules: existingConfig?.cancel_rules ?? (typedConfig as Form['config'])?.cancel_rules,
       }),
-      // 店舗側手動予約フォームの項目設定（boolean 以外は未設定扱い）
-      manual_form_settings: (() => {
-        const raw = (existingConfig as { manual_form_settings?: unknown } | undefined)?.manual_form_settings
-          ?? (typedConfig as { manual_form_settings?: unknown } | undefined)?.manual_form_settings;
-        if (!raw || typeof raw !== 'object') return undefined;
-        const r = raw as Record<string, unknown>;
-        const pick = (k: string) => (typeof r[k] === 'boolean' ? (r[k] as boolean) : undefined);
-        const out = {
-          show_customer_name: pick('show_customer_name'),
-          require_customer_name: pick('require_customer_name'),
-          show_customer_phone: pick('show_customer_phone'),
-          require_customer_phone: pick('require_customer_phone'),
-        };
-        return Object.values(out).some((v) => v !== undefined) ? out : undefined;
-      })(),
+      // 店舗側手動予約フォームの設定（設定が 1 つも無ければキーを持たない）
+      manual_form_settings: normalizeManualFormSettings(
+        (existingConfig as { manual_form_settings?: unknown } | undefined)?.manual_form_settings
+          ?? (typedConfig as { manual_form_settings?: unknown } | undefined)?.manual_form_settings
+      ),
       content_blocks: (() => {
         const raw = existingConfig?.content_blocks
           ?? (typedConfig as Form['config'])?.content_blocks;

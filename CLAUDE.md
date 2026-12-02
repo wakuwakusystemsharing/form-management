@@ -1117,7 +1117,7 @@ export async function GET(req, { params }) {
 - `advance_booking_days` - 何日先まで予約可能か（デフォルト 30）
 - `max_concurrent_events` - 同時刻にこの件数以上のカレンダーイベントが重なる時間帯は ✕（デフォルト 1）。**サーバー側でも再確認**: `POST /api/reservations` はカレンダー表示モードで店舗カレンダーへ予定を作る予約（手動予約フォーム含む）について、送信時点の店舗カレンダーの予定を数え（営業日イベント除外・終日予定は JST の 1 日全体 = 画面の〇✕と同じ数え方。`countStoreCalendarEventsInSlot` / `src/lib/staff-availability.ts` の `countEventsOverlappingSlot` / `resolveReservationSlotWindow`）、上限に達していれば `409 { code: 'slot_taken' }`。予定を取得できないときも安全側で 409（「空き状況を確認できませんでした」）。静的フォームも送信直前に `recheckSelectedSlot()` でキャッシュを捨てて空き状況を取り直し、✕になっていれば送信しない（取得失敗時は止めずサーバーに任せる）。フォームを開いたまま他の予約が入ったことでダブルブッキングが起きた事例への対策。Vitest: `reservation-slot-recheck.test.ts` / `staff-availability.test.ts`
 - `few_left_mark?: { enabled, count, label? }` - **予約が一定数で△で表示する**（カレンダー表示モード・`max_concurrent_events` が 2 以上のときだけ。編集 UI は「同時刻に埋まるイベント数」の下のチェック → 「△ にするイベント数」（1 〜 上限 − 1）と「△ の説明」）。その時間に重なる予定（予約 + Google カレンダーのイベント。営業日イベント除く = ✕ の判定と同じ数）が `count` 件以上・上限未満のセルを △（白地にオレンジ `#ea580c`。**予約はできる**）で表示。例: 上限 2 / △ 1 → 0 件 = 〇、1 件 = △、2 件 = ✕。ON のフォームだけ凡例（予約可 / 満席）の間に「△ {label}」（空 = 「残りわずか」。20 文字まで）を出す。**スタッフ選択（スタッフごとのカレンダー）を使うフォームでは出さない**（上限自体を使わないため。編集画面に注意書き）。表示だけの機能でサーバー側の空き再確認は無変更。純粋ロジック `src/lib/slot-mark.ts`（`resolveFewLeftMark` / `sanitizeFewLeftMark`（normalizeForm が適用。未設定はキーを持たない）/ `slotMarkOf` / `maxFewLeftCount` / `usesStaffCalendars`、埋め込み JS `SLOT_MARK_RUNTIME_JS` = 同名の `resolveFewLeftMark` / `slotMarkOf`。**直すときは両方**）。生成 HTML は `renderCalendar()` がセルに `data-mark="ok|few|ng"` とクラス `few` を付ける。Vitest: `slot-mark.test.ts`
-- `max_concurrent_reservations_per_user` - 同一ユーザーの未来予約最大件数（0 = 制限なし）
+- `max_concurrent_reservations_per_user` - 同一ユーザーの未来予約最大件数（0 = 制限なし）。店舗側手動予約フォームからの登録には使わない（手動予約用の上限は `manual_form_settings`）
 - `holidays_as_closed` + `excluded_holiday_types` - 日本の祝日を予約不可にする（1980-2099 年計算）。除外配列で個別の祝日を ✕ 対象から外せる
 - `allow_exceed_business_hours` - 営業時間超過の予約を許可
 - `special_business_days?: Array<{ date: 'YYYY-MM-DD', open, close }>` - 臨時営業日。登録した日付は曜日設定が定休でも、祝日設定・「祝日を予約不可にする」の対象でも、この時間で営業（〇）にする（優先順位: 臨時営業日 > 祝日 > 曜日）。カレンダー表示モードは `calendar_settings.special_business_days`、第三希望日時モードは `multiple_dates_settings.special_business_days`（別々に設定）。編集 UI は営業時間・ルール → 各モードの祝日行の下「臨時営業日」（`renderSpecialBusinessDays`）。正規化は `sanitizeSpecialBusinessDays()`（不正行除去・日付で重複排除・昇順）。生成 HTML は `findSpecialBusinessDay()` / `getDayBusinessHours()` / `isCalendarDateBlockedAsHoliday()` / `isMdDateSelectable()`。✕にする時間帯（`blocked_times`）はそのまま適用される
@@ -1187,9 +1187,23 @@ export async function GET(req, { params }) {
 - 複数行 OK（Flex は `wrap: true` で `
 ` を折り返す）。文字色は `[color=#rrggbb]〜[/color]`（`ColoredTextToolbar`）。Flex では `src/lib/flex-colored-text.ts` の `flexText()` が色タグを `span` に展開し、常に `wrap: true` を付ける（長文が「…」で切れない）
 
-**店舗側手動予約フォームの項目設定 (`config.manual_form_settings`):**
-- `show_customer_name` / `require_customer_name` / `show_customer_phone` / `require_customer_phone`。**手動フォーム（`generateHTML(..., 'manual')`）だけ**に適用し、通常フォームの `calendar_settings.show_customer_*` は変えない。生成時に `safeConfig.calendar_settings` へ上書きし、任意は内部フラグ `customer_name_optional` / `customer_phone_optional`（保存しない）で「（任意）」表示 + 必須チェックをスキップ。空のときは名前 = LINE 表示名 → 「未記入」、電話 = 「未記入」で補う
-- 編集 UI は営業時間・ルール → 予約ルール設定の「店舗側手動予約フォームの項目」
+**店舗側手動予約フォームの設定 (`config.manual_form_settings`。型 `ManualFormSettings`。純粋ロジック `src/lib/manual-form-settings.ts`):**
+- **手動フォーム（`generateHTML(..., 'manual')`）だけ**に効く設定。お客様のフォーム・プレビューは変えない。手動予約フォームは開くたびにサーバーで作るので、**保存するだけで効く**（保存＆デプロイは不要）
+- 編集 UI は `src/components/ManualFormSettingsDialog.tsx`（フォームごと）。店舗管理者ページの 予約管理 → フォーム管理 の「店舗側手動予約フォーム」の右の「設定」（`data-slot="manual-form-settings-button"`）と、テナント側 店舗ページの予約フォームのカードの「手動予約の設定」から開く（LINE タイプのフォームだけ）。保存は「いまのフォームを読み直す → `manual_form_settings` だけ差し替える → `PUT /api/forms/{id}`」。**フォーム編集画面（営業時間・ルール）にあった「店舗側手動予約フォームの項目」は、ここに移した**（編集画面には案内だけ残る）
+- 項目（`normalizeManualFormSettings` が保存する形に整える。設定が 1 つも無ければキーを持たない / `resolveManualFormSettings` が既定値を入れる）:
+  - `show_customer_name` / `require_customer_name` / `show_customer_phone` / `require_customer_phone`: 前からある項目。生成時に `safeConfig.calendar_settings` へ上書きし、任意は内部フラグ `customer_name_optional` / `customer_phone_optional`（保存しない）で「（任意）」表示 + 必須チェックをスキップ。空のときは名前 = LINE 表示名 → 「未記入」、電話 = 「未記入」で補う
+  - `max_concurrent_reservations_per_user`（手動予約での同時予約数の上限。**未設定 = 制限なし**）: 手動予約フォームからの登録には、**予約フォームの上限（`calendar_settings.max_concurrent_reservations_per_user`）を使わない**。同じお客様の予約をまとめて何件も登録できる
+  - `continuous_booking`（既定 ON）: 登録のあとの画面に「同じお客様で続けて登録する」を出す。フォームを消さずに隠しておき（`#manual-done-panel` を足す）、押すとお客様・お名前・メニューを残したまま日時の選択だけを消して、空きを取り直す（`BookingForm.canContinueManualBooking` / `continueManualBooking`。宿泊モードでは出さない）。「別のお客様の予約を登録する」はページを読み込み直す
+  - `ignore_booking_period`: 受付期間（事前予約可能日数・予約受付開始日 / 開始時間・条件付き予約受付開始時間）を見ない。当日の直前から `MANUAL_MAX_ADVANCE_DAYS` = 365 日先まで
+  - `ignore_business_hours` + `hours_open` / `hours_close`（"HH:00"。未設定 = 営業時間のいちばん早い開始〜いちばん遅い終了 = `defaultManualHoursRange`）: 定休日・祝日・✕にする時間帯・臨時営業日・営業時間超過・メニュー / オプションの対応時間設定を見ず、全曜日をその範囲で開ける
+  - `skip_required`: メニュー・このメニューを選んだらオプション必須・オプションのオプション・担当スタッフ・カスタム項目・追加質問・同意 の必須チェックをしない（お客様の選択・日時・お名前 / 電話番号の設定は今までどおり）
+  - `allow_full_slots`（カレンダー表示モードだけ）: 受付している時間なら、予定で埋まっていても「満」（`.calendar-cell.manual-full`）と出して選べる。サーバーも空きの確認（スタッフのカレンダー・メニューごとの枠数・同時刻に埋まるイベント数）を飛ばす。指名なしで空いているスタッフがいないときは、対応できるスタッフの誰かに入れる。**止めないので、重なりは店舗の判断**
+- **`ignore_booking_period` / `ignore_business_hours` は、設定そのものを書き換えて実現する**: `applyManualFormOverrides(config)`（渡した config を書き換える。コピーしてから渡す）が `calendar_settings`（+ `multiple_dates_settings`・スタッフごとの希望日時設定の該当キー・メニューの `time_window_enabled`）を直す。手動予約フォームの HTML を作るとき（`safeConfig`）と、予約 API が「指名なし」の自動割当の規則（`filterNoPreferenceStaffByRules`）を見るときの**両方で同じ関数**を使う（画面で選べる時間と、サーバーが受け付ける時間を食い違わせない）。フォーム側の判定の JS は変えていない
+- フォームに埋め込むのは `MANUAL_OPTS = { skipRequired, allowFull, continuous }`（通常のフォーム・プレビューではすべて false）
+- **サーバーは、ログインを確認できた送信にだけ手動予約の設定を使う**: `manual_entry` はフォームが送ってくる値で、`POST /api/reservations` はログインなしで呼べる。`isVerifiedManualEntry(request, storeId)`（`src/lib/manual-form-auth.ts`。`sb-access-token` の Cookie でその店舗にアクセスできる人かを確かめる。local は認証スキップ）が true のときだけ `manualSettings` を作り、上限・満席でも登録・受付期間 / 営業時間の扱いに使う。確認できない `manual_entry` は、お客様のフォームと同じ規則で受け付ける（今までどおり予約はできる）
+- **送信の前にログインを確かめ直す**: アクセストークンは約 1 時間で切れ、更新用の Cookie は手動予約フォームの URL の下にしか送られない。フォームは送信の直前に `POST .../manual-form/session`（ログインが有効なら何もしない / 切れていれば更新用の Cookie で取り直す / どちらも無ければ 401）を呼び、401 なら「ログインの有効期限が切れました」と出して送らない
+- 「同一ユーザーの同時予約数の上限」の数え方（お客様のフォーム・手動予約とも）: LINE のユーザー ID または電話番号が同じ、これからの・キャンセルしていない予約を**店舗全体で**数える。**電話番号「未記入」・空は照合に使わない**（`src/lib/reservation-limit.ts` の `phoneForReservationLimit`。使うと、電話番号の無いお客様全員の予約が 1 人分として数えられ、誰の予約も入らなくなる。LINE Webhook の再確認も同じ）
+- 「更新して他のフォームにも反映」では「営業時間・受付ルール・日時選択」に含まれてコピーされる。DB の変更なし。Vitest: `manual-form-settings.test.ts` / `manual-form-settings-static-form.test.ts` / `manual-form-settings-reservation.local.test.ts` / `reservation-limit.test.ts` / `reservation-contact-field-settings.test.ts`
 
 **フォームタイプ (`config.form_type`):**
 - `'line'` - LIFF 経由（LINE トーク内で開く、メッセージ送信あり）

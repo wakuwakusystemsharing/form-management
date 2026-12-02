@@ -279,6 +279,23 @@ export interface StaffScheduleSettings {
   allow_exceed_business_hours?: boolean;          // 営業時間を超える予約を許可
 }
 
+// 店舗側手動予約フォーム（スタッフの代理登録）だけに効く設定。正規化・既定値は src/lib/manual-form-settings.ts
+export interface ManualFormSettings {
+  show_customer_name?: boolean;     // 既定 true（未設定 = 表示）
+  require_customer_name?: boolean;  // 既定 true（false = 任意）
+  show_customer_phone?: boolean;    // 既定: 通常フォームの show_customer_phone に従う
+  require_customer_phone?: boolean; // 既定 true（false = 任意）
+  // 手動予約での「同一ユーザーの同時予約数の上限」。未設定 = 制限なし（予約フォームの上限は手動予約には掛けない）
+  max_concurrent_reservations_per_user?: number;
+  continuous_booking?: boolean;     // 登録のあと「同じお客様で続けて登録する」を出す（既定 true）
+  ignore_booking_period?: boolean;  // 受付期間の制限（事前予約可能日数・予約受付開始日 / 時間・条件付き）を外す
+  ignore_business_hours?: boolean;  // 営業時間外・定休日・祝日・✕にする時間帯も選べる
+  hours_open?: string;              // ↑ のとき選べる時間の範囲（"HH:00"。未設定 = 営業時間のいちばん広い範囲）
+  hours_close?: string;
+  skip_required?: boolean;          // メニュー・カスタム項目などの必須チェックをしない
+  allow_full_slots?: boolean;       // 満席（✕）の時間にも登録できる
+}
+
 export interface FormConfig {
   basic_info: {
     form_name: string;
@@ -355,13 +372,8 @@ export interface FormConfig {
     }>;
   };
   
-  // 店舗側手動予約フォーム（スタッフ用）だけに適用する項目設定。通常の予約フォームには影響しない
-  manual_form_settings?: {
-    show_customer_name?: boolean;     // 既定 true（未設定 = 表示）
-    require_customer_name?: boolean;  // 既定 true（false = 任意）
-    show_customer_phone?: boolean;    // 既定: 通常フォームの show_customer_phone に従う
-    require_customer_phone?: boolean; // 既定 true（false = 任意）
-  };
+  // 店舗側手動予約フォーム（スタッフ用）だけに適用する設定。通常の予約フォームには影響しない（src/lib/manual-form-settings.ts）
+  manual_form_settings?: ManualFormSettings;
   custom_fields?: Array<{
     id: string;
     type: CustomFieldType;
