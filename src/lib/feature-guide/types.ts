@@ -37,6 +37,47 @@ export interface GuideCategory {
 /** だれが設定・操作するか。store = 店舗管理者もできる / operator = 運営が行う */
 export type GuideSetBy = 'store' | 'operator';
 
+/**
+ * カードの「くわしく」の段と、読み手ごとの欄（details-*.ts にカードの ID をキーにして書く）
+ */
+export interface GuideCardDetail {
+  /** 設定・操作の場所（画面に出ている名前で） */
+  where: string;
+  /** ③ くわしく: 細かい決まり */
+  detail: string[];
+  /** 始める前に必要なもの（構築担当・ミーティング担当に見せる） */
+  prerequisites?: string[];
+  /** つまずきやすい所（構築担当・ミーティング担当に見せる） */
+  pitfalls?: string[];
+  /** 商談での伝え方の下書き（クローザー・ミーティング担当に見せる） */
+  pitch?: string;
+  /** 提案のきっかけの下書き（ミーティング担当に見せる） */
+  trigger?: string;
+}
+
+/** 逆引き（やりたいことから機能を探す） */
+export interface GuideGoal {
+  id: string;
+  /** お客様（店舗）の悩み・やりたいこと */
+  label: string;
+  /** 効く機能のカード ID（上から、まず見てほしい順） */
+  cardIds: string[];
+}
+
+/** can = 設定でできる / partial = 条件つきで・一部できる / cannot = いまはできない（開発が必要） */
+export type GuideVerdict = 'can' | 'partial' | 'cannot';
+
+/** 対応できるかの早見表（よくある要望への答え。社内向け） */
+export interface GuideRequest {
+  id: string;
+  /** 店舗から出る要望 */
+  request: string;
+  verdict: GuideVerdict;
+  /** その場での答え方 */
+  answer: string;
+  cardIds: string[];
+}
+
 export interface GuideCard {
   id: string;
   category: GuideCategoryId;
