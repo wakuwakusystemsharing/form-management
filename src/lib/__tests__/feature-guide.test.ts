@@ -3,12 +3,20 @@ import {
   GUIDE_AUDIENCES,
   GUIDE_CARDS,
   GUIDE_CATEGORIES,
+  GUIDE_DETAILS,
+  GUIDE_GOALS,
+  GUIDE_REQUESTS,
+  GUIDE_VERDICT_LABELS,
   filterGuideCards,
+  filterGuideRequests,
   groupGuideCards,
   guideCategoriesFor,
+  guideDetailFor,
+  guideGoalsFor,
   normalizeGuideQuery,
   showsFitFor,
   showsInternalCards,
+  showsRequestTable,
 } from '@/lib/feature-guide';
 import { STORE_ADMIN_OPTION_KEYS, STORE_ADMIN_TAB_IDS } from '@/lib/store-admin-tabs';
 
@@ -113,5 +121,96 @@ describe('絞り込みと検索', () => {
     const groups = groupGuideCards(filterGuideCards(GUIDE_CARDS, { audience: 'store' }));
     expect(groups.map((g) => g.category.id)).toEqual(GUIDE_CATEGORIES.filter((c) => !c.internal).map((c) => c.id));
     expect(groupGuideCards([])).toEqual([]);
+  });
+});
+
+describe('くわしく・逆引き・早見表', () => {
+  it('すべてのカードに「くわしく」がある。カードの無い ID の「くわしく」は無い', () => {
+    const ids = new Set(GUIDE_CARDS.map((c) => c.id));
+    for (const card of GUIDE_CARDS) {
+      const detail = GUIDE_DETAILS[card.id];
+      expect(detail, card.id).toBeTruthy();
+      expect(detail.where.trim(), card.id).not.toBe('');
+      expect(detail.detail.length, card.id).toBeGreaterThan(0);
+    }
+    for (const id of Object.keys(GUIDE_DETAILS)) expect(ids.has(id), id).toBe(true);
+  });
+
+  it('社内向けの欄は、読み手で出し分ける', () => {
+    const card = GUIDE_CARDS.find((c) => c.id === 'after-waitlist')!;
+    const builder = guideDetailFor(card, 'builder')!;
+    expect(builder.prerequisites?.length).toBeGreaterThan(0);
+    expect(builder.pitfalls?.length).toBeGreaterThan(0);
+    expect(builder.pitch).toBeUndefined();
+    expect(builder.trigger).toBeUndefined();
+
+    const meeting = guideDetailFor(card, 'meeting')!;
+    expect(meeting.pitch).toBeTruthy();
+    expect(meeting.trigger).toBeTruthy();
+    expect(meeting.pitfalls?.length).toBeGreaterThan(0);
+
+    const closer = guideDetailFor(card, 'closer')!;
+    expect(closer.pitch).toBeTruthy();
+    expect(closer.trigger).toBeUndefined();
+    expect(closer.prerequisites).toBeUndefined();
+    expect(closer.pitfalls).toBeUndefined();
+
+    const store = guideDetailFor(card, 'store')!;
+    expect(store.pitch).toBeUndefined();
+    expect(store.trigger).toBeUndefined();
+    expect(store.prerequisites).toBeUndefined();
+    expect(store.pitfalls).toBeUndefined();
+    expect(store.where).not.toBe('');
+    expect(store.detail.length).toBeGreaterThan(0);
+  });
+
+  it('運営が設定する機能の「設定の場所」は、店舗管理者には見せない', () => {
+    const card = GUIDE_CARDS.find((c) => c.id === 'auto-reminder')!;
+    expect(card.setBy).toBe('operator');
+    expect(guideDetailFor(card, 'store')!.where).toBe('');
+    expect(guideDetailFor(card, 'closer')!.where).not.toBe('');
+  });
+
+  it('逆引き・早見表が指すカードは、すべて実在する', () => {
+    const ids = new Set(GUIDE_CARDS.map((c) => c.id));
+    for (const goal of GUIDE_GOALS) {
+      expect(goal.cardIds.length, goal.id).toBeGreaterThan(0);
+      for (const id of goal.cardIds) expect(ids.has(id), `${goal.id} → ${id}`).toBe(true);
+    }
+    for (const req of GUIDE_REQUESTS) {
+      expect(req.cardIds.length, req.id).toBeGreaterThan(0);
+      for (const id of req.cardIds) expect(ids.has(id), `${req.id} → ${id}`).toBe(true);
+    }
+    expect(new Set(GUIDE_GOALS.map((g) => g.id)).size).toBe(GUIDE_GOALS.length);
+    expect(new Set(GUIDE_REQUESTS.map((r) => r.id)).size).toBe(GUIDE_REQUESTS.length);
+  });
+
+  it('逆引きは、その読み手に見えないカードを出さない', () => {
+    const goals = [{ id: 'g1', label: 'テスト', cardIds: ['op-ranking', 'rsv-list'] }, { id: 'g2', label: '運営だけ', cardIds: ['op-ranking'] }];
+    expect(guideGoalsFor('store', goals).map((g) => [g.goal.id, g.cards.map((c) => c.id)])).toEqual([['g1', ['rsv-list']]]);
+    expect(guideGoalsFor('builder', goals).map((g) => g.cards.length)).toEqual([2, 1]);
+    // 実際の逆引きは、店舗管理者・クローザーにもすべての項目が出る
+    expect(guideGoalsFor('store').length).toBe(GUIDE_GOALS.length);
+  });
+
+  it('早見表は社内の人にだけ見せ、言葉で絞り込める', () => {
+    expect(showsRequestTable('builder')).toBe(true);
+    expect(showsRequestTable('meeting')).toBe(true);
+    expect(showsRequestTable('closer')).toBe(false);
+    expect(showsRequestTable('store')).toBe(false);
+    expect(filterGuideRequests(GUIDE_REQUESTS, '').length).toBe(GUIDE_REQUESTS.length);
+    expect(filterGuideRequests(GUIDE_REQUESTS, '決済').map((r) => r.id)).toEqual(['req-payment']);
+    expect(Object.keys(GUIDE_VERDICT_LABELS).sort()).toEqual(['can', 'cannot', 'partial']);
+  });
+
+  it('「くわしく」の言葉でも検索できる', () => {
+    expect(filterGuideCards(GUIDE_CARDS, { audience: 'builder', query: '合言葉' }).map((c) => c.id)).toContain('ops-digest');
+  });
+
+  it('金額（料金・プラン）は「くわしく」にも載せない', () => {
+    for (const [id, d] of Object.entries(GUIDE_DETAILS)) {
+      const text = [d.where, ...d.detail, ...(d.prerequisites ?? []), ...(d.pitfalls ?? []), d.pitch ?? '', d.trigger ?? ''].join(' ');
+      expect(/¥\s?\d|月額|初期費用/.test(text), id).toBe(false);
+    }
   });
 });
