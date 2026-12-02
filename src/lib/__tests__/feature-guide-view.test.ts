@@ -237,4 +237,17 @@ describe('機能ガイドの画面', () => {
     expect(card.textContent).not.toContain('商談での伝え方');
     expect(card.textContent).not.toContain('つまずきやすい所');
   });
+
+  it('画像のある機能は、カードを開くと画像が出る（閉じているあいだは読み込まない）', () => {
+    render({ initialAudience: 'closer' });
+    expect(container.querySelectorAll('[data-slot="feature-guide-images"]').length).toBe(0);
+    const card = cardByTitle('カレンダー')!;
+    click(card.querySelector('button'));
+    const img = card.querySelector('[data-slot="feature-guide-images"] img') as HTMLImageElement;
+    expect(img.getAttribute('src')).toBe('/feature-guide/admin-calendar.webp');
+    expect(img.getAttribute('alt')).not.toBe('');
+    expect(img.getAttribute('loading')).toBe('lazy');
+    expect(card.querySelector('[data-slot="feature-guide-images"] a')?.getAttribute('target')).toBe('_blank');
+    expect(card.textContent).toContain('管理画面:');
+  });
 });

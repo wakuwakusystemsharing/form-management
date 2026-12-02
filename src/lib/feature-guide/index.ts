@@ -12,12 +12,14 @@ import { ENGAGE_GUIDE_DETAILS } from './details-engage';
 import { FORM_GUIDE_DETAILS } from './details-form';
 import { MANAGE_GUIDE_DETAILS } from './details-manage';
 import { OPS_GUIDE_DETAILS } from './details-ops';
+import { GUIDE_IMAGES } from './images';
 import { GUIDE_GOALS, GUIDE_REQUESTS } from './lookup';
 import { GUIDE_OPERATOR_NOTE_FOR_STORE, normalizeGuideQuery, type GuideViewData } from './view';
 import type { GuideAudience, GuideCard, GuideCardDetail, GuideCategory, GuideCategoryId, GuideGoal, GuideRequest, GuideVerdict } from './types';
 
-export type { GuideAudience, GuideCard, GuideCardDetail, GuideCategory, GuideCategoryId, GuideGoal, GuideRequest, GuideSetBy, GuideVerdict } from './types';
+export type { GuideAudience, GuideCard, GuideCardDetail, GuideCategory, GuideCategoryId, GuideGoal, GuideImage, GuideRequest, GuideSetBy, GuideVerdict } from './types';
 export { GUIDE_GOALS, GUIDE_REQUESTS } from './lookup';
+export { GUIDE_IMAGES } from './images';
 export { normalizeGuideQuery, scopeGuideViewData, guideCardStoreState } from './view';
 export type { GuideStoreScope, GuideViewCard, GuideViewData, GuideViewGoal, GuideViewRequest } from './view';
 
@@ -163,6 +165,7 @@ export function buildGuideViewData(audience: GuideAudience): GuideViewData {
     can: card.can,
     notes: card.notes,
     fitFor: showsFitFor(audience) ? card.fitFor : undefined,
+    images: GUIDE_IMAGES[card.id],
     operatorNote: card.setBy === 'operator' ? (audience === 'store' ? GUIDE_OPERATOR_NOTE_FOR_STORE : '運営が設定') : undefined,
     detail: guideDetailFor(card, audience),
     storeTab: card.storeTab,

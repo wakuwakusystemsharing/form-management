@@ -7,7 +7,7 @@
  * - 画面に渡す形（GuideViewData）は、サーバー側で buildGuideViewData(audience) が作る
  */
 import type { StoreAdminOptionKey, StoreAdminTabId } from '@/lib/store-admin-tabs';
-import type { GuideAudience, GuideCardDetail, GuideCategory, GuideCategoryId, GuideVerdict } from './types';
+import type { GuideAudience, GuideCardDetail, GuideCategory, GuideCategoryId, GuideImage, GuideVerdict } from './types';
 
 export interface GuideViewCard {
   id: string;
@@ -20,6 +20,8 @@ export interface GuideViewCard {
   fitFor?: string;
   /** 運営が設定する機能のときの注記（例: 「運営が設定」「設定は運営が行います」） */
   operatorNote?: string;
+  /** 画面の画像（ある機能だけ） */
+  images?: GuideImage[];
   /** その読み手に見せる欄だけにした「くわしく」 */
   detail: GuideCardDetail | null;
   storeTab?: StoreAdminTabId;
