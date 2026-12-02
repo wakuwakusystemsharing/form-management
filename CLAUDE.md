@@ -416,7 +416,18 @@ EMAIL_FROM_ADDRESS=                     # 例: 予約通知 <noreply@send.your-d
 - 顧客詳細・追加フォームは `src/components/customers/MobileSheet.tsx`（スマホ全画面 / PC は従来ダイアログ。固定ヘッダー + 下部固定バー。標準 / M3E 共通）。編集 / 削除はヘッダー右の「⋯」メニュー
 - 共通部品: `ChipTabs.tsx`（`ChipTabsList` / `ChipFilter`）、`StatTile.tsx`（`StatTile` / `StatGrid`）、`ListSkeleton.tsx`。他タブでも流用可
 - `?tab=customers&customerId=...` で顧客詳細を直接開ける
-- PC 表示は従来どおり（`md:` 以上で Card・テーブル・ヘッダー右上のボタン）
+- **この節の「PC は Card・テーブル」「スマホだけチップ」は、下の「店舗管理者ページの『顧客管理』タブ」で置き換えた**（一覧はスマホ・パソコンとも同じ 1 人 1 行。`MobileSheet`・固定の「追加」ボタン・`?customerId=` はそのまま）
+
+**店舗管理者ページの「顧客管理」タブ（デザインの一新の 3 つ目の前半。一覧と顧客詳細。分析の中身は次の回）:**
+- タブ全体は `src/components/customers/CustomersTab.tsx`（見出し + 「顧客を追加」+ 上の切り替え「一覧 / 分析」= `?tab=customers&customersView=list|analytics`。`resolveCustomersView`）。**選んでいる顧客・顧客詳細の中身はページ（`admin/page.tsx`）が持ち、この部品は置き場所だけを決める**。「分析」は今までの `CustomerAnalytics` を入れている。機能・API は変えていない
+- **顧客詳細の出し方**: この部品の横幅が `CUSTOMER_PANE_MIN_WIDTH` = 960px 以上（`ResizeObserver`。画面の幅ではない）なら、一覧の右の欄（`data-slot="customers-pane"`）に出す。狭いときは今までどおり重ねて開く（スマホ = 全画面 / それ以外 = ダイアログ）。`onSelect(customerId, inline)` の `inline` で親が決める（`setShowCustomerDetail(!inline)`）。右の欄に出すのは `paneCustomerId` = 重ねて開いていないときの `selectedCustomerId`
+  - **ダッシュボード・予約詳細の「顧客を開く」・`?customerId=`・分析の中から開くときは、今までどおり重ねて開く**（`setShowCustomerDetail(true)`）
+  - ページの `renderCustomerDetail(inline)` が、重ねて開く形と右の欄の両方を同じ props で描く。右の欄のものは顧客 ID を key にして作り直す（編集中のまま別の顧客に切り替わらない）。**タブの中身の `useMemo` の依存に `selectedCustomerId` / `showCustomerDetail` / `showChat` を入れている**（外すと、選んでも右の欄が変わらない）
+  - `CustomerDetail` の `inline`（既定 false）: `MobileSheet` を使わずにその場に描く（見出し・「編集」・⋯・閉じる）。幅が狭い欄なので、来店履歴は表ではなくカード、数字は 2 列。**中身（赤い帯・申し送り・履歴のタブ・保存の処理）は重ねて開く形と同じもの**（`body` を共有）
+- **一覧 `CustomerList.tsx`**: スマホ・パソコンとも 1 人 1 行（`data-slot="customer-row"`。前はパソコンだけ表だった）。左 = 名前・セグメント（色は `segmentBadgeClass`。顧客詳細と共通）・電話番号・タグ（2 個 + 「+N」）、右 = 来店回数・利用金額・`lastVisitLabel`（今年は月日だけ）。セグメントの絞り込みはパソコンでもチップ。絞り込み・検索・ページ送り・追加の処理は今までどおり
+  - **「注意あり」の印**（`hasCustomerCaution` = アレルギー・既往歴のどちらかに登録がある）: 印だけを出し、**中身は一覧に出さない**（Vitest で検査）
+  - `reloadSignal`（数字が変わると、**いまの絞り込みのまま**読み込み直す。前は key で作り直していたので、顧客を更新すると絞り込みが消えていた）/ `createSignal`（見出しの「顧客を追加」から追加の画面を開く）/ `selectedId`（右の欄に出している行の印）
+- 純粋ロジック `src/lib/customer-list-view.ts`。Vitest: `customer-list-view.test.ts` / `customers-tab-view.test.ts` / `customer-detail-inline.test.ts`（jsdom。**`useToast` を差し替えるときは、`toast` を描くたびに変わらない同じ関数にする**。変わると一覧が読み込みを繰り返す）
 
 **店舗管理者ページの枠（メニュー）とダッシュボード（デザインの一新の 1 つ目。店舗管理者ページは、タブごとに順に新しい見た目にしていく）:**
 - **枠 `StoreAdminLayout.tsx`**: パソコン = 左のメニュー（`data-slot="admin-sidebar"`。背景は画面と同じ色で、選んでいる項目だけ白く浮かせる。下に メールアドレス・ログアウト・「メニューをたたむ」）。項目は**まとまり**で分ける（`src/lib/store-admin-tabs.ts` の `STORE_ADMIN_NAV_GROUPS` = 毎日: ダッシュボード / カレンダー / 予約管理 / トーク、お客様: 顧客管理 / アンケート管理、集客: 配信 / リッチメニュー / 抽選管理 / 寄せ書き、そのほか: 機能ガイド / 設定。`groupStoreAdminNav(nav)` = 出している項目だけ・空のまとまりは出さない）。**メニューに項目を足すときは、`STORE_ADMIN_NAV_ORDER` とまとまりの両方に入れる**（まとまりに無い項目はメニューに出ない）
