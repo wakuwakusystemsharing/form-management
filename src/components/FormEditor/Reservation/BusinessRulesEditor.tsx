@@ -1764,45 +1764,13 @@ const BusinessRulesEditor: React.FC<BusinessRulesEditorProps> = ({ form, onUpdat
               />
             </div>
 
-            {/* 店舗側手動予約フォームの項目（通常フォームには影響しない） */}
-            {(() => {
-              const mfs = form.config?.manual_form_settings || {};
-              const setMfs = (patch: Partial<NonNullable<typeof form.config.manual_form_settings>>) => onUpdate({ ...form, config: { ...form.config, manual_form_settings: { ...mfs, ...patch } } });
-              const rows: Array<{ key: 'show_customer_name' | 'require_customer_name' | 'show_customer_phone' | 'require_customer_phone'; label: string; value: boolean; disabled?: boolean; hint?: string }> = [
-                { key: 'show_customer_name', label: '「お名前」を表示', value: mfs.show_customer_name !== false, hint: 'OFF のときは LINE 表示名（未取得なら「未記入」）で登録します' },
-                { key: 'require_customer_name', label: '「お名前」を必須にする', value: mfs.require_customer_name !== false, disabled: mfs.show_customer_name === false, hint: 'OFF のときは空のまま登録できます（LINE 表示名または「未記入」で補います）' },
-                { key: 'show_customer_phone', label: '「電話番号」を表示', value: mfs.show_customer_phone ?? (form.config?.calendar_settings?.show_customer_phone !== false), hint: '未設定のときは通常フォームの設定に従います。OFF のときは「未記入」で登録します' },
-                { key: 'require_customer_phone', label: '「電話番号」を必須にする', value: mfs.require_customer_phone !== false, disabled: (mfs.show_customer_phone ?? (form.config?.calendar_settings?.show_customer_phone !== false)) === false, hint: 'OFF のときは空のまま登録できます（「未記入」で補います）' },
-              ];
-              return (
-                <div className={`rounded-lg border p-4 space-y-3 ${theme === 'light' ? 'border-gray-200 bg-gray-50' : 'border-gray-700 bg-gray-900/40'}`}>
-                  <div>
-                    <h4 className={`text-sm font-medium ${themeClasses.text.primary}`}>店舗側手動予約フォームの項目</h4>
-                    <p className={`text-xs ${themeClasses.text.tertiary} mt-0.5`}>
-                      店舗管理者ページの予約管理から使う「店舗側手動予約フォーム」（スタッフ用）だけに適用されます。お客様に公開している通常の予約フォームは変わりません。
-                    </p>
-                  </div>
-                  {rows.map((r) => (
-                    <div key={r.key} className={`flex items-center justify-between gap-3 ${r.disabled ? 'opacity-50' : ''}`}>
-                      <div className="min-w-0">
-                        <label className={`block text-sm font-medium ${themeClasses.text.secondary}`}>{r.label}</label>
-                        {r.hint && <p className={`text-xs ${themeClasses.text.tertiary}`}>{r.hint}</p>}
-                      </div>
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={r.value}
-                        disabled={r.disabled}
-                        onClick={() => setMfs({ [r.key]: !r.value })}
-                        className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors shrink-0 ${r.value ? themeClasses.toggle.enabled : themeClasses.toggle.disabled}`}
-                      >
-                        <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${r.value ? 'translate-x-6' : 'translate-x-1'}`} />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              );
-            })()}
+            {/* 店舗側手動予約フォームの設定は、フォームの一覧の「手動予約の設定」に移した（src/components/ManualFormSettingsDialog.tsx） */}
+            <div className={`rounded-lg border p-4 ${theme === 'light' ? 'border-gray-200 bg-gray-50' : 'border-gray-700 bg-gray-900/40'}`} data-slot="manual-form-settings-note">
+              <h4 className={`text-sm font-medium ${themeClasses.text.primary}`}>店舗側手動予約フォームの設定</h4>
+              <p className={`text-xs ${themeClasses.text.tertiary} mt-0.5`}>
+                スタッフが使う「店舗側手動予約フォーム」の設定（お名前・電話番号の表示、同時予約数の上限、選べる日時など）は、フォームの一覧の「手動予約の設定」（店舗管理者ページでは「店舗側手動予約フォーム」の右の「設定」）から行います。
+              </p>
+            </div>
 
             <div className={`${themeClasses.highlight} rounded-lg p-4`}>
               <h4 className={`text-sm font-medium mb-2 ${theme === 'light' ? 'text-[rgb(244,144,49)]' : 'text-cyan-300'}`}>現在の設定:</h4>

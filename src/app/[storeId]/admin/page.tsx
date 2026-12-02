@@ -49,6 +49,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useToast } from '@/components/ui/use-toast';
+import ManualFormSettingsDialog from '@/components/ManualFormSettingsDialog';
 import { ToastAction } from '@/components/ui/toast';
 import { AUTH_REQUIRED_EVENT, syncAuthCookie, fetchWithAuth } from '@/lib/client-auth';
 import { storeAdminAccessCheckUrl, storeAdminAccessError } from '@/lib/store-admin-access';
@@ -118,6 +119,8 @@ export default function StoreAdminPage() {
   const searchParams = useSearchParams();
   const storeId = params.storeId as string;
   const { toast } = useToast();
+  // 店舗側手動予約フォームの設定ダイアログ（開いているフォーム）
+  const [manualSettingsTarget, setManualSettingsTarget] = useState<{ id: string; name: string } | null>(null);
   
   const [user, setUser] = useState<User | null>(null);
   const [store, setStore] = useState<Store | null>(null);
@@ -854,15 +857,28 @@ export default function StoreAdminPage() {
           
                               {/* 店舗側手動予約フォーム（LINEタイプのみ） */}
                               {(form.config?.form_type ?? 'line') === 'line' && (
-                                <Button
-                                  size="sm"
-                                  variant="outline"
-                                  className="w-full border-[rgb(244,144,49)]/60 text-[rgb(200,100,10)] hover:bg-[rgb(254,225,190)]"
-                                  onClick={() => window.open(`/api/stores/${storeId}/forms/${form.id}/manual-form`, '_blank')}
-                                >
-                                  <UserPlus className="mr-2 h-4 w-4" />
-                                  店舗側手動予約フォーム
-                                </Button>
+                                <div className="flex gap-2">
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    className="flex-1 min-w-0 border-[rgb(244,144,49)]/60 text-[rgb(200,100,10)] hover:bg-[rgb(254,225,190)]"
+                                    onClick={() => window.open(`/api/stores/${storeId}/forms/${form.id}/manual-form`, '_blank')}
+                                  >
+                                    <UserPlus className="mr-2 h-4 w-4" />
+                                    店舗側手動予約フォーム
+                                  </Button>
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    className="shrink-0 border-[rgb(244,144,49)]/60 text-[rgb(200,100,10)] hover:bg-[rgb(254,225,190)]"
+                                    data-slot="manual-form-settings-button"
+                                    title="店舗側手動予約フォームの設定"
+                                    onClick={() => setManualSettingsTarget({ id: form.id, name: getReservationFormName(form) })}
+                                  >
+                                    <SettingsIcon className="mr-1.5 h-4 w-4" />
+                                    設定
+                                  </Button>
+                                </div>
                               )}
 
                               {/* デプロイURL */}
@@ -1003,15 +1019,28 @@ export default function StoreAdminPage() {
                       
                               {/* 店舗側手動予約フォーム（LINEタイプのみ） */}
                               {(form.config?.form_type ?? 'line') === 'line' && (
-                                <Button
-                                  size="sm"
-                                  variant="outline"
-                                  className="w-full h-8 text-xs border-[rgb(244,144,49)]/60 text-[rgb(200,100,10)] hover:bg-[rgb(254,225,190)]"
-                                  onClick={() => window.open(`/api/stores/${storeId}/forms/${form.id}/manual-form`, '_blank')}
-                                >
-                                  <UserPlus className="mr-1.5 h-3.5 w-3.5" />
-                                  店舗側手動予約フォーム
-                                </Button>
+                                <div className="flex gap-2">
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    className="flex-1 min-w-0 h-8 text-xs border-[rgb(244,144,49)]/60 text-[rgb(200,100,10)] hover:bg-[rgb(254,225,190)]"
+                                    onClick={() => window.open(`/api/stores/${storeId}/forms/${form.id}/manual-form`, '_blank')}
+                                  >
+                                    <UserPlus className="mr-1.5 h-3.5 w-3.5" />
+                                    店舗側手動予約フォーム
+                                  </Button>
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    className="shrink-0 h-8 text-xs border-[rgb(244,144,49)]/60 text-[rgb(200,100,10)] hover:bg-[rgb(254,225,190)]"
+                                    data-slot="manual-form-settings-button"
+                                    title="店舗側手動予約フォームの設定"
+                                    onClick={() => setManualSettingsTarget({ id: form.id, name: getReservationFormName(form) })}
+                                  >
+                                    <SettingsIcon className="mr-1 h-3.5 w-3.5" />
+                                    設定
+                                  </Button>
+                                </div>
                               )}
 
                               {/* 公開中URL */}
@@ -1945,6 +1974,15 @@ export default function StoreAdminPage() {
         </div>
       )}
       {renderTabContent}
+
+      {/* 店舗側手動予約フォームの設定 */}
+      <ManualFormSettingsDialog
+        open={!!manualSettingsTarget}
+        onOpenChange={(v) => { if (!v) setManualSettingsTarget(null); }}
+        formId={manualSettingsTarget?.id ?? null}
+        formName={manualSettingsTarget?.name}
+        onSaved={(saved) => setForms((prev) => prev.map((f) => (f.id === saved.id ? saved : f)))}
+      />
 
       {/* フォーム編集モーダル */}
       {editingForm && (

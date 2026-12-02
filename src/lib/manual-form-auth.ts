@@ -18,6 +18,7 @@
 import { NextResponse } from 'next/server';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { createAuthenticatedClient, checkStoreAccess } from '@/lib/supabase';
+import { getAppEnvironment } from '@/lib/env';
 
 export const ACCESS_COOKIE = 'sb-access-token';
 export const REFRESH_COOKIE = 'mf-refresh-token';
@@ -102,6 +103,24 @@ export async function verifyStoreAdmin(
   const hasAccess = await checkStoreAccess(user.id, storeId, user.email, client);
   if (!hasAccess) return { ok: false };
   return { ok: true, userId: user.id, email: user.email };
+}
+
+/**
+ * 予約 API に届いた「手動予約フォームからの送信」（manual_entry）が、その店舗にログインした人のものか。
+ * manual_entry はフォームが送ってくる値で、予約 API はログインなしで呼べる。
+ * 手動予約だけの設定（同時予約数の上限・満席でも登録 など）は、ここで確認できた送信にだけ効かせる。
+ * local は認証スキップ。確認の途中で失敗したら false（= 通常の予約と同じ扱い）
+ */
+export async function isVerifiedManualEntry(request: Request, storeId: string): Promise<boolean> {
+  if (getAppEnvironment() === 'local') return true;
+  try {
+    const accessToken = readCookie(request, ACCESS_COOKIE);
+    if (!accessToken || !storeId) return false;
+    const verified = await verifyStoreAdmin(accessToken, storeId);
+    return verified.ok;
+  } catch {
+    return false;
+  }
 }
 
 /**
