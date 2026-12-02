@@ -418,8 +418,8 @@ EMAIL_FROM_ADDRESS=                     # 例: 予約通知 <noreply@send.your-d
 - `?tab=customers&customerId=...` で顧客詳細を直接開ける
 - **この節の「PC は Card・テーブル」「スマホだけチップ」は、下の「店舗管理者ページの『顧客管理』タブ」で置き換えた**（一覧はスマホ・パソコンとも同じ 1 人 1 行。`MobileSheet`・固定の「追加」ボタン・`?customerId=` はそのまま）
 
-**店舗管理者ページの「顧客管理」タブ（デザインの一新の 3 つ目の前半。一覧と顧客詳細。分析の中身は次の回）:**
-- タブ全体は `src/components/customers/CustomersTab.tsx`（見出し + 「顧客を追加」+ 上の切り替え「一覧 / 分析」= `?tab=customers&customersView=list|analytics`。`resolveCustomersView`）。**選んでいる顧客・顧客詳細の中身はページ（`admin/page.tsx`）が持ち、この部品は置き場所だけを決める**。「分析」は今までの `CustomerAnalytics` を入れている。機能・API は変えていない
+**店舗管理者ページの「顧客管理」タブ（デザインの一新の 3 つ目。前半 = 一覧と顧客詳細、後半 = 分析）:**
+- タブ全体は `src/components/customers/CustomersTab.tsx`（見出し + 「顧客を追加」+ 上の切り替え「一覧 / 分析」= `?tab=customers&customersView=list|analytics`。`resolveCustomersView`）。**選んでいる顧客・顧客詳細の中身はページ（`admin/page.tsx`）が持ち、この部品は置き場所だけを決める**。「分析」は `CustomerAnalytics` を入れている（下の「分析」）。機能・API は変えていない
 - **顧客詳細の出し方**: この部品の横幅が `CUSTOMER_PANE_MIN_WIDTH` = 960px 以上（`ResizeObserver`。画面の幅ではない）なら、一覧の右の欄（`data-slot="customers-pane"`）に出す。狭いときは今までどおり重ねて開く（スマホ = 全画面 / それ以外 = ダイアログ）。`onSelect(customerId, inline)` の `inline` で親が決める（`setShowCustomerDetail(!inline)`）。右の欄に出すのは `paneCustomerId` = 重ねて開いていないときの `selectedCustomerId`
   - **ダッシュボード・予約詳細の「顧客を開く」・`?customerId=`・分析の中から開くときは、今までどおり重ねて開く**（`setShowCustomerDetail(true)`）
   - ページの `renderCustomerDetail(inline)` が、重ねて開く形と右の欄の両方を同じ props で描く。右の欄のものは顧客 ID を key にして作り直す（編集中のまま別の顧客に切り替わらない）。**タブの中身の `useMemo` の依存に `selectedCustomerId` / `showCustomerDetail` / `showChat` を入れている**（外すと、選んでも右の欄が変わらない）
@@ -427,6 +427,9 @@ EMAIL_FROM_ADDRESS=                     # 例: 予約通知 <noreply@send.your-d
 - **一覧 `CustomerList.tsx`**: スマホ・パソコンとも 1 人 1 行（`data-slot="customer-row"`。前はパソコンだけ表だった）。左 = 名前・セグメント（色は `segmentBadgeClass`。顧客詳細と共通）・電話番号・タグ（2 個 + 「+N」）、右 = 来店回数・利用金額・`lastVisitLabel`（今年は月日だけ）。セグメントの絞り込みはパソコンでもチップ。絞り込み・検索・ページ送り・追加の処理は今までどおり
   - **「注意あり」の印**（`hasCustomerCaution` = アレルギー・既往歴のどちらかに登録がある）: 印だけを出し、**中身は一覧に出さない**（Vitest で検査）
   - `reloadSignal`（数字が変わると、**いまの絞り込みのまま**読み込み直す。前は key で作り直していたので、顧客を更新すると絞り込みが消えていた）/ `createSignal`（見出しの「顧客を追加」から追加の画面を開く）/ `selectedId`（右の欄に出している行の印）
+- **分析 `CustomerAnalytics.tsx`（後半。出す数字・集計の決まり・API は変えていない。使っているのは店舗管理者ページだけ）**: 上に数字のタイル（顧客の数 / リピート率 / 平均来店間隔 / LINE 友だち追加率 = 連携済みの人数つき。**前の「総顧客数・VIP・新規・休眠」から入れ替えた** = VIP などは「セグメントの割合」と同じ数字のため）、その下のチップで 4 つを切り替える（概要 / 顧客属性 / 売上 / アンケート。**前にあった「来店パターン」は無くし、中の数字は上のタイルに移した**。切り替えは画面の中の状態だけで、選んでいる内容だけを描く）。**いま登録されている顧客の集計で、期間の絞り込みは無い**
+  - 概要 = 「新しいお客様の数」（縦の棒グラフ。API が返す直近 12 か月。前は 6 か月だけ出していた）+ セグメントの割合 / 顧客属性 = 年代（縦の棒グラフ）+ 性別 / 売上 = 利用金額の多いお客様（行を押すと顧客詳細を重ねて開く）+ セグメントごとの平均の利用金額（平均どうしは足して 100% にならないので、割合は出さない）/ アンケート = `CustomerSurveyAnalytics.tsx`（開いたときに読み込む。数字 4 つ・アンケートごと・セグメントごとの回答率・回答した人としていない人の表）
+  - 部品は予約管理の分析と同じもの（`src/components/analytics/` の `ColumnChart` / `AnalyticsCard` / `AnalyticsStat` / `ShareList`、`src/lib/analytics-chart.ts`）。Vitest: `customer-analytics-view.test.ts`（jsdom。グラフの中身は読み上げ用の表から読む）
 - 純粋ロジック `src/lib/customer-list-view.ts`。Vitest: `customer-list-view.test.ts` / `customers-tab-view.test.ts` / `customer-detail-inline.test.ts`（jsdom。**`useToast` を差し替えるときは、`toast` を描くたびに変わらない同じ関数にする**。変わると一覧が読み込みを繰り返す）
 
 **店舗管理者ページの枠（メニュー）とダッシュボード（デザインの一新の 1 つ目。店舗管理者ページは、タブごとに順に新しい見た目にしていく）:**
