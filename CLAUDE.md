@@ -428,6 +428,22 @@ EMAIL_FROM_ADDRESS=                     # 例: 予約通知 <noreply@send.your-d
   - 動きは CSS だけ（`globals.css` の「店舗管理者ページの新しい枠とダッシュボードの動き」= `dash-press` / `dash-row` / `admin-nav-item`）。DB の変更なし
   - Vitest: `store-dashboard.test.ts` / `store-dashboard-api.local.test.ts` / `admin-api-auth.test.ts`
 
+**店舗管理者ページの「予約管理」タブ（デザインの一新の 2 つ目。予約一覧・フォーム・予約詳細。分析の中身は次の回）:**
+- 部品は `src/components/reservations/`: `ReservationsTab.tsx`（タブ全体）/ `ReservationDetail.tsx`（予約の詳細）/ `ReservationBadges.tsx`（`ExternalBadge` = 外部予約メール連携の媒体 / `ManualEntryBadge` = 店舗登録）。**予約の読み込み・保存の状態はページ（`admin/page.tsx`）が持ち、部品は表示と絞り込みだけ**
+- **上の切り替えで 3 つに分ける**（`?tab=reservations&view=list|forms|analytics`。`resolveReservationView(view, canSeeForms)` = 既定は予約一覧。`reservation_forms` を出していない店舗では「フォーム」を出さず、`view=forms` は一覧になる）。前は 1 ページに フォーム管理 → 一覧 / 分析 が縦に並んでいた。「分析」は今までの `ReservationAnalytics` をそのまま入れている
+- **予約一覧**（純粋ロジック `src/lib/reservation-list.ts`）: まとまり `RESERVATION_SCOPES` = これから（キャンセル以外で、予約日が今日から先。宿泊はチェックアウト日で見る）/ 過去 / キャンセル / すべて（`reservationScopeOf` / `countReservationScopes` / `filterReservationList`）。**前のステータスのプルダウンは無くした**。日付ごとにまとめる（`groupReservationsByDay` = 「これから」は近い日から、ほかは新しい日から。同じ日の中は早い時刻から。見出しは 今日 / 明日 / 昨日 / 12月5日（土）= `reservationDayLabel`）
+  - 一度に出すのは `RESERVATION_PAGE_SIZE` = 100 件（「さらに表示」）。**並べてから切り出す**（`sortReservationList`。API は遠い予約が先なので、切り出してから並べると「これから」で遠い予約が出る）
+  - 検索はサーバー（今までどおり `GET /api/stores/{storeId}/reservations?search=`）。**探し始めると「すべて」に切り替え、消すと「これから」に戻す**（過去・キャンセルの予約も見つかるように）
+  - フォームの絞り込み（フォームが 2 つ以上、または外部の予約がある店舗だけ出す。`'all'` / フォーム ID / `'external'`）は画面の中だけ
+  - 日付は文字列のまま扱う（`new Date('2026-12-02')` を使わない）。日付の読めない予約は「過去」の「日付なし」に出す（一覧から消さない）
+- **予約の詳細の出し方**: この部品の横幅が `RESERVATION_PANE_MIN_WIDTH` = 960px 以上（`ResizeObserver` で測る。画面の幅ではない）なら、一覧の右の欄（`data-slot="reservations-pane"`）に出す。狭いときは今までどおりダイアログ。`onSelect(reservation, inline)` の `inline` で親が決める（`setShowReservationDetail(!inline)`）。右の欄に出すのは、選んだ予約がいまの一覧にあるときだけ
+  - **ダイアログ（ダッシュボード・カレンダー・顧客詳細から開く）と右の欄は、同じ `ReservationDetail` を使う**（ページの `renderReservationDetail`）。編集中かどうか（`isEditingReservation`）はページが持つので、**予約を選び直す所では必ず `setIsEditingReservation(false)` を呼ぶ**（編集中のまま別の予約を開かない。`ReservationEditForm` は予約 ID を key にして作り直す）
+  - ボタン: 予約内容を編集 / 確認済みにする / キャンセルする（今までどおり `PATCH /api/reservations/{id}`。外部の予約のキャンセルは `PATCH /api/stores/{storeId}/external-reservations/{id}`）+ **顧客を開く**（予約に `customer_id` があり、顧客管理を出している店舗だけ。予約詳細のダイアログを閉じてから顧客詳細を開く）+ **電話する**（`tel:`。電話番号が数字 6 桁以上のときだけ）
+  - **タブの中身の `useMemo` の依存に `selectedReservation` / `isEditingReservation` を入れている**（右の欄がその 2 つで変わるため。外すと、選んでも右の欄が変わらない）
+- **フォーム**: カードに 状態・「公開中URL」の 開く / コピー・編集・プレビュー・店舗側手動予約フォーム・設定（`data-slot="manual-form-settings-button"`）。フォーム ID と作成日は出さなくなった（最終更新は出す）
+- 右上の「予約を入れる」= 手動予約できるフォーム（LINE タイプ）が 1 つならそのまま開き、2 つ以上なら選ぶ欄を出す
+- API・DB の変更なし。Vitest: `reservation-list.test.ts` / `reservations-tab-view.test.ts` / `reservation-detail-view.test.ts`（jsdom。幅は `clientWidth` を差し替えて確かめる）
+
 **店舗管理者ページの「このページの使い方」（説明表示）:**
 - 各タブ（ダッシュボード / 予約管理 / 顧客管理 / アンケート管理 / 抽選管理 / 設定）の冒頭に折りたたみの説明カード `StoreAdminGuide`（`src/components/StoreAdminGuide.tsx`、`data-slot="guide"`）を表示。初回は開いた状態、閉じると端末ごとに記憶（localStorage `store_admin_guide_open_{tab}`）
 - 見出しの下の 1 行ヒントは `GuideHint`（`data-slot="guide-hint"`）。文言はすべて `src/lib/store-admin-guide.ts`（`STORE_ADMIN_GUIDES` = タブごとの intro / items / tips、`STORE_ADMIN_HINTS` = 見出し下の 1 行）で管理し、画面の見出し・ボタン名と同じ言葉を使う（Vitest で主要項目名の一致を検証）
