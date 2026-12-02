@@ -16,7 +16,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { filterViewCards, filterViewRequests, groupViewCards, type GuideViewCard, type GuideViewData, type GuideViewRequest } from '@/lib/feature-guide/view';
-import type { GuideCardDetail, GuideCategory, GuideCategoryId, GuideVerdict } from '@/lib/feature-guide/types';
+import type { GuideCardDetail, GuideCategory, GuideCategoryId, GuideImage, GuideVerdict } from '@/lib/feature-guide/types';
 
 interface FeatureGuideContentProps {
   data: GuideViewData;
@@ -287,6 +287,35 @@ function BulletList({ title, lines }: { title: string; lines: string[] }) {
   );
 }
 
+/**
+ * 画面の画像（画面と印刷で共通）。スマホの画面は細く、管理画面は幅いっぱいに出す。
+ * 画面では、押すと別のタブで大きく開く。カードを開いたときに初めて読み込む
+ */
+function GuideImages({ images, linked = true }: { images: GuideImage[]; linked?: boolean }) {
+  return (
+    <div className="guide-images flex flex-wrap items-start gap-3" data-slot="feature-guide-images">
+      {images.map((image) => {
+        const img = (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={image.src} alt={image.alt} loading="lazy" decoding="async" className="block h-auto w-full rounded-md border bg-white" />
+        );
+        return (
+          <figure key={image.src} className={image.frame === 'phone' ? 'guide-image-phone w-full max-w-[220px]' : 'guide-image-screen w-full max-w-2xl'}>
+            {linked ? (
+              <a href={image.src} target="_blank" rel="noreferrer" aria-label={`${image.alt}（大きく開く）`}>
+                {img}
+              </a>
+            ) : (
+              img
+            )}
+            {image.caption && <figcaption className="mt-1 text-xs text-muted-foreground">{image.caption}</figcaption>}
+          </figure>
+        );
+      })}
+    </div>
+  );
+}
+
 /** 「くわしく」の中身（画面と印刷で共通） */
 function DetailBody({ detail }: { detail: GuideCardDetail }) {
   return (
@@ -339,6 +368,7 @@ function GuideCardItem({ card, domId, open, onToggle, detailOpen, onToggleDetail
               <BulletList title="できないこと・注意" lines={card.notes} />
             </div>
           )}
+          {card.images && card.images.length > 0 && <GuideImages images={card.images} />}
           {card.fitFor && (
             <p>
               <span className="text-xs font-semibold">こんな店舗に: </span>
@@ -411,6 +441,7 @@ function GuidePrintSheet({ title, filtered, groups, requests, cardById }: GuideP
               <p>{card.summary}</p>
               <BulletList title="できること" lines={card.can} />
               {card.notes && card.notes.length > 0 && <BulletList title="できないこと・注意" lines={card.notes} />}
+              {card.images && card.images.length > 0 && <GuideImages images={card.images} linked={false} />}
               {card.fitFor && (
                 <p>
                   <strong>こんな店舗に: </strong>
