@@ -533,6 +533,16 @@ html[data-ui="m3e"] [data-slot="loading"] {
     border-radius: 4pt;
     break-inside: avoid;
   }
+  .guide-print-root .guide-images {
+    margin: 4pt 0 6pt;
+    break-inside: avoid;
+  }
+  .guide-print-root .guide-image-phone {
+    max-width: 120pt;
+  }
+  .guide-print-root .guide-image-screen {
+    max-width: 330pt;
+  }
   .guide-print-root .guide-print-tag {
     margin-left: 6pt;
     padding: 0 4pt;

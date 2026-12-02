@@ -1,3 +1,5 @@
+import fs from 'fs';
+import path from 'path';
 import { describe, expect, it } from 'vitest';
 import {
   GUIDE_AUDIENCES,
@@ -5,8 +7,10 @@ import {
   GUIDE_CATEGORIES,
   GUIDE_DETAILS,
   GUIDE_GOALS,
+  GUIDE_IMAGES,
   GUIDE_REQUESTS,
   GUIDE_VERDICT_LABELS,
+  buildGuideViewData,
   filterGuideCards,
   filterGuideRequests,
   groupGuideCards,
@@ -211,6 +215,46 @@ describe('くわしく・逆引き・早見表', () => {
     for (const [id, d] of Object.entries(GUIDE_DETAILS)) {
       const text = [d.where, ...d.detail, ...(d.prerequisites ?? []), ...(d.pitfalls ?? []), d.pitch ?? '', d.trigger ?? ''].join(' ');
       expect(/¥\s?\d|月額|初期費用/.test(text), id).toBe(false);
+    }
+  });
+});
+
+describe('画面の画像', () => {
+  const dir = path.join(process.cwd(), 'public', 'feature-guide');
+
+  it('画像を付けたカードは実在し、画像のファイルが置いてある', () => {
+    const ids = new Set(GUIDE_CARDS.map((c) => c.id));
+    const used = new Set<string>();
+    for (const [id, images] of Object.entries(GUIDE_IMAGES)) {
+      expect(ids.has(id), id).toBe(true);
+      expect(images.length, id).toBeGreaterThan(0);
+      for (const image of images) {
+        expect(image.src.startsWith('/feature-guide/') && image.src.endsWith('.webp'), id).toBe(true);
+        expect(/^[a-z0-9-]+$/.test(path.basename(image.src, '.webp')), id).toBe(true);
+        expect(image.alt.trim(), id).not.toBe('');
+        expect(['phone', 'screen']).toContain(image.frame);
+        const file = path.join(dir, path.basename(image.src));
+        expect(fs.existsSync(file), image.src).toBe(true);
+        // 1 枚 200KB まで（開いたときに重くならないように）
+        expect(fs.statSync(file).size, image.src).toBeLessThan(200 * 1024);
+        used.add(path.basename(image.src));
+      }
+    }
+    // 使っていない画像を置きっぱなしにしない
+    for (const name of fs.readdirSync(dir)) expect(used.has(name), name).toBe(true);
+  });
+
+  it('画像は、どの読み手にも同じものを見せる（その読み手に見えるカードのぶんだけ）', () => {
+    for (const audience of ['builder', 'meeting', 'closer', 'store'] as const) {
+      const data = buildGuideViewData(audience);
+      for (const card of data.cards) expect(card.images, card.id).toEqual(GUIDE_IMAGES[card.id]);
+      expect(data.cards.some((c) => (c.images?.length ?? 0) > 0)).toBe(true);
+    }
+  });
+
+  it('画像の説明にも金額を載せない', () => {
+    for (const [id, images] of Object.entries(GUIDE_IMAGES)) {
+      for (const image of images) expect(/¥\s?\d|月額|初期費用/.test([image.alt, image.caption ?? ''].join(' ')), id).toBe(false);
     }
   });
 });

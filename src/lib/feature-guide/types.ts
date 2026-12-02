@@ -55,6 +55,21 @@ export interface GuideCardDetail {
   trigger?: string;
 }
 
+/**
+ * カードに添える画面の画像（images.ts にカードの ID をキーにして書く）。
+ * 画像は public/feature-guide/ に置く。**見本のデータで撮ったものだけ**（実在のお客様・店舗の情報を写さない）
+ */
+export interface GuideImage {
+  /** サイト内のパス（/feature-guide/{名前}.webp） */
+  src: string;
+  /** 何が写っているか（画像が出ないとき・読み上げ用） */
+  alt: string;
+  /** 画像の下に出す説明 */
+  caption?: string;
+  /** phone = お客様のスマホの画面（縦長）/ screen = 管理画面（横長） */
+  frame: 'phone' | 'screen';
+}
+
 /** 逆引き（やりたいことから機能を探す） */
 export interface GuideGoal {
   id: string;
