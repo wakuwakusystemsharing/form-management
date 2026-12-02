@@ -21,7 +21,7 @@ describe('store-admin-guide（店舗管理者ページの使い方の文言）',
 
   it('画面の言葉と説明の項目名が一致している（主要なもの）', () => {
     const titles = (tab: keyof typeof STORE_ADMIN_GUIDES) => STORE_ADMIN_GUIDES[tab].items.map((i) => i.title);
-    expect(titles('reservations')).toEqual(expect.arrayContaining(['フォーム管理', '一覧', '分析', 'ステータス', '店舗側手動予約フォーム']));
+    expect(titles('reservations')).toEqual(expect.arrayContaining(['フォーム', '予約一覧', '予約の詳細', '分析', 'ステータス', '店舗側手動予約フォーム']));
     expect(titles('customers')).toEqual(expect.arrayContaining(['一覧', '分析', 'セグメント', '顧客詳細']));
     expect(titles('surveys')).toEqual(expect.arrayContaining(['フォーム管理', '回答一覧']));
     expect(titles('lotteries')).toEqual(expect.arrayContaining(['フォーム管理', '抽選履歴', '後日抽選の管理']));
