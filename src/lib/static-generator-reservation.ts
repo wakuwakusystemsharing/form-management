@@ -28,8 +28,11 @@ import { PRICE_RANGE_RUNTIME_JS, itemPriceText } from './price-range';
 import { REQUIRED_OPTIONS_RUNTIME_JS } from './required-options';
 import { MENU_CAPACITY_RUNTIME_JS, collectMenuCapacities } from './menu-capacity';
 import { ADDITIONAL_QUESTION_MAX_DEPTH, flattenAdditionalQuestions } from './additional-question-tree';
+import { applyManualFormOverrides, resolveManualFormSettings } from './manual-form-settings';
 
 export class StaticReservationGenerator {
+  // 手動予約フォームの「満席の時間にも登録できる」が ON か（凡例に「満」を足すため。generateHTML のたびに入れ直す）
+  private manualAllowFull = false;
   /**
    * FormConfigから静的HTMLを生成
    * プレビュー画面と完全一致
@@ -176,7 +179,17 @@ export class StaticReservationGenerator {
         safeConfig.calendar_settings.customer_name_optional = mfs.require_customer_name === false;
         safeConfig.calendar_settings.customer_phone_optional = mfs.require_customer_phone === false;
       }
+      // 「受付期間の制限を外す」「営業時間外・定休日も選べる」を設定に反映する（予約 API も同じ関数で判定する）
+      applyManualFormOverrides(safeConfig);
     }
+    // 手動予約フォームだけの動き（必須チェックをしない / 満席の時間にも登録できる / 続けて登録）。通常のフォームではすべて OFF
+    const manualResolved = resolveManualFormSettings(manualMode ? safeConfig.manual_form_settings : undefined);
+    const manualOpts = {
+      skipRequired: manualMode && manualResolved.skipRequired,
+      allowFull: manualMode && manualResolved.allowFullSlots,
+      continuous: manualMode && manualResolved.continuousBooking,
+    };
+    this.manualAllowFull = manualOpts.allowFull;
 
     // オプションのオプションを、親のすぐ後ろに並ぶ通常のオプションとして展開する（選択・合計・メッセージを既存の処理に乗せる）
     flattenConfigSubOptions(safeConfig);
@@ -299,6 +312,8 @@ const FORM_ID = ${JSON.stringify(formId)};
 const STORE_ID = ${JSON.stringify(storeId)};
 // 店舗側手動予約フォーム（スタッフ用）モード
 const MANUAL_MODE = ${manualMode ? 'true' : 'false'};
+// 店舗側手動予約フォームの設定（src/lib/manual-form-settings.ts。通常のフォームではすべて false）
+const MANUAL_OPTS = ${JSON.stringify(manualOpts)};
 const SUBMIT_LABEL = ${JSON.stringify(submitLabel)};
 // 公式 LINE（LINE アプリ内）以外のブラウザからの予約を制限する
 const LINE_ONLY = ${lineOnly ? 'true' : 'false'};
@@ -2707,6 +2722,10 @@ class BookingForm {
         // メニュー / オプションの枠数に達している時間は ✕（空き待ちの対象にはしない = slotFull は変えない）
         if (isAvailable && capacity.full) isAvailable = false;
 
+        // 手動予約フォームの「満席の時間にも登録できる」: 受付している時間なら、埋まっていても選べる（「満」と表示）
+        const forcedFull = MANUAL_OPTS.allowFull && rulesOk && !isAvailable && !isPast;
+        if (forcedFull) isAvailable = true;
+
         const isSelected = this.state.selectedDate === dateStr && this.state.selectedTime === time;
                 // 選択中の日時がメニュー選択等で予約不可になった場合は選択をリセット
                 // （メニュー変更フォームでいまの予約の日時をそのまま使うときは消さない。入るかどうかはサーバーが確認する）
@@ -2718,23 +2737,23 @@ class BookingForm {
                 const showSelected = isSelected && isAvailable && !isPast;
                 // 〇 / △ / ✕（△ = 予定が一定数に達したが、まだ予約できる時間帯。スタッフ選択を使うフォームでは出さない）
                 const slotMark = slotMarkOf(isAvailable && !isPast, slotEventCount, this.isStaffCalendarMode() ? null : this.getFewLeftMark());
-                const bgColor = showSelected ? 'var(--primary-color)' : (isAvailable && !isPast ? '#fff' : '#a0a0a0');
-                const textColor = showSelected ? '#fff' : (isAvailable && !isPast ? 'var(--primary-color)' : '#ffffff');
+                const bgColor = showSelected ? 'var(--primary-color)' : (forcedFull ? '#fff7ed' : (isAvailable && !isPast ? '#fff' : '#a0a0a0'));
+                const textColor = showSelected ? '#fff' : (forcedFull ? '#c2410c' : (isAvailable && !isPast ? 'var(--primary-color)' : '#ffffff'));
                 const cursor = isAvailable && !isPast ? 'pointer' : 'not-allowed';
                 // 空き待ち: 満席（✕）で、受付締切より前の枠はタップして登録できる。登録済みの枠は「待」
-                const wlCell = slotFull && !isPast && wlCanRegister(this, slotStart, now);
+                const wlCell = !forcedFull && slotFull && !isPast && wlCanRegister(this, slotStart, now);
                 const wlMine = wlCell ? wlFindMine(this, dateStr, time) : null;
                 const hoverStyle = isAvailable && !isPast ? 'onmouseover="this.style.backgroundColor=&quot;#fffbe6&quot;" onmouseout="if(!this.classList.contains(&quot;selected&quot;)){this.style.backgroundColor=&quot;#fff&quot;}"' : '';
 
                 bodyHTML += \`<td
                     data-date="\${dateStr}"
                     data-time="\${time}"
-                    class="calendar-cell\${showSelected ? ' selected' : ''}\${isAvailable && !isPast ? '' : ' unavailable'}\${slotMark === 'few' ? ' few' : ''}\${wlCell ? ' waitlist' : ''}\${wlMine ? ' waitlist-mine' : ''}"
+                    class="calendar-cell\${showSelected ? ' selected' : ''}\${forcedFull ? ' manual-full' : ''}\${isAvailable && !isPast ? '' : ' unavailable'}\${slotMark === 'few' ? ' few' : ''}\${wlCell ? ' waitlist' : ''}\${wlMine ? ' waitlist-mine' : ''}"
                     data-mark="\${slotMark}"
                     style="text-align:center;padding:0.25rem;border:1px solid #696969;font-size:0.9rem;font-weight:bold;cursor:\${cursor};background:\${bgColor};color:\${textColor};"
                     \${hoverStyle}
                     onclick="window.bookingForm.handleDateTimeSelect('\${dateStr}', '\${time}', \${isAvailable && !isPast}, \${wlCell})"
-                >\${wlMine ? '待' : (slotMark === 'few' ? '△' : (slotMark === 'ok' ? '○' : '×'))}</td>\`;
+                >\${forcedFull ? '満' : (wlMine ? '待' : (slotMark === 'few' ? '△' : (slotMark === 'ok' ? '○' : '×')))}</td>\`;
             });
             
             bodyHTML += '</tr>';
@@ -3316,7 +3335,9 @@ class BookingForm {
         const menuCats = this.config.menu_structure?.categories || [];
         const flatMenus = this.config.menu_structure?.menus || [];
         const totalMenuCount = flatMenus.length + menuCats.reduce((sum, c) => sum + ((c.menus || []).length), 0);
-        if (totalMenuCount > 0) {
+        // 手動予約フォームの「必須項目を任意にする」: メニュー・オプション・担当スタッフ・カスタム項目・追加質問・同意の必須チェックをしない
+        const skipRequired = MANUAL_OPTS.skipRequired === true;
+        if (totalMenuCount > 0 && !skipRequired) {
             const allowCross = this.config.menu_structure?.allow_cross_category_selection || false;
             const hasSelection = allowCross
                 ? (Object.values(this.state.selectedMenus || {}).flat().length > 0)
@@ -3328,7 +3349,7 @@ class BookingForm {
             }
         }
         // このメニューを選んだらオプション必須（メニュー編集 → メニューオプション。src/lib/required-options.ts）
-        const missingRequiredOptions = this.getMissingRequiredOptions();
+        const missingRequiredOptions = skipRequired ? [] : this.getMissingRequiredOptions();
         if (missingRequiredOptions.length > 0) {
             alert(roMessage(missingRequiredOptions[0]));
             const requiredOptBox = document.getElementById('options-' + missingRequiredOptions[0].menuId);
@@ -3337,7 +3358,7 @@ class BookingForm {
             return;
         }
         // オプションのオプション: 必須なのに選ばれていないものがあれば案内する
-        const missingSubOptions = soMissingRequired(this.config, this.state);
+        const missingSubOptions = skipRequired ? [] : soMissingRequired(this.config, this.state);
         if (missingSubOptions.length > 0) {
             alert('「' + missingSubOptions[0] + '」の追加オプションを選択してください');
             const subBox = Array.from(document.querySelectorAll('.sub-options-container')).find(b => b.style.display !== 'none');
@@ -3347,7 +3368,7 @@ class BookingForm {
         }
         // スタッフ選択の必須チェック（スタッフボタンが表示されている場合のみ）
         const staffCfg = this.config.staff_selection;
-        if (staffCfg?.enabled === true && staffCfg.required === true
+        if (!skipRequired && staffCfg?.enabled === true && staffCfg.required === true
             && document.getElementById('staff-field') && !this.state.selectedStaffId) {
             alert('担当スタッフを選択してください');
             const staffField = document.getElementById('staff-field');
@@ -3424,7 +3445,7 @@ class BookingForm {
             }
         }
         // カスタムフィールドの必須チェック（非表示になっている項目 = ご来店回数の設定 / 表示トリガー未成立 は対象外）
-        if (this.config.custom_fields && this.config.custom_fields.length > 0) {
+        if (!skipRequired && this.config.custom_fields && this.config.custom_fields.length > 0) {
             const visitHiddenFieldIds = this.getHiddenCustomFieldIds();
             for (let i = 0; i < this.config.custom_fields.length; i++) {
                 const field = this.config.custom_fields[i];
@@ -3441,7 +3462,7 @@ class BookingForm {
             }
         }
         // 追加質問の必須チェック（対応するメニュー/オプションが選択されて表示中のもののみ）
-        const aqEntries = this.getAdditionalQuestionEntries();
+        const aqEntries = skipRequired ? [] : this.getAdditionalQuestionEntries();
         if (aqEntries.length > 0) {
             const aqSel = this.getSelectedOwnerIds();
             for (let i = 0; i < aqEntries.length; i++) {
@@ -3460,7 +3481,7 @@ class BookingForm {
         // 同意事項の必須チェック（「同意する」ボタンが表示されている場合のみ。
         // ボタン非表示時は同意操作ができないためチェックしない）
         const agreementCfg = this.config.reservation_summary?.agreement;
-        if (agreementCfg?.enabled === true && agreementCfg.required === true
+        if (!skipRequired && agreementCfg?.enabled === true && agreementCfg.required === true
             && agreementCfg.hide_button !== true
             && (agreementCfg.text || '').trim() && !this.state.agreementAccepted) {
             alert('同意事項を確認して「同意する」ボタンをタップしてください。');
@@ -3603,6 +3624,25 @@ class BookingForm {
                 manual_entry: MANUAL_MODE
             };
             
+            // 手動予約フォーム: 送信の前にログインを確かめ直す（切れかけていれば更新する）。
+            // 手動予約だけの設定（同時予約数の上限・満席でも登録 など）は、ログインを確認できた送信にだけ効く
+            if (MANUAL_MODE) {
+                let sessionOk = true;
+                try {
+                    let sessionPath = window.location.pathname;
+                    while (sessionPath.length > 1 && sessionPath.charAt(sessionPath.length - 1) === '/') sessionPath = sessionPath.slice(0, -1);
+                    const sessionRes = await fetch(sessionPath + '/session', { method: 'POST', credentials: 'same-origin' });
+                    if (sessionRes.status === 401) sessionOk = false;
+                } catch (sessionError) {
+                    // 確認できなかったときは止めない（サーバーが送信時に判断する）
+                }
+                if (!sessionOk) {
+                    alert('ログインの有効期限が切れました。ページを読み込み直して、もう一度ログインしてください。');
+                    resetSubmitState();
+                    return;
+                }
+            }
+
             // /api/reservationsにPOSTリクエストを送信
             let apiSuccess = false;
             let blockReason = null;
@@ -3908,12 +3948,29 @@ class BookingForm {
                 const doneNote = this.state.manualNoLine
                     ? 'LINE紐付けなしで登録しました（お客様からの「予約確認」の対象外です）。'
                     : 'お客様が公式LINEで「予約確認」を送信すると、この予約が表示されます。';
-                document.querySelector('.form-content').innerHTML = '<div class="success">'
+                const canContinue = this.canContinueManualBooking();
+                const doneHtml = '<div class="success">'
                     + '<h3>予約を登録しました</h3>'
                     + '<p>お客様: ' + doneName + ' 様の予約として登録されました。</p>'
                     + '<p style="font-size:0.8rem;color:#6b7280;margin-top:0.5rem;">' + doneNote + '</p>'
-                    + '<button type="button" class="submit-button" style="margin-top:1rem;" onclick="window.location.reload()">続けて別の予約を登録する</button>'
+                    + (canContinue ? '<button type="button" id="manual-continue-button" class="submit-button" style="margin-top:1rem;" onclick="window.bookingForm.continueManualBooking()">同じお客様で続けて登録する</button>' : '')
+                    + '<button type="button" id="manual-reload-button" class="submit-button" style="margin-top:' + (canContinue ? '0.75rem;background:#fff;color:var(--primary-color);border:1px solid var(--primary-color);' : '1rem;') + '" onclick="window.location.reload()">' + (canContinue ? '別のお客様の予約を登録する' : '続けて別の予約を登録する') + '</button>'
                     + '</div>';
+                const formContentEl = document.querySelector('.form-content');
+                if (canContinue) {
+                    // 入力済みのフォームは消さずに隠す（「同じお客様で続けて登録する」で日時だけ選び直せるように）
+                    Array.from(formContentEl.children).forEach(el => {
+                        el.setAttribute('data-manual-prev-display', el.style.display || '');
+                        el.style.display = 'none';
+                    });
+                    const donePanel = document.createElement('div');
+                    donePanel.id = 'manual-done-panel';
+                    donePanel.innerHTML = doneHtml;
+                    formContentEl.appendChild(donePanel);
+                    try { donePanel.scrollIntoView({ block: 'center' }); } catch (e) {}
+                } else {
+                    formContentEl.innerHTML = doneHtml;
+                }
             } else {
             document.querySelector('.form-content').innerHTML = \`
                 <div class="success">
@@ -3955,6 +4012,56 @@ class BookingForm {
         }
     }
     
+    // 手動予約フォーム: 登録のあと「同じお客様で続けて登録する」を出せるか（宿泊モードは対象外）
+    canContinueManualBooking() {
+        return MANUAL_MODE && MANUAL_OPTS.continuous === true
+            && (this.config.calendar_settings?.booking_mode || 'calendar') !== 'stay';
+    }
+
+    // 手動予約フォーム: お客様・お名前・メニューなどの入力は残したまま、日時だけ選び直せる状態に戻す
+    continueManualBooking() {
+        const panel = document.getElementById('manual-done-panel');
+        if (panel && panel.parentNode) panel.parentNode.removeChild(panel);
+        const formContentEl = document.querySelector('.form-content');
+        if (formContentEl) {
+            Array.from(formContentEl.children).forEach(el => {
+                if (!el.hasAttribute('data-manual-prev-display')) return;
+                el.style.display = el.getAttribute('data-manual-prev-display') || '';
+                el.removeAttribute('data-manual-prev-display');
+            });
+        }
+        // 日時の選択を消す
+        this.state.selectedDate = '';
+        this.state.selectedTime = '';
+        this.state.selectedDate2 = '';
+        this.state.selectedTime2 = '';
+        this.state.selectedDate3 = '';
+        this.state.selectedTime3 = '';
+        this.state.isSubmitting = false;
+        const btn = document.getElementById('submit-button');
+        if (btn) {
+            btn.disabled = false;
+            btn.textContent = SUBMIT_LABEL;
+            btn.style.opacity = '1';
+        }
+        if ((this.config.calendar_settings?.booking_mode || 'calendar') === 'multiple_dates') {
+            for (let i = 1; i <= 3; i++) {
+                const daySelect = document.getElementById('date' + i + '_day');
+                if (daySelect) {
+                    daySelect.value = '';
+                    daySelect.dispatchEvent(new Event('change'));
+                }
+            }
+        } else {
+            // いま登録した予約が入った状態の空きを取り直す
+            this.availabilityCache = {};
+            this.fetchAvailability(this.state.currentWeekStart).then(() => this.renderCalendar()).catch(() => this.renderCalendar());
+        }
+        this.updateSummary();
+        const datetimeField = document.getElementById('datetime-field') || document.getElementById('datetime-field-1');
+        try { if (datetimeField) datetimeField.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) {}
+    }
+
     // 予約受付開始日: 何日後から予約可能か（0 = 当日から）。条件付き予約受付開始時間設定も加味する
     getMinAdvanceDays() {
         return this.getMinAdvanceDaysFor(this.config?.calendar_settings);
@@ -5157,6 +5264,7 @@ ${formDesign.bodyEnd}</body>
     // 「予約が一定数で△で表示する」が ON のフォームだけ、凡例に △ の説明を足す（スタッフ選択を使うフォームでは △ を出さない）
     const fewMark = resolveFewLeftMark(config?.calendar_settings);
     // 空き待ち（キャンセル待ち）が ON のフォームだけ、「あなたの空き待ち」と案内の入れ物を出す（表示はフォーム側の JS が切り替える）
+    const manualAllowFull = this.manualAllowFull;
     const waitlistOn = isWaitlistActive(config);
     const waitlistBar = waitlistOn ? renderWaitlistBarHtml() : '';
     const waitlistHint = waitlistOn ? renderWaitlistHintHtml() : '';
@@ -5193,7 +5301,8 @@ ${waitlistBar}
                     <!-- 凡例（〇✕の説明） -->
                     <div class="calendar-legend">
                         <div class="legend-item"><span class="legend-marker marker-ok"></span><span>予約可</span></div>${fewLegend}
-                        <div class="legend-item"><span class="legend-marker marker-ng">✕</span><span>満席</span></div>
+                        <div class="legend-item"><span class="legend-marker marker-ng">✕</span><span>満席</span></div>${manualAllowFull ? `
+                        <div class="legend-item legend-item-manual-full"><span class="legend-marker" style="background:#fff7ed;color:#c2410c;border:1px solid #fdba74;font-size:10px;line-height:12px;text-align:center;font-weight:700;">満</span><span>満席（スタッフは登録できます）</span></div>` : ''}
                     </div>${waitlistHint}
 
                     <!-- カレンダーテーブル -->

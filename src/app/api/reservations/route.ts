@@ -4,6 +4,8 @@ import fs from 'fs';
 import path from 'path';
 import { getAppEnvironment } from '@/lib/env';
 import { phoneForReservationLimit } from '@/lib/reservation-limit';
+import { applyManualFormOverrides, resolveManualFormSettings, type ResolvedManualFormSettings } from '@/lib/manual-form-settings';
+import { isVerifiedManualEntry } from '@/lib/manual-form-auth';
 import { createAdminClient } from '@/lib/supabase';
 import { fetchAllRows } from '@/lib/supabase-fetch-all';
 import { getAccessibleStoreIds, resolveStoreScope } from '@/lib/admin-store-scope';
@@ -496,6 +498,18 @@ export async function POST(request: Request) {
       // 後から手動登録と識別できるよう customer_info に印を付ける（サーバー側で強制）
       body.customer_info = { ...(body.customer_info || {}), entry_source: 'staff_manual' };
     }
+    // 店舗側手動予約フォームの設定（src/lib/manual-form-settings.ts）。
+    // manual_entry はフォームが送ってくる値なので、その店舗にログインしていると確認できた送信にだけ効かせる
+    // （確認できないときは null = お客様のフォームと同じ規則で受け付ける）
+    let manualSettings: ResolvedManualFormSettings | null = null;
+    if (isManualEntry && await isVerifiedManualEntry(request, body.store_id)) {
+      try {
+        manualSettings = resolveManualFormSettings((await getFormConfig(body.form_id))?.manual_form_settings);
+      } catch (err) {
+        console.error('[reservations] manual form settings error:', err);
+      }
+    }
+    const manualAllowFull = manualSettings?.allowFullSlots === true;
     // CRM 顧客照合に使う電話番号。手動登録で LINE 識別 ID が指定されている場合は
     // 電話番号での照合を行わない（電話番号の共有・入力ミスで別の顧客に紐付く事故を防ぐ）
     const crmLookupPhone: string | null =
@@ -524,8 +538,9 @@ export async function POST(request: Request) {
     };
 
     // 同一ユーザーの同時予約数制限チェック（form 設定で >0 の場合のみ）
+    // 手動予約フォームからの登録は、予約フォームの上限ではなく手動予約用の上限（未設定 = 制限なし）で見る
     try {
-      const v = formCalendarSettings?.max_concurrent_reservations_per_user;
+      const v = manualSettings ? manualSettings.maxPerUser : formCalendarSettings?.max_concurrent_reservations_per_user;
       const limit = typeof v === 'number' && v > 0 ? Math.floor(v) : 0;
       if (limit > 0) {
         const activeCount = await countActiveReservationsForUser(
@@ -866,7 +881,11 @@ export async function POST(request: Request) {
 
     if (body.staff_id || body.staff_no_preference === true) {
       try {
-        const formConfigForStaff = await getFormConfig(body.form_id);
+        const rawFormConfigForStaff = await getFormConfig(body.form_id);
+        // 手動予約フォームの「受付期間の制限を外す」「営業時間外・定休日も選べる」は、指名なしの自動割当の規則にも同じように効かせる
+        const formConfigForStaff = (manualSettings && rawFormConfigForStaff)
+          ? applyManualFormOverrides(structuredClone(rawFormConfigForStaff))
+          : rawFormConfigForStaff;
         const ss = formConfigForStaff?.staff_selection;
         const bookingModeForStaff = body.booking_mode || customerInfo.booking_mode
           || formConfigForStaff?.calendar_settings?.booking_mode || 'calendar';
@@ -902,8 +921,8 @@ export async function POST(request: Request) {
               staffCalendarIdForEvent = member.calendar_id;
               staffEventColorId = typeof member.event_color_id === 'string' && /^([1-9]|1[01])$/.test(member.event_color_id)
                 ? member.event_color_id : null;
-              // 直前の空き再チェック（失敗時は従来どおり続行）
-              try {
+              // 直前の空き再チェック（失敗時は従来どおり続行）。手動予約フォームの「満席の時間にも登録できる」のときは見ない
+              if (!manualAllowFull) try {
                 const busy = await getBusyCalendarsByEvents([member.calendar_id], slotStart, slotEnd, body.store_id);
                 if (busy.has(member.calendar_id)) {
                   return NextResponse.json(
@@ -975,6 +994,8 @@ export async function POST(request: Request) {
               console.error('[API] staff availability check error (no preference):', fbError);
               candidates = [];
             }
+            // 手動予約フォームの「満席の時間にも登録できる」: 空いているスタッフがいなければ、対応できるスタッフの誰かに入れる
+            if (candidates.length === 0 && manualAllowFull) candidates = capableStaff;
             if (candidates.length === 0) {
               return NextResponse.json(
                 { error: '申し訳ありません。選択された日時はただいま埋まってしまいました。別の日時をお選びください。', code: 'slot_taken' },
@@ -1013,7 +1034,7 @@ export async function POST(request: Request) {
       // その時間に枠数ぶん入っていれば 409。「このメニューの枠数だけで決める」のメニューだけを選んだ予約は、
       // 下の全体の枠数（同時刻に埋まるイベント数）の確認を飛ばす
       let ignoreTotalByMenuCapacity = false;
-      if (!stayPrepared && bookingModeForCheck === 'calendar') {
+      if (!stayPrepared && bookingModeForCheck === 'calendar' && !manualAllowFull) {
         const capacityKeys = reservationCapacityKeys(body);
         const capacityMap = capacityKeys.length > 0 ? collectMenuCapacities(await getFormConfig(body.form_id)) : {};
         const capacityWindow = resolveReservationSlotWindow(
@@ -1055,7 +1076,7 @@ export async function POST(request: Request) {
         }
       }
 
-      if (!stayPrepared && bookingModeForCheck === 'calendar' && !staffCalendarIdForEvent && !ignoreTotalByMenuCapacity) {
+      if (!stayPrepared && bookingModeForCheck === 'calendar' && !staffCalendarIdForEvent && !ignoreTotalByMenuCapacity && !manualAllowFull) {
         const { data: storeForCheck } = await (adminClient as any)
           .from('stores')
           .select('google_calendar_id, google_calendar_source')

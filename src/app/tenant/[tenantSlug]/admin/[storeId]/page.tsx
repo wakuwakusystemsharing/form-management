@@ -50,6 +50,7 @@ import {
   ExternalLink,
   Copy,
   CopyPlus,
+  UserCog,
   Store as StoreIcon,
   AlertTriangle,
   MessageCircle,
@@ -69,6 +70,7 @@ import Link from 'next/link';
 
 import { getReservationFormName } from '@/lib/form-display-name';
 import { fetchWithAuth } from '@/lib/client-auth';
+import ManualFormSettingsDialog from '@/components/ManualFormSettingsDialog';
 function InfoTooltip({ text }: { text: string }) {
   return (
     <span className="relative group inline-flex items-center">
@@ -631,6 +633,8 @@ export default function StoreDetailPage() {
   
   const [store, setStore] = useState<Store | null>(null);
   const [forms, setForms] = useState<Form[]>([]);
+  // 店舗側手動予約フォームの設定ダイアログ（開いているフォーム）
+  const [manualSettingsTarget, setManualSettingsTarget] = useState<{ id: string; name: string } | null>(null);
   // 予約フォームごとのマイカレンダーがいまも使えるか（フォーム一覧の表示用。src/lib/form-calendar.ts）
   const [formCalendarStatuses, setFormCalendarStatuses] = useState<Record<string, { status: FormCalendarStatus; name: string }>>({});
   // マイカレンダーの設定が変わったときだけ確認し直す（設定しているフォームが無ければ問い合わせない）
@@ -2101,6 +2105,18 @@ export default function StoreDetailPage() {
                                 <Edit className="mr-2 h-4 w-4" />
                                 編集
                               </Button>
+                              {(form.config?.form_type ?? 'line') === 'line' && (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  data-slot="manual-form-settings-button"
+                                  onClick={() => setManualSettingsTarget({ id: form.id, name: getReservationFormName(form, '') })}
+                                  title="店舗側手動予約フォーム（スタッフ用）の設定"
+                                >
+                                  <UserCog className="mr-2 h-4 w-4" />
+                                  手動予約の設定
+                                </Button>
+                              )}
                               <Button
                                 size="sm"
                                 variant="outline"
@@ -3047,6 +3063,15 @@ export default function StoreDetailPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* 店舗側手動予約フォームの設定 */}
+      <ManualFormSettingsDialog
+        open={!!manualSettingsTarget}
+        onOpenChange={(v) => { if (!v) setManualSettingsTarget(null); }}
+        formId={manualSettingsTarget?.id ?? null}
+        formName={manualSettingsTarget?.name}
+        onSaved={(saved) => setForms((prev) => prev.map((f) => (f.id === saved.id ? saved : f)))}
+      />
 
       {/* フォーム編集モーダル */}
       {editingForm && (
