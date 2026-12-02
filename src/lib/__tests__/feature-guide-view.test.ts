@@ -5,9 +5,11 @@
 import { createElement } from 'react';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import FeatureGuideView from '@/components/feature-guide/FeatureGuideView';
-import { GUIDE_CARDS, GUIDE_GOALS, GUIDE_REQUESTS } from '@/lib/feature-guide';
+import FeatureGuideContent from '@/components/feature-guide/FeatureGuideContent';
+import { GUIDE_CARDS, GUIDE_GOALS, GUIDE_REQUESTS, buildGuideViewData, scopeGuideViewData } from '@/lib/feature-guide';
+import { STORE_ADMIN_TAB_IDS, resolveAdminVisibleOptions } from '@/lib/store-admin-tabs';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -164,5 +166,75 @@ describe('機能ガイドの画面', () => {
     click(buttonByText('店舗管理者'));
     expect(container.querySelectorAll('[data-slot="feature-guide-request"]').length).toBe(0);
     expect(cardCount()).toBeGreaterThan(0);
+  });
+
+  it('「印刷・PDF にする」: すべて開いた印刷用の一覧を描いてから、ブラウザの印刷を開く', () => {
+    vi.useFakeTimers();
+    const print = vi.fn();
+    window.print = print;
+    try {
+      render({ initialAudience: 'meeting', allowAudienceSwitch: true });
+      expect(document.querySelector('[data-slot="feature-guide-print"]')).toBeNull();
+      click(buttonByText('印刷・PDF にする'));
+      const sheet = document.querySelector('[data-slot="feature-guide-print"]')!;
+      expect(sheet.parentElement).toBe(document.body);
+      expect(document.documentElement.classList.contains('guide-print')).toBe(true);
+      expect(sheet.querySelectorAll('.guide-print-card').length).toBe(GUIDE_CARDS.length + GUIDE_REQUESTS.length);
+      expect(sheet.textContent).toContain('機能ガイド（ミーティング担当向け）');
+      expect(sheet.textContent).toContain('細かい決まり');
+      expect(sheet.textContent).toContain('提案のきっかけ（下書き）');
+      expect(sheet.textContent).toContain('対応できるかの早見表');
+      expect(sheet.querySelector('button')).toBeNull();
+      act(() => {
+        vi.advanceTimersByTime(100);
+      });
+      expect(print).toHaveBeenCalledTimes(1);
+      // 印刷が終わったら、印刷用の一覧を片付ける
+      act(() => {
+        window.dispatchEvent(new Event('afterprint'));
+      });
+      expect(document.querySelector('[data-slot="feature-guide-print"]')).toBeNull();
+      expect(document.documentElement.classList.contains('guide-print')).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('絞り込んでいるときは、絞り込んだカードだけを印刷する（早見表は付けない）', () => {
+    vi.useFakeTimers();
+    window.print = vi.fn();
+    try {
+      render({ initialAudience: 'builder', allowAudienceSwitch: true });
+      click(buttonByText('トーク'));
+      click(buttonByText('印刷・PDF にする'));
+      const sheet = document.querySelector('[data-slot="feature-guide-print"]')!;
+      expect(sheet.querySelectorAll('.guide-print-card').length).toBe(GUIDE_CARDS.filter((c) => c.category === 'chat').length);
+      expect(sheet.textContent).toContain('絞り込んだ一部');
+      expect(sheet.textContent).not.toContain('対応できるかの早見表');
+    } finally {
+      act(() => {
+        window.dispatchEvent(new Event('afterprint'));
+      });
+      vi.useRealTimers();
+    }
+  });
+
+  it('店舗管理者のタブ: その店舗で見えている機能だけを描く（社内向けの欄は出ない）', () => {
+    const data = scopeGuideViewData(buildGuideViewData('store'), { tabs: [...STORE_ADMIN_TAB_IDS], options: resolveAdminVisibleOptions(null, { reservation_forms: false }) });
+    act(() => {
+      root.render(createElement(FeatureGuideContent, { data, printTitle: '機能ガイド（テスト店）' }));
+    });
+    expect(cardCount()).toBe(data.cards.length);
+    expect(cardByTitle('リッチメニューの作成と反映')).toBeUndefined();
+    expect(buttonByText('対応できるかの早見表')).toBeUndefined();
+    expect(buttonByText('リッチメニュー')).toBeUndefined();
+    const card = cardByTitle('空き待ち（キャンセル待ち）')!;
+    expect(card.textContent).toContain('設定は運営が行います');
+    click(card.querySelector('button'));
+    click(Array.from(card.querySelectorAll('button')).find((b) => b.textContent?.includes('くわしく')));
+    expect(card.textContent).toContain('細かい決まり');
+    expect(card.textContent).not.toContain('設定の場所:');
+    expect(card.textContent).not.toContain('商談での伝え方');
+    expect(card.textContent).not.toContain('つまずきやすい所');
   });
 });

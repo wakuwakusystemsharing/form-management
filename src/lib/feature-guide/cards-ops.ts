@@ -39,6 +39,22 @@ export const OPS_GUIDE_CARDS: GuideCard[] = [
     storeTab: 'settings',
   },
   {
+    id: 'ops-feature-guide',
+    category: 'store_ops',
+    title: '機能ガイド',
+    summary: 'このシステムで何ができるかを、店舗管理者ページの中でいつでも確かめられます。',
+    can: [
+      '機能を分類ごとに見る・言葉で探す',
+      '「やりたいことから探す」で、お店の悩みに効く機能を見つける',
+      'カードを押して「できること」「できないこと・注意」を、さらに「くわしく」で設定の場所と細かい決まりを読む',
+      '印刷する、または PDF にして保存する',
+    ],
+    notes: ['載るのは、その店舗の店舗管理者ページに表示している機能だけです'],
+    fitFor: '店舗の方が自分で機能を調べられるようにしたい店舗',
+    setBy: 'store',
+    storeOption: 'feature_guide',
+  },
+  {
     id: 'ops-gcal',
     category: 'store_ops',
     title: 'Google カレンダー連携',
