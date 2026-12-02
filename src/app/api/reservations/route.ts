@@ -3,6 +3,7 @@ import { NextResponse, after } from 'next/server';
 import fs from 'fs';
 import path from 'path';
 import { getAppEnvironment } from '@/lib/env';
+import { phoneForReservationLimit } from '@/lib/reservation-limit';
 import { createAdminClient } from '@/lib/supabase';
 import { fetchAllRows } from '@/lib/supabase-fetch-all';
 import { getAccessibleStoreIds, resolveStoreScope } from '@/lib/admin-store-scope';
@@ -530,7 +531,8 @@ export async function POST(request: Request) {
         const activeCount = await countActiveReservationsForUser(
           body.store_id,
           body.line_user_id || null,
-          crmLookupPhone
+          // 「未記入」（電話番号なし）どうしを同じ人として数えない
+          phoneForReservationLimit(crmLookupPhone)
         );
         if (activeCount >= limit) {
           return NextResponse.json(
