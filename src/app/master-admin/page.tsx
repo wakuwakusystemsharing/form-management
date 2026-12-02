@@ -16,9 +16,10 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useToast } from '@/components/ui/use-toast';
-import { Search, Plus, LogOut, MessagesSquare, Store as StoreIcon, Building2, Trash2, Shield, Users, ChevronLeft, Copy, ExternalLink } from 'lucide-react';
+import { BookOpen, Search, Plus, LogOut, MessagesSquare, Store as StoreIcon, Building2, Trash2, Shield, Users, ChevronLeft, Copy, ExternalLink } from 'lucide-react';
 import { fetchWithAuth } from '@/lib/client-auth';
 import ChatUsagePanel from '@/components/chat/ChatUsagePanel';
+import FeatureGuideLinkPanel from '@/components/feature-guide/FeatureGuideLinkPanel';
 
 interface Organization {
   id: string;
@@ -363,6 +364,7 @@ export default function MasterAdminPage() {
             <TabsTrigger value="stores"><StoreIcon className="h-4 w-4 mr-2" />全店舗 ({stores.length})</TabsTrigger>
             <TabsTrigger value="tenants"><Building2 className="h-4 w-4 mr-2" />テナント管理 ({organizations.length})</TabsTrigger>
             <TabsTrigger value="chat-usage"><MessagesSquare className="h-4 w-4 mr-2" />トーク利用状況</TabsTrigger>
+            <TabsTrigger value="feature-guide"><BookOpen className="h-4 w-4 mr-2" />機能ガイド</TabsTrigger>
           </TabsList>
 
           {/* 全店舗タブ */}
@@ -536,6 +538,11 @@ export default function MasterAdminPage() {
           {/* 1 対 1 トークの利用状況（全店舗。有料オプションの料金を決める・請求するときの材料） */}
           <TabsContent value="chat-usage">
             <ChatUsagePanel />
+          </TabsContent>
+
+          {/* 機能ガイドのクローザー用リンク（合言葉つき。発行・出し直し・停止） */}
+          <TabsContent value="feature-guide">
+            <FeatureGuideLinkPanel />
           </TabsContent>
         </Tabs>
       </main>
