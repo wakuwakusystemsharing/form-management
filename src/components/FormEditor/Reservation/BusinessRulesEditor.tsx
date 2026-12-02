@@ -1741,7 +1741,7 @@ const BusinessRulesEditor: React.FC<BusinessRulesEditorProps> = ({ form, onUpdat
                 </label>
                 <InfoTooltip
                   theme={theme}
-                  text={'Web 予約が入った際の店舗側通知メールの送信先。\n空のときは店舗オーナーのメールアドレス（基本情報）に送信されます。'}
+                  text={'Web 予約が入った際の店舗側通知メールの送信先。\n空のときは店舗オーナーのメールアドレス（基本情報）に送信されます。\nLINE 予約フォームでは、下の「LINE予約フォームでも店舗通知メールを送る」を ON にしたときに使います。'}
                 />
               </div>
               <input
@@ -1762,6 +1762,50 @@ const BusinessRulesEditor: React.FC<BusinessRulesEditorProps> = ({ form, onUpdat
                 }}
                 className={themeClasses.input}
               />
+              {/* LINE 予約フォームでも店舗通知メールを送る（LINE タイプのフォームだけ。Web 予約フォームは常に送る） */}
+              {form.config?.form_type !== 'web' && (
+                <div className="flex items-center justify-between mt-3" data-slot="notify-store-email-on-line">
+                  <div className="flex items-center gap-1.5">
+                    <label className={`block text-sm font-medium ${themeClasses.text.secondary}`}>
+                      LINE予約フォームでも店舗通知メールを送る
+                    </label>
+                    <InfoTooltip
+                      theme={theme}
+                      text={'ON にすると、お客様が LINE 予約フォームから予約したときも、上のメールアドレス（空のときは店舗オーナーのメールアドレス）に予約通知メールを送ります。\n「メールアドレス」フィールドを表示していて、お客様の入力があるときは、お客様にも予約確認メールを送ります。\nスタッフが店舗側手動予約フォームから登録した予約では送りません。\n保存するだけで反映されます（デプロイは不要）。'}
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={form.config?.calendar_settings?.notify_store_email_on_line === true}
+                    aria-label="LINE予約フォームでも店舗通知メールを送る"
+                    onClick={() => {
+                      const current = form.config?.calendar_settings?.notify_store_email_on_line === true;
+                      onUpdate({
+                        ...form,
+                        config: {
+                          ...form.config,
+                          calendar_settings: {
+                            ...form.config?.calendar_settings,
+                            notify_store_email_on_line: !current
+                          }
+                        }
+                      });
+                    }}
+                    className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors shrink-0 ${
+                      form.config?.calendar_settings?.notify_store_email_on_line === true
+                        ? themeClasses.toggle.enabled
+                        : themeClasses.toggle.disabled
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                        form.config?.calendar_settings?.notify_store_email_on_line === true ? 'translate-x-6' : 'translate-x-1'
+                      }`}
+                    />
+                  </button>
+                </div>
+              )}
             </div>
 
             {/* 店舗側手動予約フォームの設定は、フォームの一覧の「手動予約の設定」に移した（src/components/ManualFormSettingsDialog.tsx） */}
@@ -1813,6 +1857,11 @@ const BusinessRulesEditor: React.FC<BusinessRulesEditorProps> = ({ form, onUpdat
               {form.config?.calendar_settings?.notification_email && (
                 <p className={`text-sm ${theme === 'light' ? 'text-[rgb(220,125,35)]' : 'text-cyan-200'}`}>
                   • 店舗側通知メール: {form.config.calendar_settings.notification_email}
+                </p>
+              )}
+              {form.config?.form_type !== 'web' && (
+                <p className={`text-sm ${theme === 'light' ? 'text-[rgb(220,125,35)]' : 'text-cyan-200'}`}>
+                  • LINE予約での店舗通知メール: {form.config?.calendar_settings?.notify_store_email_on_line === true ? '送る' : '送らない'}
                 </p>
               )}
             </div>

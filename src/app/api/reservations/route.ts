@@ -17,6 +17,7 @@ import { listMenuCapacityBookings } from '@/lib/menu-capacity-service';
 import { filterNoPreferenceStaffByRules } from '@/lib/staff-slot-rules';
 import { normalizeForm } from '@/lib/form-normalizer';
 import { sendReservationEmails } from '@/lib/reservation-email';
+import { shouldSendReservationEmails } from '@/lib/reservation-email-policy';
 import { scheduleFollowMessageForReservation } from '@/lib/follow-message-repository';
 import { onReservationCreatedForWaitlist } from '@/lib/waitlist-service';
 import { scheduleRichMenuSync } from '@/lib/line-rich-menu-service';
@@ -738,12 +739,13 @@ export async function POST(request: Request) {
         status: newReservation.status,
       });
 
-      // 4. Web 予約フォームの場合、お客様 / 店舗にメール送信
+      // 4. Web 予約フォーム（+「LINE予約フォームでも店舗通知メールを送る」が ON の LINE 予約フォーム。手動予約は除く）
+      //    の場合、お客様 / 店舗にメール送信
       //    Vercel サーバーレスでは return 後に fire-and-forget 処理が打ち切られるため、
       //    after() でレスポンス送信後の実行を保証する
       try {
         const formConfig = await getFormConfig(body.form_id);
-        if (formConfig?.form_type === 'web') {
+        if (shouldSendReservationEmails(formConfig, { manualEntry: isManualEntry })) {
           const storeInfo = await getStoreForEmail(body.store_id);
           if (storeInfo) {
             after(async () => {
@@ -1340,12 +1342,13 @@ export async function POST(request: Request) {
       // 予約自体は成功しているため、ここではエラーにしない
     }
 
-    // 5. Web 予約フォームの場合、お客様 / 店舗にメール送信
+    // 5. Web 予約フォーム（+「LINE予約フォームでも店舗通知メールを送る」が ON の LINE 予約フォーム。手動予約は除く）
+    //    の場合、お客様 / 店舗にメール送信
     //    Vercel サーバーレスでは return 後に fire-and-forget 処理が打ち切られるため、
     //    after() でレスポンス送信後の実行を保証する
     try {
       const formConfig = await getFormConfig(body.form_id);
-      if (formConfig?.form_type === 'web') {
+      if (shouldSendReservationEmails(formConfig, { manualEntry: isManualEntry })) {
         const storeInfo = await getStoreForEmail(body.store_id);
         if (storeInfo) {
           after(async () => {
