@@ -60,7 +60,7 @@ export default function CustomersTab(props: CustomersTabProps) {
   const showPane = canPane && !!paneCustomerId;
 
   return (
-    <div ref={rootRef} className="mx-auto w-full max-w-[1400px] px-4 pb-6 pt-3 lg:px-6 lg:pt-5" data-slot="customers-tab">
+    <div ref={rootRef} className="w-full px-4 pb-6 pt-3 lg:px-6 lg:pt-5" data-slot="customers-tab">
       <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <h2 className="text-[22px] font-bold leading-tight">顧客管理</h2>
@@ -81,7 +81,7 @@ export default function CustomersTab(props: CustomersTabProps) {
       <GuidePillTabs items={VIEWS} value={view} onChange={props.onViewChange} label="顧客管理の表示" className="mb-4" />
 
       {view === 'list' ? (
-        <div className={showPane ? 'grid grid-cols-[minmax(0,1fr)_minmax(0,27.5rem)] items-start gap-4' : ''} data-slot="customers-list-layout">
+        <div className={showPane ? 'grid grid-cols-[minmax(0,1fr)_clamp(26rem,36%,36rem)] items-start gap-4' : ''} data-slot="customers-list-layout">
           <div className="min-w-0">
             <CustomerList
               storeId={props.storeId}
