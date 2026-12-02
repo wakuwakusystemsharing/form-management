@@ -35,7 +35,8 @@ import ReservationsTab from '@/components/reservations/ReservationsTab';
 import ReservationDetail from '@/components/reservations/ReservationDetail';
 import { ManualEntryBadge } from '@/components/reservations/ReservationBadges';
 import { resolveReservationView } from '@/lib/reservation-list';
-import CustomerList from '@/components/CustomerList';
+import CustomersTab from '@/components/customers/CustomersTab';
+import { resolveCustomersView } from '@/lib/customer-list-view';
 import CustomerDetail from '@/components/CustomerDetail';
 import CustomerAnalytics from '@/components/CustomerAnalytics';
 import SurveyAnalytics from '@/components/SurveyAnalytics';
@@ -139,7 +140,6 @@ export default function StoreAdminPage() {
   const [selectedCustomerId, setSelectedCustomerId] = useState<string | null>(null);
   const [showCustomerDetail, setShowCustomerDetail] = useState(false);
   const [customersRefreshKey, setCustomersRefreshKey] = useState(0);
-  const [customersTotal, setCustomersTotal] = useState<number | null>(null);
   // 顧客一覧のタグ絞り込み（顧客詳細のタグをタップしたときに設定）
   const [customersTagFilter, setCustomersTagFilter] = useState<string | null>(null);
   // アンケート管理: 回答一覧 / 分析 の切り替え
@@ -152,7 +152,7 @@ export default function StoreAdminPage() {
       setShowCustomerDetail(true);
     }
   }, [customerIdParam]);
-  const customersView = searchParams.get('customersView') || 'list';
+  const customersView = resolveCustomersView(searchParams.get('customersView'));
 
   // マスター/システム管理者として開いているか（店舗ごとのタブ表示制御を受けない）
   const [isUpperAdminUser, setIsUpperAdminUser] = useState(false);
@@ -646,6 +646,47 @@ export default function StoreAdminPage() {
   }), [forms, surveyForms, reservations]);
 
   // タブコンテンツ（早期リターンの前に定義）
+  // 顧客詳細（inline = 顧客管理の一覧の右の欄。false = 重ねて開く）
+  const renderCustomerDetail = (inline: boolean) => (
+    <CustomerDetail
+      key={inline ? `pane-${selectedCustomerId ?? ''}` : 'dialog'}
+      inline={inline}
+      open={inline ? true : showCustomerDetail}
+      storeId={storeId}
+      customerId={selectedCustomerId}
+      showReservationHistory={adminOptions.customer_reservation_history}
+      showLotteryHistory={adminOptions.customer_lottery_history}
+      showSurveyHistory={adminOptions.customer_survey_history}
+      chatHref={showChat ? `/${storeId}/admin?tab=chat&chatCustomer=${encodeURIComponent(selectedCustomerId ?? '')}` : undefined}
+      onTagClick={(tag) => {
+        setCustomersTagFilter(tag);
+        const params = new URLSearchParams(searchParams.toString());
+        params.set('customersView', 'list');
+        router.push(`/${storeId}/admin?tab=customers&${params.toString()}`);
+        setShowCustomerDetail(false);
+        setSelectedCustomerId(null);
+      }}
+      onClose={() => {
+        setShowCustomerDetail(false);
+        setSelectedCustomerId(null);
+      }}
+      onUpdated={() => {
+        // 顧客一覧を強制再描画して更新を反映
+        setCustomersRefreshKey((k) => k + 1);
+      }}
+      onDeleted={() => {
+        setCustomersRefreshKey((k) => k + 1);
+      }}
+      onOpenReservation={(reservation) => {
+        // 一覧に同じ予約があればそちら（最新の編集状態）を優先
+        const fromList = reservations.find(r => r.id === reservation.id);
+        setSelectedReservation((fromList || reservation) as Reservation);
+        setIsEditingReservation(false);
+        setShowReservationDetail(true);
+      }}
+    />
+  );
+
   const renderTabContent = useMemo(() => {
     switch (activeTab) {
       case 'dashboard': {
@@ -1201,68 +1242,42 @@ export default function StoreAdminPage() {
           </div>
         );
 
-      case 'customers': {
-        const openCustomer = (customerId: string) => {
-          setSelectedCustomerId(customerId);
-          setShowCustomerDetail(true);
-        };
-        const customersTabs = (
-          <Tabs value={customersView} onValueChange={(v) => {
-            const params = new URLSearchParams(searchParams.toString());
-            params.set('customersView', v);
-            router.push(`/${storeId}/admin?tab=customers&${params.toString()}`);
-          }} className="space-y-3 md:space-y-6">
-            <StoreAdminGuide tab="customers" />
-            {/* 切替 + 件数を 1 行に（スマホ: 高さ 44px） */}
-            <div className="flex items-center justify-between gap-3">
-              <TabsList className="h-11 md:h-10 flex-1 md:flex-none grid grid-cols-2 md:inline-flex">
-                <TabsTrigger value="list" className="min-h-9">
-                  <Users className="mr-2 h-4 w-4" />
-                  一覧
-                </TabsTrigger>
-                <TabsTrigger value="analytics" className="min-h-9">
-                  <Calendar className="mr-2 h-4 w-4" />
-                  分析
-                </TabsTrigger>
-              </TabsList>
-              {customersView === 'list' && customersTotal !== null && (
-                <p className="text-sm text-muted-foreground tabular-nums shrink-0 md:hidden">{customersTotal} 件</p>
-              )}
-            </div>
-
-            <TabsContent value="list" className="mt-0 md:mt-2">
-              <CustomerList
-                key={customersRefreshKey}
-                storeId={storeId}
-                onCustomerClick={(customer) => openCustomer(customer.id)}
-                onTotalChange={setCustomersTotal}
-                tagFilter={customersTagFilter}
-                onTagFilterChange={setCustomersTagFilter}
-              />
-            </TabsContent>
-
-            <TabsContent value="analytics" className="mt-0 md:mt-2">
-              <CustomerAnalytics storeId={storeId} onCustomerClick={openCustomer} showSurvey={adminOptions.customer_survey_history} />
-            </TabsContent>
-          </Tabs>
-        );
+      case 'customers':
         return (
           <>
-            {/* スマホ: 外側の Card なし・左右 16px */}
-            <div className="md:hidden px-4 pt-3 pb-4">{customersTabs}</div>
-            {/* PC: 従来の Card */}
-            <div className="hidden md:block space-y-5 p-4 lg:p-6">
-              <Card className="shadow-sm">
-                <CardHeader className="pb-4">
-                  <CardTitle className="text-base">顧客管理</CardTitle>
-                  <CardDescription>顧客情報の確認・管理を行います</CardDescription>
-                </CardHeader>
-                <CardContent>{customersTabs}</CardContent>
-              </Card>
+            <div className="px-4 pt-3 lg:px-6 lg:pt-5">
+              <StoreAdminGuide tab="customers" />
             </div>
+            <CustomersTab
+              storeId={storeId}
+              view={customersView}
+              onViewChange={(v) => {
+                const params = new URLSearchParams(searchParams.toString());
+                params.set('customersView', v);
+                router.push(`/${storeId}/admin?tab=customers&${params.toString()}`);
+              }}
+              onSelect={(customerId, inline) => {
+                setSelectedCustomerId(customerId);
+                setShowCustomerDetail(!inline);
+              }}
+              paneCustomerId={showCustomerDetail ? null : selectedCustomerId}
+              renderPane={() => renderCustomerDetail(true)}
+              tagFilter={customersTagFilter}
+              onTagFilterChange={setCustomersTagFilter}
+              reloadSignal={customersRefreshKey}
+              analytics={
+                <CustomerAnalytics
+                  storeId={storeId}
+                  onCustomerClick={(customerId: string) => {
+                    setSelectedCustomerId(customerId);
+                    setShowCustomerDetail(true);
+                  }}
+                  showSurvey={adminOptions.customer_survey_history}
+                />
+              }
+            />
           </>
         );
-      }
 
       case 'lotteries':
         return (
@@ -1446,7 +1461,7 @@ export default function StoreAdminPage() {
       default:
         return null;
     }
-  }, [activeTab, stats, filteredForms, reservations, surveyForms, storeId, store, user, formSearchQuery, reservationSearchQuery, debouncedReservationSearch, surveyResponseSearchQuery, debouncedSurveyResponseSearch, dashboardReservationSearch, debouncedDashboardReservationSearch, reservationView, router, searchParams, copyToClipboard, getFormName, selectedSurveyFormId, surveyResponses, surveyView, customersView, customersRefreshKey, customersTotal, customersTagFilter, lotteryForms, lotteryTodayCount, adminOptions, wallStats, wallTabVisible, navIds, chatState, showReservationDetail, forms, selectedReservation, isEditingReservation, customersTabVisible]);
+  }, [activeTab, stats, filteredForms, reservations, surveyForms, storeId, store, user, formSearchQuery, reservationSearchQuery, debouncedReservationSearch, surveyResponseSearchQuery, debouncedSurveyResponseSearch, dashboardReservationSearch, debouncedDashboardReservationSearch, reservationView, router, searchParams, copyToClipboard, getFormName, selectedSurveyFormId, surveyResponses, surveyView, customersView, customersRefreshKey, customersTagFilter, selectedCustomerId, showCustomerDetail, showChat, lotteryForms, lotteryTodayCount, adminOptions, wallStats, wallTabVisible, navIds, chatState, showReservationDetail, forms, selectedReservation, isEditingReservation, customersTabVisible]);
 
   // 認証チェック中
   if (checkingAuth) {
@@ -1705,42 +1720,8 @@ export default function StoreAdminPage() {
         </DialogContent>
       </Dialog>
 
-      {/* 顧客詳細モーダル */}
-      <CustomerDetail
-        storeId={storeId}
-        customerId={selectedCustomerId}
-        open={showCustomerDetail}
-        showReservationHistory={adminOptions.customer_reservation_history}
-        showLotteryHistory={adminOptions.customer_lottery_history}
-        showSurveyHistory={adminOptions.customer_survey_history}
-        chatHref={showChat ? `/${storeId}/admin?tab=chat&chatCustomer=${encodeURIComponent(selectedCustomerId ?? '')}` : undefined}
-        onTagClick={(tag) => {
-          setCustomersTagFilter(tag);
-          const params = new URLSearchParams(searchParams.toString());
-          params.set('customersView', 'list');
-          router.push(`/${storeId}/admin?tab=customers&${params.toString()}`);
-          setShowCustomerDetail(false);
-          setSelectedCustomerId(null);
-        }}
-        onClose={() => {
-          setShowCustomerDetail(false);
-          setSelectedCustomerId(null);
-        }}
-        onUpdated={() => {
-          // 顧客一覧を強制再描画して更新を反映
-          setCustomersRefreshKey((k) => k + 1);
-        }}
-        onDeleted={() => {
-          setCustomersRefreshKey((k) => k + 1);
-        }}
-        onOpenReservation={(reservation) => {
-          // 一覧に同じ予約があればそちら（最新の編集状態）を優先
-          const fromList = reservations.find(r => r.id === reservation.id);
-          setSelectedReservation((fromList || reservation) as Reservation);
-          setIsEditingReservation(false);
-          setShowReservationDetail(true);
-        }}
-      />
+      {/* 顧客詳細（重ねて開くとき。広い画面の顧客管理では、一覧の右の欄に同じものを出す） */}
+      {renderCustomerDetail(false)}
     </StoreAdminLayout>
   );
 }

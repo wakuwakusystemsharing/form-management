@@ -2,19 +2,18 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { Customer, CustomerSegment } from '@/types/form';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { Badge } from '@/components/ui/badge';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { SearchBar } from '@/components/ui/search-bar';
 import { useToast } from '@/components/ui/use-toast';
 import { useDebounce } from '@/hooks/use-debounce';
 import { fetchWithAuth } from '@/lib/client-auth';
-import { UserPlus, ChevronRight, Plus, Tag, X } from 'lucide-react';
+import { UserPlus, Plus, Tag, X, AlertTriangle } from 'lucide-react';
 import { summarizeTags } from '@/lib/customer-chart';
 import { readShowFriends, writeShowFriends } from '@/lib/customer-list-prefs';
+import { hasCustomerCaution, lastVisitLabel, segmentBadgeClass } from '@/lib/customer-list-view';
+import { jstToday } from '@/lib/reservation-calendar';
 import CustomerForm, { CustomerFormData } from '@/components/CustomerForm';
 import MobileSheet from '@/components/customers/MobileSheet';
 import { ChipFilter } from '@/components/customers/ChipTabs';
@@ -28,6 +27,12 @@ interface CustomerListProps {
   /** タグで絞り込み（親が制御する場合。顧客詳細のタグをタップしたときに親から渡す） */
   tagFilter?: string | null;
   onTagFilterChange?: (tag: string | null) => void;
+  /** いま右の欄に出している顧客（行に印を付ける） */
+  selectedId?: string | null;
+  /** 数字が変わるたびに、いまの絞り込みのまま読み込み直す（顧客を更新・削除したあと） */
+  reloadSignal?: number;
+  /** 数字が変わるたびに「顧客を追加」を開く（ページの見出しのボタンから） */
+  createSignal?: number;
 }
 
 const PAGE_SIZE = 50;
@@ -78,11 +83,9 @@ export function getSegmentLabel(segment: CustomerSegment): string {
   }
 }
 
-const dateFmt = new Intl.DateTimeFormat('ja-JP', { month: 'numeric', day: 'numeric' });
-const dateFullFmt = new Intl.DateTimeFormat('ja-JP');
 const yenFmt = new Intl.NumberFormat('ja-JP', { style: 'currency', currency: 'JPY', maximumFractionDigits: 0 });
 
-export default function CustomerList({ storeId, onCustomerClick, onTotalChange, tagFilter: tagFilterProp, onTagFilterChange }: CustomerListProps) {
+export default function CustomerList({ storeId, onCustomerClick, onTotalChange, tagFilter: tagFilterProp, onTagFilterChange, selectedId = null, reloadSignal = 0, createSignal = 0 }: CustomerListProps) {
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -169,7 +172,16 @@ export default function CustomerList({ storeId, onCustomerClick, onTotalChange, 
 
   useEffect(() => {
     fetchCustomers();
-  }, [fetchCustomers]);
+    // reloadSignal が変わったときも、いまの絞り込みのまま読み込み直す
+  }, [fetchCustomers, reloadSignal]);
+
+  // ページの見出しの「顧客を追加」（最初の表示では開かない）
+  const createSeen = useRef(createSignal);
+  useEffect(() => {
+    if (createSignal === createSeen.current) return;
+    createSeen.current = createSignal;
+    setShowCreateDialog(true);
+  }, [createSignal]);
 
   const loadMore = async () => {
     setLoadingMore(true);
@@ -207,6 +219,7 @@ export default function CustomerList({ storeId, onCustomerClick, onTotalChange, 
     }
   };
 
+  const today = jstToday();
   const hasMore = customers.length < total;
   const isFiltered = !!debouncedSearch || segmentFilter !== 'all' || !!tagFilter;
 
@@ -216,7 +229,7 @@ export default function CustomerList({ storeId, onCustomerClick, onTotalChange, 
     return (
       <span className={`inline-flex flex-wrap items-center gap-1 ${className}`} aria-label="タグ">
         {shown.map((t) => (
-          <span key={t} className="inline-flex items-center rounded-full border bg-muted/40 px-1.5 text-[11px] leading-5 text-muted-foreground max-w-[9rem] truncate">{t}</span>
+          <span key={t} className="inline-flex max-w-[9rem] items-center truncate rounded-full bg-muted px-2 text-[11px] leading-5 text-muted-foreground">{t}</span>
         ))}
         {rest > 0 && <span className="text-[11px] leading-5 text-muted-foreground">+{rest}</span>}
       </span>
@@ -228,7 +241,7 @@ export default function CustomerList({ storeId, onCustomerClick, onTotalChange, 
       {loading ? (
         <ListSkeleton rows={5} />
       ) : customers.length === 0 ? (
-        <div className="text-center py-10 px-4">
+        <div className="rounded-2xl bg-card px-4 py-10 text-center">
           <p className="text-muted-foreground">{isFiltered ? '条件に合う顧客が見つかりませんでした' : 'まだ顧客が登録されていません'}</p>
           <p className="mt-1 text-xs text-muted-foreground">
             {isFiltered ? '検索語や絞り込みを変えてみてください' : 'LINE 予約が入ると自動で登録されます。手動で追加することもできます'}
@@ -246,93 +259,63 @@ export default function CustomerList({ storeId, onCustomerClick, onTotalChange, 
         </div>
       ) : (
         <>
-          {/* スマホ: カード一覧（テーブルは横幅に収まらないため） */}
-          <ul className="space-y-2 md:hidden" aria-label="顧客一覧">
+          {/* 1 人 1 行（スマホ・パソコン共通） */}
+          <ul className="divide-y overflow-hidden rounded-2xl bg-card" aria-label="顧客一覧" data-slot="customer-rows">
             {customers.map((customer) => {
               const segment = determineSegmentForList(customer);
+              const selected = selectedId === customer.id;
               return (
                 <li key={customer.id}>
                   <button
                     type="button"
-                    data-slot="list-item"
+                    data-slot="customer-row"
+                    data-selected={selected ? 'true' : undefined}
+                    aria-current={selected ? 'true' : undefined}
                     onClick={() => onCustomerClick?.(customer)}
-                    className="w-full min-h-[4.25rem] text-left border rounded-lg bg-card px-3 py-2.5 flex items-center gap-3 active:bg-muted/60 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className={`dash-row grid w-full min-h-[4.25rem] grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 px-3 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:px-4 ${
+                      selected ? 'bg-primary/10 shadow-[inset_3px_0_0_hsl(var(--primary))]' : 'hover:bg-muted/50 active:bg-muted/60'
+                    }`}
                   >
-                    <Avatar className="h-11 w-11 shrink-0">
+                    <Avatar className="h-10 w-10 shrink-0">
                       {customer.line_picture_url && <AvatarImage src={customer.line_picture_url} alt="" />}
                       <AvatarFallback>{customer.name.charAt(0)}</AvatarFallback>
                     </Avatar>
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2">
-                        <p className="text-base font-medium truncate flex-1">{customer.name}</p>
+                    <span className="min-w-0">
+                      <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                        <span className="max-w-full truncate text-[15px] font-semibold">{customer.name}</span>
                         {customer.line_friend_only ? (
-                          <Badge variant="outline" className="shrink-0 text-[11px] px-1.5 py-0 border-[#06C755]/40 text-[#06A94A]">LINE 友だち（予約なし）</Badge>
+                          <span className="shrink-0 rounded-full bg-[#06C755]/10 px-2 text-[11px] font-semibold leading-5 text-[#06A94A]">LINE 友だち（予約なし）</span>
                         ) : (
-                        <Badge variant={getSegmentBadgeVariant(segment)} className="shrink-0 text-[11px] px-1.5 py-0">
-                          {getSegmentLabel(segment)}
-                        </Badge>
+                          <span className={`shrink-0 rounded-full px-2 text-[11px] font-semibold leading-5 ${segmentBadgeClass(segment)}`}>{getSegmentLabel(segment)}</span>
                         )}
-                      </div>
-                      <p className="text-sm text-muted-foreground truncate">{customer.phone || '電話番号なし'}</p>
-                      {renderTags(customer, 'mt-0.5')}
-                      <p className="mt-0.5 text-[13px] text-muted-foreground tabular-nums truncate">
-                        来店 <span className="text-foreground">{customer.total_visits}回</span>
-                        <span className="mx-1.5 opacity-50">・</span>
-                        <span className="text-foreground">{yenFmt.format(customer.total_spent)}</span>
-                        <span className="mx-1.5 opacity-50">・</span>
-                        最終 <span className="text-foreground">{customer.last_visit_date ? dateFmt.format(new Date(customer.last_visit_date)) : '-'}</span>
-                      </p>
-                    </div>
-                    <ChevronRight className="h-5 w-5 shrink-0 text-muted-foreground/60" aria-hidden="true" />
+                        {hasCustomerCaution(customer) && (
+                          <span className="inline-flex shrink-0 items-center gap-0.5 text-[11px] font-semibold text-red-700" data-slot="customer-caution-mark" title="アレルギー・既往歴の登録があります（内容は顧客詳細で確認）">
+                            <AlertTriangle className="h-3 w-3" aria-hidden="true" />
+                            注意あり
+                          </span>
+                        )}
+                      </span>
+                      <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
+                        <span className="tabular-nums">{customer.phone || '電話番号なし'}</span>
+                        {renderTags(customer)}
+                      </span>
+                    </span>
+                    <span className="shrink-0 text-right text-xs tabular-nums text-muted-foreground">
+                      <span className="block text-[13px] font-semibold text-foreground">
+                        {customer.total_visits} 回<span className="hidden sm:inline">・{yenFmt.format(customer.total_spent)}</span>
+                      </span>
+                      <span className="block sm:hidden">{yenFmt.format(customer.total_spent)}</span>
+                      <span className="block">{lastVisitLabel(customer.last_visit_date, today)}</span>
+                    </span>
                   </button>
                 </li>
               );
             })}
           </ul>
 
-          {/* PC: テーブル */}
-          <div className="rounded-md border hidden md:block">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead className="w-[50px]"></TableHead>
-                  <TableHead>顧客名</TableHead>
-                  <TableHead>電話番号</TableHead>
-                  <TableHead>タグ</TableHead>
-                  <TableHead>セグメント</TableHead>
-                  <TableHead className="text-right">来店回数</TableHead>
-                  <TableHead className="text-right">総利用金額</TableHead>
-                  <TableHead>最終来店日</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {customers.map((customer) => {
-                  const segment = determineSegmentForList(customer);
-                  return (
-                    <TableRow key={customer.id} className="cursor-pointer hover:bg-[rgb(244,144,49)]/10" onClick={() => onCustomerClick?.(customer)}>
-                      <TableCell>
-                        <Avatar className="h-8 w-8">
-                          {customer.line_picture_url && <AvatarImage src={customer.line_picture_url} alt="" />}
-                          <AvatarFallback>{customer.name.charAt(0)}</AvatarFallback>
-                        </Avatar>
-                      </TableCell>
-                      <TableCell className="font-medium">{customer.name}</TableCell>
-                      <TableCell>{customer.phone || '-'}</TableCell>
-                      <TableCell>{renderTags(customer) ?? <span className="text-muted-foreground">-</span>}</TableCell>
-                      <TableCell>{customer.line_friend_only ? <Badge variant="outline" className="border-[#06C755]/40 text-[#06A94A]">LINE 友だち（予約なし）</Badge> : <Badge variant={getSegmentBadgeVariant(segment)}>{getSegmentLabel(segment)}</Badge>}</TableCell>
-                      <TableCell className="text-right tabular-nums">{customer.total_visits}回</TableCell>
-                      <TableCell className="text-right tabular-nums">{yenFmt.format(customer.total_spent)}</TableCell>
-                      <TableCell>{customer.last_visit_date ? dateFullFmt.format(new Date(customer.last_visit_date)) : '-'}</TableCell>
-                    </TableRow>
-                  );
-                })}
-              </TableBody>
-            </Table>
-          </div>
-
           {hasMore && (
             <div className="pt-3 text-center">
-              <Button variant="outline" className="w-full md:w-auto h-11 md:h-9" onClick={loadMore} disabled={loadingMore}>
+              <Button variant="outline" className="h-11 w-full rounded-full bg-card md:h-9 md:w-auto" onClick={loadMore} disabled={loadingMore}>
                 {loadingMore ? '読み込み中…' : `さらに読み込む（残り ${total - customers.length} 件）`}
               </Button>
             </div>
@@ -343,17 +326,31 @@ export default function CustomerList({ storeId, onCustomerClick, onTotalChange, 
   );
 
   const filters = (
-    <div className="space-y-2 md:flex md:items-center md:gap-4 md:space-y-0">
-      <SearchBar
-        value={searchQuery}
-        onChange={setSearchQuery}
-        placeholder="顧客名、電話番号、メール、タグで検索"
-        ariaLabel="顧客を検索"
-        className="md:flex-1 [&_input]:h-12 md:[&_input]:h-10"
-      />
+    <div className="space-y-2" data-slot="customer-filters">
+      <div className="flex flex-col gap-2 md:flex-row md:items-center">
+        <SearchBar
+          value={searchQuery}
+          onChange={setSearchQuery}
+          placeholder="顧客名、電話番号、メール、タグで検索"
+          ariaLabel="顧客を検索"
+          className="md:flex-1 [&_input]:h-12 [&_input]:rounded-full [&_input]:border-0 [&_input]:bg-card md:[&_input]:h-10"
+        />
+        {/* タグで絞り込み（店舗にタグが 1 つでもあるとき） */}
+        {(storeTags.length > 0 || tagFilter) && (
+          <Select value={tagFilter || '__all__'} onValueChange={(v) => setTagFilter(v === '__all__' ? null : v)}>
+            <SelectTrigger className="h-11 w-full rounded-full border-0 bg-card md:h-10 md:w-[200px]" aria-label="タグで絞り込み">
+              <SelectValue placeholder="タグで絞り込み" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="__all__">タグ: すべて</SelectItem>
+              {[...new Set([...(tagFilter ? [tagFilter] : []), ...storeTags])].map((t) => <SelectItem key={t} value={t}>{t}</SelectItem>)}
+            </SelectContent>
+          </Select>
+        )}
+      </div>
       {tagFilter && (
         <div className="flex items-center gap-2 text-sm">
-          <span className="inline-flex items-center gap-1 rounded-full border bg-muted/50 pl-2.5 pr-1 py-0.5 text-xs">
+          <span className="inline-flex items-center gap-1 rounded-full bg-card py-0.5 pl-2.5 pr-1 text-xs">
             <Tag className="h-3 w-3" aria-hidden="true" />
             <span className="max-w-[12rem] truncate">{tagFilter}</span>
             <button type="button" onClick={() => setTagFilter(null)} aria-label="タグの絞り込みを解除" className="inline-flex h-6 w-6 items-center justify-center rounded-full hover:bg-muted active:bg-muted">
@@ -363,80 +360,35 @@ export default function CustomerList({ storeId, onCustomerClick, onTotalChange, 
           <span className="text-xs text-muted-foreground">のタグで絞り込み中</span>
         </div>
       )}
-      {/* スマホ: チップ列 / PC: セレクト */}
-      <ChipFilter items={SEGMENT_ITEMS} value={segmentFilter} onChange={setSegmentFilter} ariaLabel="セグメントで絞り込み" className="md:hidden -mx-4 px-4" />
-      <Select value={segmentFilter} onValueChange={(v) => setSegmentFilter(v as 'all' | CustomerSegment)}>
-        <SelectTrigger className="hidden md:flex w-[180px]" aria-label="セグメントで絞り込み">
-          <SelectValue placeholder="セグメント" />
-        </SelectTrigger>
-        <SelectContent>
-          {SEGMENT_ITEMS.map((s) => <SelectItem key={s.value} value={s.value}>{s.label}</SelectItem>)}
-        </SelectContent>
-      </Select>
-      {/* タグで絞り込み（店舗にタグが 1 つでもあるとき。スマホは検索欄の下、PC はセグメントの右） */}
-      {(storeTags.length > 0 || tagFilter) && (
-        <Select value={tagFilter || '__all__'} onValueChange={(v) => setTagFilter(v === '__all__' ? null : v)}>
-          <SelectTrigger className="w-full md:w-[200px] h-11 md:h-10" aria-label="タグで絞り込み">
-            <SelectValue placeholder="タグで絞り込み" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="__all__">タグ: すべて</SelectItem>
-            {[...new Set([...(tagFilter ? [tagFilter] : []), ...storeTags])].map((t) => <SelectItem key={t} value={t}>{t}</SelectItem>)}
-          </SelectContent>
-        </Select>
-      )}
-      {/* 予約なしの LINE 友だち（自動登録）がいるときだけ切り替えを出す */}
-      {(friendOnlyCount > 0 || showFriends) && (
-        <label className="flex items-center gap-2 text-xs text-muted-foreground md:whitespace-nowrap" data-slot="friends-toggle">
-          <input type="checkbox" className="h-4 w-4" checked={showFriends} onChange={(e) => setShowFriends(e.target.checked)} />
-          LINE 友だちのみも表示（{friendOnlyCount} 人）
-        </label>
-      )}
+      <ChipFilter items={SEGMENT_ITEMS} value={segmentFilter} onChange={setSegmentFilter} ariaLabel="セグメントで絞り込み" />
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-1 text-xs text-muted-foreground">
+        <span className="tabular-nums" data-slot="customer-total">{loading ? '読み込み中…' : `${total} 件`}</span>
+        {/* 予約なしの LINE 友だち（自動登録）がいるときだけ切り替えを出す */}
+        {(friendOnlyCount > 0 || showFriends) && (
+          <label className="flex items-center gap-2" data-slot="friends-toggle">
+            <input type="checkbox" className="h-4 w-4" checked={showFriends} onChange={(e) => setShowFriends(e.target.checked)} />
+            LINE 友だちのみも表示（{friendOnlyCount} 人）
+          </label>
+        )}
+      </div>
     </div>
   );
 
   return (
     <>
-      {/* スマホ: Card なし・画面幅いっぱい */}
-      <div className="md:hidden space-y-3">
+      <div className="space-y-3" data-slot="customer-list">
         {filters}
         {listBody}
-        {/* 固定「追加」ボタン（下部ナビ 56px + safe area の上） */}
-        <div className="fixed right-4 z-20 bottom-[calc(3.5rem+env(safe-area-inset-bottom)+0.75rem)]">
-          <Button
-            type="button"
-            data-slot="fab"
-            className="h-12 rounded-full px-5 shadow-lg text-base"
-            onClick={() => setShowCreateDialog(true)}
-            aria-label="顧客を追加"
-          >
-            <Plus className="h-5 w-5 mr-1" aria-hidden="true" />
+        {/* スマホ: 固定の「追加」ボタン（下のメニュー 56px + safe area の上）。パソコンはページの見出しのボタン */}
+        <div className="fixed right-4 z-20 bottom-[calc(3.5rem+env(safe-area-inset-bottom)+0.75rem)] md:hidden">
+          <Button type="button" data-slot="fab" className="h-12 rounded-full px-5 text-base shadow-lg" onClick={() => setShowCreateDialog(true)} aria-label="顧客を追加">
+            <Plus className="mr-1 h-5 w-5" aria-hidden="true" />
             追加
           </Button>
         </div>
-        {/* 固定ボタンに最後のカードが隠れないよう余白 */}
-        <div className="h-16" aria-hidden="true" />
+        {/* 固定ボタンに最後の行が隠れないよう余白 */}
+        <div className="h-16 md:hidden" aria-hidden="true" />
       </div>
-
-      {/* PC: 従来の Card */}
-      <Card className="hidden md:block">
-        <CardHeader>
-          <div className="flex items-center justify-between">
-            <div>
-              <CardTitle>顧客一覧</CardTitle>
-              <CardDescription>{total}件の顧客が登録されています</CardDescription>
-            </div>
-            <Button onClick={() => setShowCreateDialog(true)} size="sm">
-              <UserPlus className="mr-2 h-4 w-4" aria-hidden="true" />
-              顧客を追加
-            </Button>
-          </div>
-        </CardHeader>
-        <CardContent>
-          <div className="mb-6">{filters}</div>
-          {listBody}
-        </CardContent>
-      </Card>
 
       {/* 顧客作成（スマホは全画面シート） */}
       <MobileSheet

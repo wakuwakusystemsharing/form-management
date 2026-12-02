@@ -29,7 +29,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { Phone, Mail, Pencil, Trash2, MoreHorizontal, ChevronRight, Cake, User, MapPin, AlertTriangle, StickyNote, Tag, MessageCircle, Check } from 'lucide-react';
+import { Phone, Mail, Pencil, Trash2, MoreHorizontal, ChevronRight, Cake, User, MapPin, AlertTriangle, StickyNote, Tag, MessageCircle, Check, X } from 'lucide-react';
 import { Textarea } from '@/components/ui/textarea';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -38,7 +38,8 @@ import CustomerForm, { CustomerFormData, customerToFormData } from '@/components
 import MobileSheet from '@/components/customers/MobileSheet';
 import { ChipTabsList } from '@/components/customers/ChipTabs';
 import { StatGrid, StatTile } from '@/components/customers/StatTile';
-import { determineSegmentForList, getSegmentBadgeVariant, getSegmentLabel } from '@/components/CustomerList';
+import { determineSegmentForList, getSegmentLabel } from '@/components/CustomerList';
+import { segmentBadgeClass } from '@/lib/customer-list-view';
 
 import type { LotteryEntryEffectiveStatus, LotteryEntryView } from '@/types/lottery';
 import { FOLLOW_MESSAGE_SKIP_REASON_LABELS, FOLLOW_MESSAGE_STATUS_LABELS, REMINDER_LOG_STATUS_LABELS, type FollowMessageSummary, type ReminderLogSummary, type ReminderPlanSummary } from '@/types/follow-message';
@@ -69,6 +70,11 @@ interface CustomerDetailProps {
   onTagClick?: (tag: string) => void;
   /** 最初に開く履歴タブ（'reservations' | 'surveys' | 'visits' | 'lotteries' | 'line'。表示できないタブは無視） */
   initialTab?: string;
+  /**
+   * 重ねて開かずに、その場に描く（顧客管理の一覧の右の欄）。幅が狭い欄なので、来店履歴は表ではなくカードで出す。
+   * 既定 false = 今までどおり（スマホは全画面・パソコンはダイアログ）
+   */
+  inline?: boolean;
 }
 
 interface CustomerDetailData {
@@ -188,7 +194,7 @@ function visitMenus(visit: CustomerVisit): string {
   return (visit.treatment_menus as Array<{ name?: string; menu_name?: string }>).map((m) => m.menu_name || m.name || '').filter(Boolean).join(', ') || '-';
 }
 
-export default function CustomerDetail({ storeId, customerId, open, onClose, onUpdated, onDeleted, onOpenReservation, showReservationHistory = true, showLotteryHistory = true, showSurveyHistory = true, onTagClick, initialTab, chatHref }: CustomerDetailProps) {
+export default function CustomerDetail({ storeId, customerId, open, onClose, onUpdated, onDeleted, onOpenReservation, showReservationHistory = true, showLotteryHistory = true, showSurveyHistory = true, onTagClick, initialTab, chatHref, inline = false }: CustomerDetailProps) {
   const [data, setData] = useState<CustomerDetailData | null>(null);
   const [lotteryEntries, setLotteryEntries] = useState<LotteryEntryView[]>([]);
   // アンケートの回答（取得した顧客の LINE ユーザー ID と一緒に持ち、別の顧客の分を一瞬でも見せない）
@@ -480,24 +486,17 @@ export default function CustomerDetail({ storeId, customerId, open, onClose, onU
     </div>
   ) : null;
 
-  return (
-    <MobileSheet
-      open={open}
-      onOpenChange={(o) => { if (!o) onClose(); }}
-      title={isEditing ? '顧客を編集' : '顧客詳細'}
-      description={isEditing ? '顧客情報を編集しています' : '顧客情報、予約履歴、来店履歴を確認できます'}
-      leftLabel={isEditing ? 'キャンセル' : '戻る'}
-      onLeftClick={isEditing ? () => setIsEditing(false) : undefined}
-      headerRight={headerRight}
-      footer={footer}
-    >
+  const title = isEditing ? '顧客を編集' : '顧客詳細';
+
+  const body = (
+    <>
       {loading || !customer ? (
         <div className="text-center py-10">
           <div data-slot="loading" className="inline-block h-8 w-8 animate-spin rounded-full border-4 border-solid border-current border-r-transparent"></div>
           <p className="mt-2 text-sm text-muted-foreground">読み込み中…</p>
         </div>
       ) : isEditing ? (
-        <div className="p-4 md:p-6">
+        <div className={inline ? 'p-4' : 'p-4 md:p-6'}>
           <CustomerForm
             formId="customer-edit-form"
             initialData={customerToFormData(customer)}
@@ -512,18 +511,18 @@ export default function CustomerDetail({ storeId, customerId, open, onClose, onU
           />
         </div>
       ) : (
-        <div className="divide-y md:divide-y-0 md:space-y-4 md:p-6">
+        <div className={inline ? 'space-y-3 p-4' : 'divide-y md:divide-y-0 md:space-y-4 md:p-6'}>
           {/* 基本情報 */}
-          <section className="px-4 py-4 md:rounded-lg md:border md:bg-card" aria-label="基本情報">
+          <section className={inline ? 'pb-1' : 'px-4 py-4 md:rounded-2xl md:bg-card md:ring-1 md:ring-black/[0.06]'} aria-label="基本情報">
             <div className="flex items-start gap-3">
-              <Avatar className="h-14 w-14 shrink-0 md:h-20 md:w-20">
+              <Avatar className={inline ? 'h-14 w-14 shrink-0' : 'h-14 w-14 shrink-0 md:h-20 md:w-20'}>
                 {customer.line_picture_url && <AvatarImage src={customer.line_picture_url} alt="" />}
                 <AvatarFallback className="text-xl md:text-2xl">{customer.name.charAt(0)}</AvatarFallback>
               </Avatar>
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2">
                   <h3 className="text-lg font-semibold truncate">{customer.name}</h3>
-                  {segment && <Badge variant={getSegmentBadgeVariant(segment)} className="shrink-0">{getSegmentLabel(segment)}</Badge>}
+                  {segment && <span className={`shrink-0 rounded-full px-2 text-[11px] font-semibold leading-5 ${segmentBadgeClass(segment)}`}>{getSegmentLabel(segment)}</span>}
                 </div>
                 {customer.name_kana && <p className="text-sm text-muted-foreground truncate">{customer.name_kana}</p>}
                 <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1.5 text-sm">
@@ -593,7 +592,7 @@ export default function CustomerDetail({ storeId, customerId, open, onClose, onU
           {/* 安全のための情報（登録があるときだけ） */}
           {hasCaution && (
             <section className="px-4 py-3 md:px-0 md:py-0" aria-label="注意事項">
-              <div className="rounded-lg border border-red-200 bg-red-50 text-red-950 px-3 py-2.5 space-y-2" data-slot="caution">
+              <div className="rounded-xl border border-red-200 bg-red-50 text-red-950 px-3 py-2.5 space-y-2" data-slot="caution">
                 {customer.allergies && (
                   <div className="flex gap-2">
                     <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0 text-red-600" aria-hidden="true" />
@@ -619,7 +618,7 @@ export default function CustomerDetail({ storeId, customerId, open, onClose, onU
           {/* 前回の申し送り（未確認の最新 1 件） */}
           {pendingNote && (
             <section className="px-4 py-3 md:px-0 md:py-0" aria-label="前回の申し送り">
-              <div className="rounded-lg border border-amber-300 bg-amber-50 text-amber-950 px-3 py-2.5" data-slot="handoff">
+              <div className="rounded-xl border border-amber-300 bg-amber-50 text-amber-950 px-3 py-2.5" data-slot="handoff">
                 <p className="flex items-center gap-1.5 text-xs font-semibold">
                   <StickyNote className="h-4 w-4 shrink-0 text-amber-600" aria-hidden="true" />
                   前回の申し送り
@@ -639,7 +638,7 @@ export default function CustomerDetail({ storeId, customerId, open, onClose, onU
           {/* 統計（2×2）: 予約管理が非表示の店舗では出さない */}
           {showReservationHistory && (
           <section className="px-4 py-3 md:px-0 md:py-0" aria-label="統計情報">
-            <StatGrid cols={4}>
+            <StatGrid cols={4} className={inline ? 'md:grid-cols-2' : undefined}>
               <StatTile label="来店回数" value={`${customer.total_visits}回`} />
               <StatTile label="総利用金額" value={currencyFormatter.format(customer.total_spent)} />
               <StatTile label="初回来店日" value={formatDateShort(customer.first_visit_date)} size="md" />
@@ -650,7 +649,7 @@ export default function CustomerDetail({ storeId, customerId, open, onClose, onU
 
           {/* メモ */}
           {customer.notes && (
-            <section className="px-4 py-4 md:rounded-lg md:border md:bg-card" aria-label="メモ">
+            <section className={inline ? 'rounded-xl bg-muted/60 px-3 py-2.5' : 'px-4 py-4 md:rounded-2xl md:bg-card md:ring-1 md:ring-black/[0.06]'} aria-label="メモ">
               <h4 className="text-xs text-muted-foreground mb-1">メモ</h4>
               <p className="whitespace-pre-wrap text-sm">{customer.notes}</p>
             </section>
@@ -661,7 +660,8 @@ export default function CustomerDetail({ storeId, customerId, open, onClose, onU
             <Tabs value={tab} onValueChange={setTab} className="w-full">
               <div className="px-4 md:px-0">
                 <ChipTabsList
-                  desktopGrid
+                  desktopGrid={!inline}
+                  className={inline ? '[&>button]:px-2.5 [&>button]:text-[13px]' : undefined}
                   items={[
                     ...(showReservationHistory ? [{ value: 'reservations', label: '予約', count: reservations.length }] : []),
                     ...(showSurveyHistory ? [{ value: 'surveys', label: 'アンケート', count: surveyResponses.length }] : []),
@@ -762,7 +762,7 @@ export default function CustomerDetail({ storeId, customerId, open, onClose, onU
                 ) : (
                   <>
                     {/* スマホ: カード */}
-                    <ul className="space-y-2 md:hidden">
+                    <ul className={inline ? 'space-y-2' : 'space-y-2 md:hidden'}>
                       {visits.slice(0, 10).map((visit) => (
                         <li key={visit.id} data-slot="list-item" className="rounded-lg border bg-card px-3 py-2.5">
                           <div className="flex items-center justify-between gap-3">
@@ -775,7 +775,7 @@ export default function CustomerDetail({ storeId, customerId, open, onClose, onU
                       ))}
                     </ul>
                     {/* PC: テーブル */}
-                    <div className="hidden md:block rounded-md border">
+                    <div className={inline ? 'hidden' : 'hidden md:block rounded-md border'}>
                       <Table>
                         <TableHeader>
                           <TableRow>
@@ -892,7 +892,10 @@ export default function CustomerDetail({ storeId, customerId, open, onClose, onU
           <div className="h-4 md:hidden" aria-hidden="true" />
         </div>
       )}
+    </>
+  );
 
+  const deleteDialog = (
       <AlertDialog open={showDeleteConfirm} onOpenChange={setShowDeleteConfirm}>
         <AlertDialogContent className="max-w-[calc(100%-2rem)] sm:max-w-md rounded-lg">
           <AlertDialogHeader>
@@ -915,6 +918,45 @@ export default function CustomerDetail({ storeId, customerId, open, onClose, onU
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+  );
+
+  // 一覧の右の欄: 重ねずにその場に描く（見出し・本文・保存のボタン）
+  if (inline) {
+    return (
+      <div className="flex min-h-full flex-col" data-slot="customer-detail-inline">
+        <div className="sticky top-0 z-10 flex min-h-12 items-center gap-1 border-b bg-card/95 px-4 backdrop-blur">
+          <h2 className="min-w-0 flex-1 truncate text-[15px] font-semibold">{title}</h2>
+          {!isEditing && !loading && customer && (
+            <Button type="button" variant="outline" size="sm" className="h-8 rounded-full" onClick={() => setIsEditing(true)}>
+              <Pencil className="mr-1 h-3.5 w-3.5" aria-hidden="true" />
+              編集
+            </Button>
+          )}
+          {headerRight}
+          <Button type="button" variant="ghost" size="icon" className="h-9 w-9" aria-label="顧客詳細を閉じる" onClick={onClose}>
+            <X className="h-4 w-4" aria-hidden="true" />
+          </Button>
+        </div>
+        <div className="flex-1">{body}</div>
+        {footer && <div className="sticky bottom-0 z-10 border-t bg-card/95 px-4 py-3 backdrop-blur [&>div]:justify-end">{footer}</div>}
+        {deleteDialog}
+      </div>
+    );
+  }
+
+  return (
+    <MobileSheet
+      open={open}
+      onOpenChange={(o) => { if (!o) onClose(); }}
+      title={title}
+      description={isEditing ? '顧客情報を編集しています' : '顧客情報、予約履歴、来店履歴を確認できます'}
+      leftLabel={isEditing ? 'キャンセル' : '戻る'}
+      onLeftClick={isEditing ? () => setIsEditing(false) : undefined}
+      headerRight={headerRight}
+      footer={footer}
+    >
+      {body}
+      {deleteDialog}
     </MobileSheet>
   );
 }
