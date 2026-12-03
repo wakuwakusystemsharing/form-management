@@ -117,7 +117,7 @@ export default function SurveysTab(props: SurveysTabProps) {
   return (
     <div ref={rootRef} className="w-full p-4 lg:p-6" data-slot="surveys-tab">
       <header className="mb-4">
-        <h1 className="text-[22px] font-bold leading-snug">アンケート管理</h1>
+        <h1 className="admin-page-title text-[22px] font-bold leading-snug">アンケート管理</h1>
         <p className="text-[13px] text-muted-foreground">お客様から届いたアンケートの回答を確認します</p>
       </header>
 

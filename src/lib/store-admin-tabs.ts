@@ -18,7 +18,7 @@ export const STORE_ADMIN_TABS: { id: StoreAdminTabId; label: string; description
   { id: 'lotteries', label: '抽選管理', description: '抽選フォームと抽選履歴・引換' },
   { id: 'walls', label: '寄せ書き', description: '匿名の寄せ書きウォールの確認・公開設定' },
   { id: 'broadcasts', label: '配信', description: '公式 LINE の友だちへのセグメント配信（タグ・メニューなどで絞り込み）' },
-  { id: 'settings', label: '設定', description: '店舗情報の確認・表示設定' },
+  { id: 'settings', label: '設定', description: '店舗情報の確認' },
 ];
 
 export function isStoreAdminTabId(value: unknown): value is StoreAdminTabId {
