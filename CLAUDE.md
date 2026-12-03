@@ -403,14 +403,13 @@ EMAIL_FROM_ADDRESS=                     # 例: 予約通知 <noreply@send.your-d
 - `/terms` - 利用規約
 - `src/app/(public)/layout.tsx` - 公開ページ共通レイアウト（ヘッダー・フッター）
 
-**店舗管理画面の表示スタイル（標準 / Material 3 Expressive 風）:**
-- `src/lib/ui-style.ts` - 設定値 `'auto' | 'standard' | 'm3e'` を localStorage（`store_admin_ui_style`）に保存し、`<html data-ui="m3e">` 属性で適用。`auto` はスマホ・タブレット幅（1023px 以下）のみ M3E
-- `src/app/layout.tsx` のインラインスクリプト（`UI_STYLE_INIT_SCRIPT`）が初回描画前に属性を付与（`/{storeId}/admin` のみ）。`StoreAdminLayout` がリサイズ・設定変更に追従し、離脱時に解除
-- `UiStyleSettings.tsx` - 設定タブの「表示設定」カード（端末ごとの設定。DB には保存しない）
-- 見た目は `src/app/globals.css` 末尾の `html[data-ui="m3e"]` ブロックのみで実現。shadcn コンポーネントに付けた `data-slot` 属性（button / card / input / select-trigger / textarea / badge / dialog-content / tabs-list / tabs-trigger / list-item / status-chip / loading / mobile-nav 等）をセレクタに使う。DOM・ロジックは変更しない
-- ダイナミックカラー: `applyM3Palette(store.theme_color)` が店舗テーマカラーから M3 カラーロール（`--md-*`）を HSL 近似で生成し `<html>` のインラインスタイルに設定（無彩色・未設定時は既定のオレンジパレット）
-- ローディング表示（`data-slot="loading"`）は M3E では回転させず、円がゆっくり脈打つだけ（回転は意味が分かりにくいという店舗からの要望）。`data-slot="loading"` はスピナー要素自体に付ける（文言を含む親には付けない）
+**店舗管理者ページだけの決まり（前の「表示スタイル（標準 / Material 3 Expressive 風）」は無くした）:**
+- **色・形は 1 つ**（パソコン・スマホとも `.store-admin-bg` の色 = 灰色の背景・オレンジ）。前はスマホ・タブレット幅だけ `<html data-ui="m3e">` で色と形を変えていた（端末ごとの切り替え = 設定タブの「表示設定」、店舗テーマカラーから作る色）。**どちらも無くした**（`UiStyleSettings.tsx` / `applyM3Palette` / localStorage `store_admin_ui_style` は無い。古い保存値は開いたときに消す）
+- `src/lib/ui-style.ts`: `applyStoreAdminUi()` / `clearStoreAdminUi()` が `<html data-ui="store-admin">` を付け外しする（`StoreAdminLayout`）。`src/app/layout.tsx` のインラインスクリプト（`UI_STYLE_INIT_SCRIPT`）が初回の描画の前にも付ける（`/{storeId}/admin` だけ = `isStoreAdminPath`。**判定を変えたら両方**）。ダイアログは body の直下に描かれるので、ページの中の要素ではなく `<html>` の目印で狙う
+- **主なボタンは黒、オレンジは印だけ**（いまの場所・次の予約・未読など）: shadcn の `Button` の `variant="default"` と `data-slot="fab"` は、**ボタンの中だけ `--primary` を黒に差し替える**（`globals.css`。パソコンでも同じ）。色そのものを上書きしていないので、`bg-red-600` のように色を直に指定しているボタンは今までどおりその色になる。作り替えたタブの `bg-foreground` のボタンと同じ見た目
+- `globals.css` の「店舗管理者ページだけの決まり」のブロックが残しているもの: **スマホ（639px 以下）のダイアログは全画面**（`data-slot="dialog-content"`。`MobileSheet` は余白を打ち消す）/ スマホ・タブレット（1023px 以下）のボタン・入力欄の高さ（44px。`data-size="sm"` のボタンは 40px）/ **ローディング（`data-slot="loading"`）は回転させず、円がゆっくり脈打つだけ**（回転は意味が分かりにくいという店舗からの要望。パソコンでも同じ。`data-slot="loading"` はスピナー要素自体に付ける）/ 画面の見出し（`.admin-page-title`）をスマホ・タブレットで大きく出す
 - スマホ共通の基礎対策: `Input` / `Select` はスマホ 16px（iOS 自動ズーム防止）、レイアウトは `h-dvh`、アイコンボタンはスマホ 44px、`touch-action: manipulation`、下部ナビゲーション（`lg:hidden`）
+- **スマホをアプリらしい形にする作業（3 回に分ける。デモで決めた形 = 大きな見出し / 詳細は下からのシート / 切り替えと検索は上に貼り付く / 下のメニューは丸い印 / ボタンは黒・オレンジは印だけ）**: 1 回目 = 枠（上の帯・下のメニュー・色の統一）= **実装済み** / 2 回目 = 一覧（予約・顧客・アンケートの切り替えと検索の貼り付き）/ 3 回目 = 詳細（下からのシート。**入力の多い編集は全画面のまま**）
 
 **顧客管理タブのスマホ最適化（`docs/顧客管理_スマホUI最適化設計.md`）:**
 - スマホ（< 768px）では外側・内側の Card を描画せず画面幅いっぱい（左右 16px）。一覧 / 分析の切替と件数を 1 行、検索は `SearchBar` + `useDebounce`、セグメント絞り込みは横スクロールのチップ列、「追加」は右下の固定ボタン、50 件超は「さらに読み込む」
@@ -436,7 +435,8 @@ EMAIL_FROM_ADDRESS=                     # 例: 予約通知 <noreply@send.your-d
 **店舗管理者ページの枠（メニュー）とダッシュボード（デザインの一新の 1 つ目。店舗管理者ページは、タブごとに順に新しい見た目にしていく）:**
 - **枠 `StoreAdminLayout.tsx`**: パソコン = 左のメニュー（`data-slot="admin-sidebar"`。背景は画面と同じ色で、選んでいる項目だけ白く浮かせる。下に メールアドレス・ログアウト・「メニューをたたむ」）。項目は**まとまり**で分ける（`src/lib/store-admin-tabs.ts` の `STORE_ADMIN_NAV_GROUPS` = 毎日: ダッシュボード / カレンダー / 予約管理 / トーク、お客様: 顧客管理 / アンケート管理、集客: 配信 / リッチメニュー / 抽選管理 / 寄せ書き、そのほか: 機能ガイド / 設定。`groupStoreAdminNav(nav)` = 出している項目だけ・空のまとまりは出さない）。**メニューに項目を足すときは、`STORE_ADMIN_NAV_ORDER` とまとまりの両方に入れる**（まとまりに無い項目はメニューに出ない）
   - スマホ = 上の帯（`data-slot="admin-topbar"`。店舗名だけ。前のハンバーガーメニューは無い）+ 下のメニュー（`data-slot="admin-bottom-nav"`。`splitBottomNav(nav)` = まとまりの順に先頭の `STORE_ADMIN_BOTTOM_NAV_MAX` = 4 つ + 「その他」。項目が 5 つ以下ならすべて並べる。短い名前は `BOTTOM_NAV_LABELS` = ホーム / 予約 など）。「その他」は下からのシート（`data-slot="admin-more-sheet"`。残りの項目・メールアドレス・ログアウト）。残りの項目の未読は「その他」にまとめて出す
-  - **表示スタイル（標準 / M3E）の仕組みは残している**（色は今までどおり切り替わる）。新しい枠は M3E の CSS が狙う `data-slot`（`mobile-header` / `mobile-nav` / `mobile-nav-item` / `store-admin-root > aside`）を使っていないので、形は両方で同じ。**M3E をやめて 1 つにまとめるのは、ほかのタブを作り替えるときに行う**（スマホでは全タブの色が変わるため）
+  - **スマホの上の帯**（`data-slot="admin-topbar"`）: 左に店舗名。中身（`main`）を `TOPBAR_TITLE_AFTER_PX` = 48px より下へスクロールすると `data-scrolled="true"` になり、いまの画面の名前（メニューの項目名。`data-slot="admin-topbar-title"`）が真ん中に入る。画面の見出し（`.admin-page-title`。スマホ・タブレットでは 28px）が隠れたあとの現在地の表示。**別の画面に移ると、中身はいちばん上に戻る**。トーク・カレンダーのように、画面の中で自分でスクロールする画面では出ない
+  - 色・形はパソコンとスマホで同じ（前の表示スタイル = M3E は無くした。上の「店舗管理者ページだけの決まり」）
 - **ダッシュボード `src/components/dashboard/StoreDashboard.tsx`（今日の予定が主役）**: 見出し「今日の予約は N 件。次は 14:00 の 〇〇 様です」（`dashboardHeadline`）+ 右上の「カレンダー」「予約を入れる」（店舗側手動予約フォーム。フォームが 2 つ以上なら選ぶ欄を出す）。並びは 今日の予約 → 対応が必要なもの → よく使う操作 → 明日からの 1 週間 → 最近入った予約 → 今月の数字（パソコンの広い幅 = 部品の横幅 56rem 以上では 2 列。コンテナクエリ）
   - 内容は `GET /api/stores/{storeId}/dashboard?notes=0`（`authorizeStoreAccess`。`src/lib/store-dashboard-service.ts` の `getStoreDashboard`。**新しい保存先は無い** = 朝のまとめ・月次レポートと同じ読み込み + `listDigestReservationsBetween`）。「最近入った予約」と検索だけは、ページが持っている一覧を `recent` で渡す。予約詳細のダイアログを閉じたとき・別のタブから戻ったとき（1 分以上たっていれば）に読み込み直す
   - 純粋ロジック `src/lib/store-dashboard.ts` の `buildStoreDashboard`: **今日の予約** = `buildMorningDigest` の行（しるし 新規 / VIP / 誕生月・`caution` = 注意あり・申し送り）+ 状態 + 所要時間 + `phase`（`done` = 終わった / `next` = 次（対応中を含む）/ `later`）。**アレルギー・既往歴の中身は返さない**。申し送りは `notes=0`（`customer_reservation_history` が OFF の店舗）で載せない / **明日からの 1 週間** = 日ごとの件数と時刻順の予約（1 日 `DASHBOARD_WEEK_ROWS` = 5 件まで + 「ほか N 件」）/ **今月の数字（今日まで）** = 今月 1 日 〜 今日（予約日）の 予約数・売上・キャンセル・新規のお客様を、**先月の同じ日まで**と比べる（`computeMonthlyReport` に、その日までの予約だけを渡す。先月のほうが日数の少ない月末は先月の末日まで）+ `daily`（その月の日ごとの予約数。これからの予約も入れる）/ `pending` = 保留中の予約（今日から先）

@@ -21,7 +21,7 @@ interface ChipTabsListProps {
 /**
  * 横スクロールできるチップ形のタブ列（Tabs の TabsList / TabsTrigger の薄いラッパー）。
  * - スマホ: 収まらないときは横スクロール（スクロールバー非表示、端でスナップ）
- * - 装飾は既存の data-slot="tabs-list" / "tabs-trigger" に任せる（標準 / M3E 共通）
+ * - 装飾は既存の data-slot="tabs-list" / "tabs-trigger" に任せる
  * Tabs の Root は呼び出し側が持つ（value / onValueChange をそのまま使える）。
  */
 export function ChipTabsList({ items, className, desktopGrid = false }: ChipTabsListProps) {

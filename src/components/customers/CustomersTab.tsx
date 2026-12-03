@@ -63,7 +63,7 @@ export default function CustomersTab(props: CustomersTabProps) {
     <div ref={rootRef} className="w-full px-4 pb-6 pt-3 lg:px-6 lg:pt-5" data-slot="customers-tab">
       <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="text-[22px] font-bold leading-tight">顧客管理</h2>
+          <h2 className="admin-page-title text-[22px] font-bold leading-tight">顧客管理</h2>
           <p className="text-[13px] text-muted-foreground">お客様の情報と、これまでの予約・来店を確認します</p>
         </div>
         {view === 'list' && (
