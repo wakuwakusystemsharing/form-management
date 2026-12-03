@@ -10,6 +10,7 @@
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { CalendarDays, Copy, Edit, ExternalLink, Eye, FileText, Plus, Settings as SettingsIcon, UserPlus } from 'lucide-react';
+import { stickyTabsClass, stickyToolsClass } from '@/lib/admin-sticky';
 import GuidePillTabs from '@/components/feature-guide/GuidePillTabs';
 import { GuideHint } from '@/components/StoreAdminGuide';
 import WaitlistPanel from '@/components/WaitlistPanel';
@@ -192,7 +193,9 @@ export default function ReservationsTab(props: ReservationsTabProps) {
         </div>
       )}
 
-      <GuidePillTabs items={views} value={view} onChange={onViewChange} label="予約管理の表示" className="mb-4" />
+      <div className={stickyTabsClass(!wide)} data-slot="reservations-view-tabs">
+        <GuidePillTabs items={views} value={view} onChange={onViewChange} label="予約管理の表示" />
+      </div>
 
       {view === 'forms' && (
         <section data-slot="reservations-forms">
@@ -311,13 +314,14 @@ export default function ReservationsTab(props: ReservationsTabProps) {
           {/* 空き待ち（キャンセル待ち）。1 件も無い店舗では表示されない */}
           <WaitlistPanel storeId={storeId} />
 
-          <div className="mb-3 mt-3 flex flex-wrap items-center gap-2">
-            <div className="min-w-[14rem] flex-1">
+          <div className={stickyToolsClass(!wide, 'mt-3')} data-slot="reservations-tools">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="min-w-[9rem] flex-1 sm:min-w-[14rem]">
               <SearchBar value={props.search} onChange={changeSearch} placeholder="顧客名 / メール / 電話番号で検索…" ariaLabel="予約を検索" />
             </div>
             {(forms.length > 1 || hasExternal) && (
               <Select value={activeFormFilter} onValueChange={(v) => { setFormFilter(v); setLimit(RESERVATION_PAGE_SIZE); }}>
-                <SelectTrigger className="w-[12.5rem] max-w-full" aria-label="フォームで絞り込み">
+                <SelectTrigger className="w-[8.5rem] max-w-full sm:w-[12.5rem]" aria-label="フォームで絞り込み">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -333,7 +337,7 @@ export default function ReservationsTab(props: ReservationsTabProps) {
             )}
           </div>
 
-          <div className="guide-no-scrollbar mb-3 flex gap-1.5 overflow-x-auto" role="group" aria-label="予約の絞り込み">
+          <div className="guide-no-scrollbar flex gap-1.5 overflow-x-auto" role="group" aria-label="予約の絞り込み">
             {RESERVATION_SCOPES.map((s) => {
               const active = s.id === scope;
               return (
@@ -351,6 +355,7 @@ export default function ReservationsTab(props: ReservationsTabProps) {
                 </button>
               );
             })}
+          </div>
           </div>
 
           <div className={showPane ? 'grid grid-cols-[minmax(0,1.5fr)_minmax(21rem,1fr)] items-start gap-4' : ''}>

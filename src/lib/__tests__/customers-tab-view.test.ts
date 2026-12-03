@@ -138,6 +138,27 @@ describe('顧客管理タブ', () => {
     expect(container.innerHTML).not.toContain('ジアミン');
   });
 
+  it('狭いとき: 切り替えと検索・セグメントを上に貼り付ける', async () => {
+    const sticky = (name: string) => container.querySelector(`[data-slot="${name}"]`)?.classList.contains('admin-sticky');
+    await render(props());
+    expect(sticky('customers-view-tabs')).toBe(true);
+    expect(sticky('customer-tools')).toBe(true);
+    const tools = container.querySelector('[data-slot="customer-tools"]')!;
+    expect(tools.querySelector('input')).not.toBeNull();
+    expect(tools.querySelector('[aria-label="セグメントで絞り込み"]')).not.toBeNull();
+    // 件数の行と一覧は、貼り付く入れ物の外
+    expect(tools.querySelector('[data-slot="customer-total"]')).toBeNull();
+    expect(tools.querySelector('[data-slot="customer-row"]')).toBeNull();
+  });
+
+  it('広いとき（右に詳細の欄を出す幅）は貼り付けない', async () => {
+    const sticky = (name: string) => container.querySelector(`[data-slot="${name}"]`)?.classList.contains('admin-sticky');
+    width = 1200;
+    await render(props());
+    expect(sticky('customers-view-tabs')).toBe(false);
+    expect(sticky('customer-tools')).toBe(false);
+  });
+
   it('狭いとき: 行を押すと重ねて開く（inline = false）。右の欄は出さない', async () => {
     const onSelect = vi.fn();
     await render(props({ onSelect, paneCustomerId: 'c1' }));

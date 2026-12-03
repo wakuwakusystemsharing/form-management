@@ -10,6 +10,7 @@
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ChevronRight, ClipboardList, Copy, Edit, ExternalLink, Eye, FileText } from 'lucide-react';
+import { stickyTabsClass, stickyToolsClass, STICKY_TOOLS_ALONE } from '@/lib/admin-sticky';
 import GuidePillTabs from '@/components/feature-guide/GuidePillTabs';
 import { GuideHint } from '@/components/StoreAdminGuide';
 import MobileSheet from '@/components/customers/MobileSheet';
@@ -121,7 +122,11 @@ export default function SurveysTab(props: SurveysTabProps) {
         <p className="text-[13px] text-muted-foreground">お客様から届いたアンケートの回答を確認します</p>
       </header>
 
-      {views.length > 1 && <GuidePillTabs items={views} value={view} onChange={props.onViewChange} label="アンケート管理の表示" className="mb-4" />}
+      {views.length > 1 && (
+        <div className={stickyTabsClass(!wide)} data-slot="surveys-view-tabs">
+          <GuidePillTabs items={views} value={view} onChange={props.onViewChange} label="アンケート管理の表示" />
+        </div>
+      )}
 
       {view === 'forms' && (
         <section data-slot="surveys-forms">
@@ -234,8 +239,10 @@ export default function SurveysTab(props: SurveysTabProps) {
             <GuideHint text={STORE_ADMIN_HINTS.surveyResponses} />
           </div>
 
-          <div className="mb-3 flex flex-wrap items-center gap-2">
-            <div className="min-w-[14rem] flex-1">
+          {/* 切り替えを出していない店舗では、上の段が無いので、いちばん上に貼り付ける */}
+          <div className={stickyToolsClass(!wide)} style={views.length > 1 ? undefined : STICKY_TOOLS_ALONE} data-slot="surveys-tools">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="min-w-[9rem] flex-1 sm:min-w-[14rem]">
               <SearchBar value={props.search} onChange={props.onSearchChange} placeholder="回答内容 / 回答者で検索…" ariaLabel="アンケート回答を検索" />
             </div>
             {forms.length > 1 && (
@@ -246,7 +253,7 @@ export default function SurveysTab(props: SurveysTabProps) {
                   setLimit(SURVEY_RESPONSE_PAGE_SIZE);
                 }}
               >
-                <SelectTrigger className="w-[12.5rem] max-w-full" aria-label="アンケートで絞り込み">
+                <SelectTrigger className="w-[8.5rem] max-w-full sm:w-[12.5rem]" aria-label="アンケートで絞り込み">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -259,6 +266,7 @@ export default function SurveysTab(props: SurveysTabProps) {
                 </SelectContent>
               </Select>
             )}
+          </div>
           </div>
 
           <div className={showPane ? 'grid grid-cols-[minmax(0,1.5fr)_minmax(21rem,1fr)] items-start gap-4' : ''}>

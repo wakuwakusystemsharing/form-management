@@ -102,7 +102,27 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+const sticky = (name: string) => container.querySelector(`[data-slot="${name}"]`)?.classList.contains('admin-sticky');
+
 describe('予約一覧', () => {
+  it('狭い画面では、切り替えと検索・絞り込みを上に貼り付ける。検索と「これから / 過去」は同じ入れ物に入る', () => {
+    render(props());
+    expect(sticky('reservations-view-tabs')).toBe(true);
+    expect(sticky('reservations-tools')).toBe(true);
+    const tools = container.querySelector('[data-slot="reservations-tools"]')!;
+    expect(tools.querySelector('input')).not.toBeNull();
+    expect(tools.querySelector('[aria-label="予約の絞り込み"]')).not.toBeNull();
+    // 一覧そのものは、貼り付く入れ物の外
+    expect(tools.querySelector('[data-slot="reservations-day"]')).toBeNull();
+  });
+
+  it('広い画面（右に詳細の欄を出す幅）では貼り付けない', () => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1200);
+    render(props());
+    expect(sticky('reservations-view-tabs')).toBe(false);
+    expect(sticky('reservations-tools')).toBe(false);
+  });
+
   it('最初は「これから」を、近い日・早い時刻から日付ごとに出す（過去・キャンセルは出さない）', () => {
     render(props());
     expect(rowNames()).toEqual(['朝倉', '今井', '遠藤']);
