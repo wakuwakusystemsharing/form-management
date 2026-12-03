@@ -31,6 +31,7 @@ import {
   type EventScope,
 } from '@/lib/calendar-events';
 import { WEEKDAY_LABELS, parseYmd, weekdayOf } from '@/lib/reservation-calendar';
+import { EVENT_COLORS } from '@/lib/calendar-colors';
 
 export interface CalendarEventTarget {
   ref: string;
@@ -83,7 +84,8 @@ export default function CalendarEventDialog({ draft, onClose, ...rest }: Props) 
 
 function EventDialogBody({ storeId, draft, targets, onClose, onSaved }: Props & { draft: CalendarEventDraft }) {
   const { toast } = useToast();
-  const [form, setForm] = useState<CalendarEventInput>(() => ({ ...draft.input, title: draft.input.title ?? '', memo: draft.input.memo ?? '' }));
+  const initialColor = draft.input.color ?? draft.info?.color ?? '';
+  const [form, setForm] = useState<CalendarEventInput>(() => ({ ...draft.input, title: draft.input.title ?? '', memo: draft.input.memo ?? '', color: initialColor }));
   const [ref, setRef] = useState(draft.ref);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -141,6 +143,8 @@ function EventDialogBody({ storeId, draft, targets, onClose, onSaved }: Props & 
     // 中身が届いていない予定は、入力したときだけタイトル・メモを書き換える
     const body: Record<string, unknown> = { ...form, ref: info?.ref || ref };
     if (!info && repeat) body.repeat = repeat;
+    // 色は、変えたときだけ送る（変えていない予定の色を書き換えない）
+    if (info ? (form.color ?? '') === initialColor : !form.color) delete body.color;
     if (info?.recurring) body.scope = scope;
     if (hidden) {
       if (!String(form.title || '').trim()) delete body.title;
@@ -303,6 +307,35 @@ function EventDialogBody({ storeId, draft, targets, onClose, onSaved }: Props & 
                   </>
                 )
               )}
+            </div>
+
+            <div className="space-y-1.5" data-slot="calendar-event-color">
+              <span className="text-sm font-medium">色（任意）</span>
+              <div className="flex flex-wrap items-center gap-1.5" role="radiogroup" aria-label="予定の色">
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={!form.color}
+                  onClick={() => patch({ color: '' })}
+                  className={`h-8 rounded-full border px-2.5 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${!form.color ? 'border-foreground font-medium' : 'text-muted-foreground hover:bg-accent'}`}
+                >
+                  なし
+                </button>
+                {EVENT_COLORS.map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={form.color === c.id}
+                    aria-label={c.label}
+                    title={c.label}
+                    onClick={() => patch({ color: c.id })}
+                    className="h-8 w-8 rounded-full border-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    style={{ backgroundColor: c.bg, borderColor: form.color === c.id ? c.text : c.border, boxShadow: form.color === c.id ? `0 0 0 2px #fff, 0 0 0 4px ${c.text}` : undefined }}
+                  />
+                ))}
+              </div>
+              <p className="text-xs text-muted-foreground">「なし」は、カレンダーごとの色になります。選んだ色は、Google カレンダーでも同じ色で表示されます。</p>
             </div>
 
             <div className="space-y-1.5">

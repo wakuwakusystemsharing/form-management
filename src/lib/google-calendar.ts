@@ -559,6 +559,16 @@ export async function getCalendarEvent(calendarId: string, eventId: string, stor
   }
 }
 
+/** 予定を言葉で探す（カレンダータブの検索。くり返しの予定は 1 回ずつ。開始の早い順に max 件まで） */
+export async function searchCalendarEventsByText(calendarId: string, q: string, startIso: string, endIso: string, storeId?: string, max = 50): Promise<calendar_v3.Schema$Event[]> {
+  const calendar = await getCalendarClient(storeId);
+  if (!calendar) {
+    throw new Error('Google Calendar APIの認証情報が設定されていません');
+  }
+  const response = await calendar.events.list({ calendarId, q, timeMin: startIso, timeMax: endIso, singleEvents: true, orderBy: 'startTime', maxResults: max });
+  return response.data.items || [];
+}
+
 /** 予定を作る（カレンダータブの「予定を入れる」。本文は src/lib/calendar-events.ts の buildGoogleEventBody） */
 export async function insertCalendarEvent(calendarId: string, requestBody: calendar_v3.Schema$Event, storeId?: string): Promise<string | null> {
   const calendar = await getCalendarClient(storeId);

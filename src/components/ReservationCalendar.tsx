@@ -14,7 +14,10 @@
  * - 日表示は、スタッフ選択を使っている店舗ではスタッフごとの列にできる（列をまたいで落とすと担当を変更）
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CalendarPlus, ChevronLeft, ChevronRight, Plus } from 'lucide-react';
+import { CalendarPlus, ChevronLeft, ChevronRight, Plus, Printer, Search } from 'lucide-react';
+import CalendarPrintSheet from '@/components/calendar/CalendarPrintSheet';
+import CalendarSearchDialog from '@/components/calendar/CalendarSearchDialog';
+import { buildCalendarPrintDays } from '@/lib/calendar-print';
 import { Button } from '@/components/ui/button';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -24,6 +27,7 @@ import { cn } from '@/lib/utils';
 import QuickBookingDialog, { type QuickBookingDraft } from '@/components/calendar/QuickBookingDialog';
 import CalendarEventDialog, { type CalendarEventDraft, type CalendarEventTarget } from '@/components/calendar/CalendarEventDialog';
 import { attachTouchDragGuard, startDragSession } from '@/components/calendar/drag-session';
+import { buildCalendarColorMap, resolveBusyColor } from '@/lib/calendar-colors';
 import { busyEventLabel, defaultEventInput, isDraggableBusyEvent, movedEventInput, resizedEventInput, type BusyEventInfo } from '@/lib/calendar-events';
 import {
   CALENDAR_VIEWS,
@@ -213,6 +217,8 @@ export default function ReservationCalendar({ storeId, onSelectReservation, onRe
   useEffect(() => (rootRef.current ? attachTouchDragGuard(rootRef.current) : undefined), []);
   const lastLoadedRef = useRef(0);
   const quietReloadRef = useRef(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [printing, setPrinting] = useState(false);
   const uiBusyRef = useRef(false);
   const savingRef = useRef(false);
 
@@ -716,10 +722,29 @@ export default function ReservationCalendar({ storeId, onSelectReservation, onRe
     : undefined;
   // 操作の途中か（自動の読み込み直しを止める）
   useEffect(() => {
-    uiBusyRef.current = !!(drag || draggingId || saving || confirmMove || confirmResize || confirmBusyMove || quickDraft || eventDraft || slotChoice);
+    uiBusyRef.current = !!(drag || draggingId || saving || confirmMove || confirmResize || confirmBusyMove || quickDraft || eventDraft || slotChoice || searchOpen || printing);
   });
 
-  const shared = { events, busy, onOpenEvent: openEvent, onEventPointerDown, onOpenBusy: openBusyEvent, onBusyPointerDown, drag, draggingId, savingId: saving?.id ?? null };
+  // 予定の色（予定ごとの色 → カレンダーごとの色 → 灰色）。外部予約は紫のまま
+  const calendarColors = useMemo(() => buildCalendarColorMap(eventTargets), [eventTargets]);
+  const busyStyle = useCallback(
+    (info: BusyEventInfo): React.CSSProperties | undefined => {
+      const c = info.external ? null : resolveBusyColor(info, calendarColors);
+      return c ? { backgroundColor: c.bg, color: c.text, boxShadow: `inset 3px 0 0 ${c.border}` } : undefined;
+    },
+    [calendarColors]
+  );
+
+  // 印刷の内容（日 = その日 / 週 = 7 日 / 月 = 週ごとのマス）。印刷するときだけ作る
+  const printDays = useMemo(() => {
+    if (!printing) return [];
+    const p = parseYmd(anchor);
+    const dates = view === 'day' ? [anchor] : view === 'week' ? weekDates(anchor) : buildMonthGrid(p.year, p.month).flat().map((d) => d.date);
+    return buildCalendarPrintDays(dates, events, busy, staffMode ? data?.staffBusy || {} : {});
+  }, [printing, view, anchor, events, busy, staffMode, data]);
+  const endPrint = useCallback(() => setPrinting(false), []);
+
+  const shared = { events, busy, busyStyle, onOpenEvent: openEvent, onEventPointerDown, onOpenBusy: openBusyEvent, onBusyPointerDown, drag, draggingId, savingId: saving?.id ?? null };
   const canSlot = canManual || canEvents;
   const slotHint = canManual && canEvents ? '空いている所を押すと、その日時に予約や予定を入れられます。' : canEvents ? '空いている所を押すと、その日時に予定（休み・私用など）を入れられます。' : '空いている所を押すと、その日時に予約を入れられます。';
 
@@ -769,6 +794,14 @@ export default function ReservationCalendar({ storeId, onSelectReservation, onRe
             予定を入れる
           </Button>
         )}
+        <Button type="button" variant="outline" size="sm" onClick={() => setSearchOpen(true)} data-slot="reservation-calendar-search">
+          <Search className="mr-1 h-4 w-4" aria-hidden="true" />
+          検索
+        </Button>
+        <Button type="button" variant="outline" size="sm" className="hidden md:inline-flex" disabled={!data || printing} onClick={() => setPrinting(true)} data-slot="reservation-calendar-print">
+          <Printer className="mr-1 h-4 w-4" aria-hidden="true" />
+          印刷
+        </Button>
       </div>
 
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
@@ -798,6 +831,17 @@ export default function ReservationCalendar({ storeId, onSelectReservation, onRe
         {data?.google === 'ok' && (
           <span className="inline-flex items-center gap-1"><span className="h-3 w-3 rounded-sm bg-slate-300" aria-hidden="true" />予約以外の予定（Google カレンダー）</span>
         )}
+        {/* カレンダーごとの色（色の付くカレンダー = フォームごとのマイカレンダー・スタッフ があるときだけ） */}
+        {data?.google === 'ok' &&
+          eventTargets.map((t) => {
+            const c = calendarColors[t.ref];
+            return c ? (
+              <span key={t.ref} className="inline-flex items-center gap-1" data-slot="reservation-calendar-color-legend">
+                <span className="h-3 w-3 rounded-sm border" style={{ backgroundColor: c.bg, borderColor: c.border }} aria-hidden="true" />
+                {t.label}
+              </span>
+            ) : null;
+          })}
       </div>
       <p className="hidden text-xs text-muted-foreground lg:block" data-slot="reservation-calendar-hint">
         予約の帯はドラッグで別の日時に動かせます。下の端をつかむと、長さを変えられます。{staffMode ? '別のスタッフの列に落とすと、担当も変わります。' : ''}{canEvents ? '灰色の予定も、押して変更・ドラッグで移動できます。' : ''}{canSlot && view !== 'month' ? slotHint : ''}
@@ -983,6 +1027,26 @@ export default function ReservationCalendar({ storeId, onSelectReservation, onRe
         </DialogContent>
       </Dialog>
 
+      <CalendarSearchDialog
+        storeId={storeId}
+        open={searchOpen}
+        searchEvents={eventTargets.length > 0}
+        onClose={() => setSearchOpen(false)}
+        onJump={(date) => {
+          setAnchor(date);
+          changeView('day');
+        }}
+      />
+      {printing && data && (
+        <CalendarPrintSheet
+          view={view}
+          title={calendarTitle(view, anchor)}
+          days={printDays}
+          month={view === 'month' ? anchor.slice(0, 7) : undefined}
+          includesCancelled={showCancelled}
+          onDone={endPrint}
+        />
+      )}
       <CalendarEventDialog storeId={storeId} draft={eventDraft} targets={eventTargets} onClose={() => setEventDraft(null)} onSaved={() => setReloadCount((n) => n + 1)} />
 
       {/* 空いている所から予約を入れる（カレンダーの中で登録する。くわしく入れるときは店舗側手動予約フォームを開く） */}
@@ -1009,6 +1073,8 @@ interface SharedViewProps {
   /** 予定（予約以外の予定）を押したとき・つかんだとき */
   onOpenBusy: (info: BusyEventInfo) => void;
   onBusyPointerDown: BusyPointerDownHandler;
+  /** 予定の帯の色（色のある予定だけ。無ければ灰色のまま） */
+  busyStyle: (info: BusyEventInfo) => React.CSSProperties | undefined;
   drag: DragTarget | null;
   draggingId: string | null;
   savingId: string | null;
@@ -1135,6 +1201,7 @@ function TimeGridView({
   onEventPointerDown,
   onOpenBusy,
   onBusyPointerDown,
+  busyStyle,
   drag,
   draggingId,
   savingId,
@@ -1233,6 +1300,7 @@ function TimeGridView({
                     type="button"
                     onClick={() => onOpenBusy(info)}
                     title={busyEventLabel(info)}
+                    style={busyStyle(info)}
                     className={cn('block w-full truncate rounded px-1 py-0.5 text-left text-[11px] leading-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring', busyColor(info))}
                     data-slot="reservation-calendar-busy-event"
                   >
@@ -1294,7 +1362,7 @@ function TimeGridView({
                       draggingId === `${BUSY_DRAG_PREFIX}${b.event.id}` && 'opacity-40',
                       savingId === `${BUSY_DRAG_PREFIX}${b.event.id}` && 'animate-pulse opacity-70'
                     )}
-                    style={{ top: top(b.startMin), height: Math.max(16, top(b.endMin) - top(b.startMin)) }}
+                    style={{ top: top(b.startMin), height: Math.max(16, top(b.endMin) - top(b.startMin)), ...busyStyle(b.event) }}
                     data-slot="reservation-calendar-busy-event"
                   >
                     <span className="block truncate font-medium">{busyEventLabel(b.event)}</span>

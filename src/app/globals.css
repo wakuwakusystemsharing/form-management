@@ -507,3 +507,105 @@ html[data-ui="store-admin"] [data-slot="loading"] {
     margin: 14mm 12mm;
   }
 }
+
+/* ---------------------------------------------------------------------------
+   カレンダーの印刷（カレンダーのタブの「印刷」）
+   印刷用の内容（.calendar-print-root）を body の直下に描き、印刷のときはそれ以外を隠す。
+   画面では印刷用の内容を隠す。紙の向き（日 = 縦 / 週・月 = 横）は CalendarPrintSheet が @page で決める
+   --------------------------------------------------------------------------- */
+.calendar-print-root {
+  display: none;
+}
+@media print {
+  html.calendar-print,
+  html.calendar-print body {
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    background: #fff !important;
+  }
+  html.calendar-print body > *:not(.calendar-print-root) {
+    display: none !important;
+  }
+  html.calendar-print .calendar-print-root {
+    display: block;
+    color: #111;
+    font-size: 10pt;
+    line-height: 1.45;
+  }
+  .calendar-print-root h1 {
+    font-size: 15pt;
+    font-weight: 700;
+    margin: 0;
+  }
+  .calendar-print-meta {
+    margin: 0 0 6pt;
+    font-size: 9pt;
+    color: #444;
+  }
+  .calendar-print-root table {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
+  }
+  .calendar-print-root th,
+  .calendar-print-root td {
+    border: 0.75pt solid #777;
+    padding: 3pt 4pt;
+    text-align: left;
+    vertical-align: top;
+    overflow-wrap: anywhere;
+  }
+  .calendar-print-root th {
+    background: #eee !important;
+    font-weight: 700;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .calendar-print-list tr {
+    break-inside: avoid;
+  }
+  .calendar-print-list td {
+    padding: 5pt 4pt;
+  }
+  .calendar-print-time {
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .calendar-print-tag {
+    margin-left: 4pt;
+    padding: 0 3pt;
+    border: 0.5pt solid #777;
+    border-radius: 2pt;
+    font-size: 8pt;
+  }
+  .calendar-print-cancelled {
+    color: #777;
+    text-decoration: line-through;
+  }
+  .calendar-print-grid td {
+    height: 60pt;
+    font-size: 8pt;
+    line-height: 1.35;
+  }
+  .calendar-print-root[data-view='week'] .calendar-print-grid td {
+    height: 380pt;
+    font-size: 9pt;
+  }
+  .calendar-print-grid tr {
+    break-inside: avoid;
+  }
+  .calendar-print-day {
+    font-weight: 700;
+    font-size: 9pt;
+    margin-bottom: 1pt;
+  }
+  .calendar-print-grid ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  .calendar-print-outside {
+    color: #999;
+  }
+}

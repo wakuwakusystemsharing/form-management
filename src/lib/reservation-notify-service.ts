@@ -14,6 +14,7 @@ import {
   buildCalendarAdminUrl,
   buildReservationNotifyEmail,
   buildReservationNotifyLineText,
+  isReservationNotifyQuietTime,
   shouldNotifyReservation,
   type ReservationNotifyContent,
   type ReservationNotifyInfo,
@@ -35,6 +36,8 @@ export interface ReservationNotifyInput {
   origin?: string | null;
   /** 同じ出来事のメールを、ほかの仕組み（Web 予約の店舗通知・キャンセル / 変更の店舗通知）がすでに送っているとき。メールは送らない */
   skipEmail?: boolean;
+  /** いまの時刻（テスト用） */
+  now?: Date;
 }
 
 export interface ReservationNotifyResult {
@@ -42,9 +45,11 @@ export interface ReservationNotifyResult {
   line_sent: number;
   failed_count: number;
   skipped?: 'off' | 'no_store';
+  /** 夜間のため、LINE を送らなかった */
+  quiet?: boolean;
 }
 
-async function deliver(storeId: string, content: Omit<ReservationNotifyContent, 'storeName' | 'url'>, opts: { origin?: string | null; skipEmail?: boolean; excludeLineUserId?: string | null; requireEnabled: boolean }, senders: ReservationNotifySenders): Promise<ReservationNotifyResult> {
+async function deliver(storeId: string, content: Omit<ReservationNotifyContent, 'storeName' | 'url'>, opts: { origin?: string | null; skipEmail?: boolean; excludeLineUserId?: string | null; requireEnabled: boolean; now?: Date }, senders: ReservationNotifySenders): Promise<ReservationNotifyResult> {
   const out: ReservationNotifyResult = { email_sent: 0, line_sent: 0, failed_count: 0 };
   const row = await getDigestSettingsRow(storeId);
   const settings = row?.settings;
@@ -61,7 +66,10 @@ async function deliver(storeId: string, content: Omit<ReservationNotifyContent, 
       else out.failed_count += 1;
     }
   }
-  if (settings.channels.line && store.line_channel_access_token) {
+  // 夜間は LINE で知らせない（メールは送る。テスト送信は時間帯を見ない）
+  const quiet = opts.requireEnabled && isReservationNotifyQuietTime(settings.reservation, opts.now ?? new Date());
+  if (quiet) out.quiet = true;
+  if (settings.channels.line && store.line_channel_access_token && !quiet) {
     const text = buildReservationNotifyLineText(full);
     for (const s of await listDigestStaff(storeId)) {
       // 予約した本人がスタッフのときは、その人には送らない
@@ -80,7 +88,7 @@ export async function notifyReservationEvent(input: ReservationNotifyInput, send
     return await deliver(
       input.storeId,
       { kind: input.kind, reservation: input.reservation, before: input.before ?? null },
-      { origin: input.origin, skipEmail: input.skipEmail, excludeLineUserId: input.reservation.line_user_id || null, requireEnabled: true },
+      { origin: input.origin, skipEmail: input.skipEmail, excludeLineUserId: input.reservation.line_user_id || null, requireEnabled: true, now: input.now },
       senders
     );
   } catch (e) {

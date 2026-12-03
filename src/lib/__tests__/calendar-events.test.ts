@@ -123,7 +123,7 @@ describe('describeGoogleEvent', () => {
 
   it('中身を表示する店舗: タイトル・メモと、日本時間の日時を返す', () => {
     expect(describeGoogleEvent(timed, { ref: 'store', showTitles: true, canEdit: true })).toEqual({
-      id: 'e1', ref: 'store', title: '歯医者', memo: '14 時に出る', allDay: false, startDate: '2026-12-10', startTime: '14:00', endDate: '2026-12-10', endTime: '15:30', editable: true, recurring: false,
+      id: 'e1', ref: 'store', title: '歯医者', memo: '14 時に出る', allDay: false, startDate: '2026-12-10', startTime: '14:00', endDate: '2026-12-10', endTime: '15:30', editable: true, recurring: false, color: null,
     });
   });
 
