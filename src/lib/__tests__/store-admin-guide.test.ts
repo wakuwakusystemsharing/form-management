@@ -23,7 +23,7 @@ describe('store-admin-guide（店舗管理者ページの使い方の文言）',
     const titles = (tab: keyof typeof STORE_ADMIN_GUIDES) => STORE_ADMIN_GUIDES[tab].items.map((i) => i.title);
     expect(titles('reservations')).toEqual(expect.arrayContaining(['フォーム', '予約一覧', '予約の詳細', '分析', 'ステータス', '店舗側手動予約フォーム']));
     expect(titles('customers')).toEqual(expect.arrayContaining(['一覧', '分析', 'セグメント', '顧客詳細']));
-    expect(titles('surveys')).toEqual(expect.arrayContaining(['フォーム管理', '回答一覧']));
+    expect(titles('surveys')).toEqual(expect.arrayContaining(['回答一覧', '回答の内容', 'フォーム', '分析']));
     expect(titles('lotteries')).toEqual(expect.arrayContaining(['フォーム管理', '抽選履歴', '後日抽選の管理']));
     expect(titles('walls')).toEqual(expect.arrayContaining(['付箋の確認', 'ボード', '見た目', 'NGワード']));
     expect(titles('broadcasts')).toEqual(expect.arrayContaining(['新しい配信', '配信先', 'メッセージ', 'テスト送信', '配信一覧', '自動配信', 'スタンプ・素材', '設定']));
