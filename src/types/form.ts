@@ -1,3 +1,4 @@
+import type { MenuDayWindow, MenuPeriod, MenuWindowDayKey } from '@/lib/menu-availability';
 // メニュー / オプションが選択されたときにフォーム上へ表示される追加質問
 // （詳細設定のカスタムフィールドと同じ回答タイプをサポート）
 // 回答タイプ（カスタムフィールド / 追加質問 共通）。address = 住所入力（郵便番号から町名までを自動入力。値は 1 つの文字列。src/lib/address-field.ts）。birthday = 誕生日選択（年 / 月 / 日を別々のプルダウンで選択。値は "YYYY-MM-DD"）
@@ -69,6 +70,13 @@ export interface MenuOption {
   time_window_enabled?: boolean;
   time_window_start?: string;   // "09:00"
   time_window_end?: string;     // "15:00"
+  // 対応時間設定を曜日ごと（+ 祝日）に決める（weekday のとき time_window_days を使う。src/lib/menu-availability.ts）
+  time_window_mode?: 'all' | 'weekday';
+  time_window_days?: Partial<Record<MenuWindowDayKey, MenuDayWindow>>;
+  // 予約フォームに表示する期間（期間の外ではフォームに出さない。from / until = "YYYY-MM-DDTHH:MM"・日本時間）
+  display_period?: MenuPeriod;
+  // 予約できる日（予約日）の期間（項目は出したまま、カレンダーで選べる日を絞る。from / until = "YYYY-MM-DD"）
+  booking_period?: MenuPeriod;
   // 同時刻に予約できる枠数（ON のとき、この項目を選んだ予約が同じ時間に capacity_count 件入ると ✕。src/lib/menu-capacity.ts）
   capacity_enabled?: boolean;
   capacity_count?: number;
@@ -125,6 +133,13 @@ export interface MenuItem {
   time_window_enabled?: boolean;
   time_window_start?: string;   // "09:00"
   time_window_end?: string;     // "15:00"
+  // 対応時間設定を曜日ごと（+ 祝日）に決める（weekday のとき time_window_days を使う。src/lib/menu-availability.ts）
+  time_window_mode?: 'all' | 'weekday';
+  time_window_days?: Partial<Record<MenuWindowDayKey, MenuDayWindow>>;
+  // 予約フォームに表示する期間（期間の外ではフォームに出さない。from / until = "YYYY-MM-DDTHH:MM"・日本時間）
+  display_period?: MenuPeriod;
+  // 予約できる日（予約日）の期間（項目は出したまま、カレンダーで選べる日を絞る。from / until = "YYYY-MM-DD"）
+  booking_period?: MenuPeriod;
   // 同時刻に予約できる枠数（ON のとき、この項目を選んだ予約が同じ時間に capacity_count 件入ると ✕。src/lib/menu-capacity.ts）
   capacity_enabled?: boolean;
   capacity_count?: number;
