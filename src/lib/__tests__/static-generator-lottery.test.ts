@@ -147,6 +147,44 @@ describe('StaticLotteryGenerator', () => {
     expect(html).toContain("omikuji.classList.remove('shaking', 'pouring', 'shown', 'win')");
   });
 
+  it('おみくじ: 棒は筒の穴から出る（穴の位置の窓で切り取り、筒より手前に置く）。文字は拡大・ぼかし・縦書きの指定を使わない', () => {
+    const html = gen.generateHTML(makeForm({ presentation: { animation: 'omikuji' } }), 'production');
+    // 棒は「窓」の中にある
+    expect(html).toMatch(/<div class="omikuji-stick-clip" id="omikujiStickClip">\s*<div class="omikuji-stick" id="omikujiStick">/);
+    const css = (name: string) => {
+      const at = html.indexOf('\n        ' + name + ' {');
+      return at < 0 ? '' : html.slice(at, html.indexOf('}', at));
+    };
+    const clip = css('.omikuji-stick-clip');
+    expect(clip).toContain('overflow: hidden');
+    expect(clip).toContain('z-index: 3'); // 筒（z-index 2）より手前
+    expect(clip).toContain('width: 11px'); // 穴の幅
+    // 窓は、逆さにした筒と同じ上下の動きをする
+    const frames = (name: string) => {
+      const at = html.indexOf('@keyframes ' + name + ' {');
+      if (at < 0) return '';
+      const rest = html.slice(html.indexOf('{', at) + 1);
+      // 1 行で書いた @keyframes は行の終わりまで、複数行のものは同じ字下げの } まで
+      const end = rest.startsWith(' ') ? rest.indexOf('\n') : rest.search(/\n {8}\}/);
+      return rest.slice(0, end);
+    };
+    const boxPour = frames('omikuji-pour');
+    const clipPour = frames('omikuji-clip-pour');
+    expect(clipPour).toContain('translateY(-54px)');
+    expect(clipPour.replace(/\s+/g, ' ').trim()).toBe(boxPour.replace(/ rotate\([^)]*\)/g, '').replace(/\s+/g, ' ').trim());
+    // 出てくるあいだの棒は穴に入る太さ（46px × 0.217 = 約 10px）。出きったら元の大きさ（拡大しない）
+    expect(html).toContain('translateY(12px) scale(.217, .36); } 100% { opacity: 1; transform: translateY(-176px) scale(1); }');
+    expect(html).not.toMatch(/omikuji-stick-show[^}]*scale\(1\.\d/);
+    // 文字: ぼかし・縦書きの指定を使わない。1 文字ずつ縦に積む
+    const ink = frames('omikuji-ink');
+    expect(ink).not.toContain('blur');
+    expect(ink).not.toContain('scale');
+    const text = css('.omikuji-stick-text');
+    expect(text).not.toContain('writing-mode');
+    expect(html).not.toContain('text-combine');
+    expect(html).toContain('<span class="ch">');
+  });
+
   it('おみくじ: 棒に書く文字は 賞品の順番（1等・2等…）/ 残念賞 / はずれ', () => {
     const html = gen.generateHTML(makeForm({ presentation: { animation: 'omikuji' } }), 'production');
     const m = html.match(/function omikujiStickLabel\(result\) \{[\s\S]*?\n        \}/);
