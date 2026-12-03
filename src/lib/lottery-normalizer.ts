@@ -34,7 +34,7 @@ export const LOTTERY_DEFAULT_SUBMIT_TEXT = '抽選する';
 
 const LOTTERY_TYPES: LotteryType[] = ['instant', 'deferred'];
 const REDEEM_METHODS: LotteryRedeemMethod[] = ['code', 'qr'];
-const ANIMATIONS: LotteryAnimation[] = ['scratch', 'gacha', 'simple'];
+const ANIMATIONS: LotteryAnimation[] = ['scratch', 'gacha', 'omikuji', 'simple'];
 const ENTRY_LIMITS: LotteryEntryLimit[] = ['once', 'daily', 'period_n'];
 const SCRATCH_STYLES: LotteryScratchStyle[] = ['silver', 'gold', 'image'];
 const FORM_STATUSES: LotteryFormStatus[] = ['active', 'inactive', 'paused'];

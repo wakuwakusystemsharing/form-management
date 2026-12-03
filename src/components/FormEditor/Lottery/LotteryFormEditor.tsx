@@ -274,10 +274,11 @@ export default function LotteryFormEditor({ form, onUpdate, userRole = 'service_
             {!isDeferred && (
               <div className="space-y-2">
                 <Label>演出</Label>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                   {([
                     { id: 'scratch', title: 'スクラッチ', desc: '指で削ると結果が見える' },
                     { id: 'gacha', title: 'ガチャ', desc: 'レバーを回してカプセルを開ける' },
+                    { id: 'omikuji', title: 'おみくじ', desc: '筒を振ると棒が出て結果がわかる' },
                     { id: 'simple', title: 'シンプル', desc: 'ドラムロールのみ。軽量' },
                   ] as const).map((a) => (
                     <button
