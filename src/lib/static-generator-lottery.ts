@@ -19,6 +19,9 @@ import { getLoseProbability } from './lottery-engine';
 /** ガチャ演出の画像（public/lottery-assets/。フォームは公開プロキシ経由でアプリと同じオリジンから配信されるので、絶対パスで読める） */
 export const GACHA_MACHINE_IMAGE = '/lottery-assets/gacha-machine.webp';
 export const GACHA_HANDLE_IMAGE = '/lottery-assets/gacha-handle.webp';
+/** おみくじ演出の画像（筒と、文字の入っていない棒。棒の文字は HTML で重ねる） */
+export const OMIKUJI_BOX_IMAGE = '/lottery-assets/omikuji-box.webp';
+export const OMIKUJI_STICK_IMAGE = '/lottery-assets/omikuji-stick.webp';
 
 export type LotteryGenerateMode = 'production' | 'preview';
 
@@ -239,6 +242,25 @@ export class StaticLotteryGenerator {
                         </div>
                         <div class="gacha-capsule hidden" id="gachaCapsule"><div class="cap-top"></div><div class="cap-bottom"></div><div class="cap-band"></div></div>
                         <div class="gacha-sparks" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+                    </div>
+                    <p class="stage-hint" id="stageHint">${this.escapeHtml(hint)}</p>`;
+      case 'omikuji':
+        return `
+                    <div class="omikuji" id="omikuji">
+                        <div class="omikuji-scene">
+                            <div class="omikuji-rays" aria-hidden="true"></div>
+                            <div class="omikuji-stick" id="omikujiStick">
+                                <img src="${OMIKUJI_STICK_IMAGE}" alt="" draggable="false" onerror="this.closest('.omikuji').classList.add('no-image')">
+                                <span class="omikuji-stick-text" id="omikujiStickText"></span>
+                            </div>
+                            <div class="omikuji-box" id="omikujiBox">
+                                <img src="${OMIKUJI_BOX_IMAGE}" alt="" draggable="false" onerror="this.closest('.omikuji').classList.add('no-image')">
+                                <!-- 画像を読み込めなかったときの簡易表示 -->
+                                <div class="omikuji-box-fallback" aria-hidden="true"><span></span></div>
+                            </div>
+                            <div class="omikuji-sparks" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+                        </div>
+                        <div class="omikuji-prize" id="omikujiPrize"></div>
                     </div>
                     <p class="stage-hint" id="stageHint">${this.escapeHtml(hint)}</p>`;
       case 'simple':
@@ -737,6 +759,7 @@ export class StaticLotteryGenerator {
             var isEntry = result.entry.status === 'entered';
             if (REDUCED_MOTION || isEntry) { revealNow(); return; }
             if (anim === 'gacha') startGacha();
+            else if (anim === 'omikuji') startOmikuji();
             else if (anim === 'simple') startDrum();
             else startScratch();
         }
@@ -893,6 +916,59 @@ export class StaticLotteryGenerator {
             if (lever) lever.addEventListener('click', pull);
             gacha.addEventListener('click', pull);
             setTimeout(function () { if (!pulled) pull(); }, 6000);
+        }
+
+        // ---- おみくじ ----
+        // 筒をタップ（1 回だけ）→ カラカラ振る → 逆さにしてトントン → 棒が 1 本出る → 棒の文字（等級）と、その下に商品名
+        var OMIKUJI_SHAKE_MS = 1300;
+        var OMIKUJI_POUR_MS = 1500;
+        var OMIKUJI_SHOW_MS = 1700;
+        function omikujiStickLabel(result) {
+            if (!result || !result.prize) return { num: '', text: 'はずれ' };
+            if (result.entry && result.entry.is_consolation) return { num: '', text: '残念賞' };
+            var idx = -1;
+            for (var i = 0; i < FORM_CONFIG.prizes.length; i++) if (FORM_CONFIG.prizes[i].id === result.prize.id) idx = i;
+            if (idx < 0) return { num: '', text: '当たり' };
+            return { num: String(idx + 1), text: '等' };
+        }
+        function startOmikuji() {
+            var omikuji = $('omikuji'), box = $('omikujiBox'), stickText = $('omikujiStickText'), prizeEl = $('omikujiPrize'), hint = $('stageHint');
+            if (!omikuji || !box || !stickText) { revealNow(); return; }
+            // もう一度抽選するときのために、前の状態を消してから始める
+            omikuji.classList.remove('shaking', 'pouring', 'shown', 'win');
+            stickText.innerHTML = '';
+            if (prizeEl) prizeEl.textContent = '';
+            void omikuji.offsetWidth;
+            omikuji.classList.add('armed');
+            if (hint) hint.textContent = 'おみくじ筒をタップして振ろう！';
+            var result = state.result;
+            var started = false;
+            function shake() {
+                if (started) return;
+                started = true;
+                omikuji.onclick = null;
+                omikuji.classList.remove('armed');
+                omikuji.classList.add('shaking');
+                if (hint) hint.textContent = 'カラカラ…';
+                setTimeout(function () {
+                    var label = omikujiStickLabel(result);
+                    var color = result.prize ? rankColor(result.prize) : '#9ca3af';
+                    stickText.innerHTML = (label.num ? '<span class="tcy">' + escapeHtml(label.num) + '</span>' : '') + escapeHtml(label.text);
+                    omikuji.style.setProperty('--rank', color);
+                    if (prizeEl) prizeEl.textContent = result.prize ? result.prize.name : '';
+                    omikuji.classList.remove('shaking');
+                    omikuji.classList.add('pouring');
+                    if (hint) hint.textContent = '';
+                    setTimeout(function () {
+                        if (result.prize) omikuji.classList.add('win');
+                        omikuji.classList.add('shown');
+                        setTimeout(revealNow, OMIKUJI_SHOW_MS);
+                    }, OMIKUJI_POUR_MS);
+                }, OMIKUJI_SHAKE_MS);
+            }
+            omikuji.onclick = shake;
+            // タップしないまま 6 秒たったら自動で始める（操作に迷った人向け）
+            setTimeout(shake, 6000);
         }
 
         // ---- シンプル（ドラムロール） ----
@@ -1385,6 +1461,91 @@ export class StaticLotteryGenerator {
         .scratch.gold .scratch-cover { background: linear-gradient(135deg, #f6e27a, #d4af37 50%, #b8860b); }
         .scratch-cover span { font-family: 'Poppins', sans-serif; font-weight: 800; font-size: 22px; letter-spacing: 3px; color: rgba(0,0,0,0.35); }
 
+        /* おみくじ（筒と棒は画像 public/lottery-assets/。棒の文字と商品名は HTML で重ねる）
+           場面の高さは 290px。筒は逆さになったあと上へ消え、棒が真ん中に残る */
+        .omikuji { position: relative; width: 290px; max-width: 100%; margin: 0 auto; cursor: pointer; -webkit-tap-highlight-color: transparent; --rank: #9ca3af; }
+        .omikuji-scene { position: relative; height: 290px; }
+        .omikuji-box { position: absolute; left: 50%; top: 50px; width: 90px; height: 220px; margin-left: -45px; z-index: 2; transform-origin: 50% 50%; filter: drop-shadow(0 12px 14px rgba(0,0,0,0.38)); }
+        .omikuji-box img { display: block; width: 100%; height: 100%; object-fit: contain; user-select: none; -webkit-user-drag: none; }
+        .omikuji.armed .omikuji-box { animation: omikuji-nudge 1.8s ease-in-out infinite; }
+        .omikuji.shaking .omikuji-box { animation: omikuji-shake 1.3s ease-in-out both; }
+        .omikuji.pouring .omikuji-box { animation: omikuji-pour 1.5s cubic-bezier(.4,0,.3,1) both; }
+        .omikuji.shown .omikuji-box { animation: omikuji-leave .55s ease-in both; }
+        @keyframes omikuji-nudge { 0%, 68%, 100% { transform: rotate(0); } 76% { transform: rotate(-7deg); } 86% { transform: rotate(6deg); } 94% { transform: rotate(-2deg); } }
+        @keyframes omikuji-shake {
+            0% { transform: translateY(0) rotate(0); }
+            10% { transform: translateY(-14px) rotate(-20deg); } 22% { transform: translateY(4px) rotate(18deg); }
+            34% { transform: translateY(-12px) rotate(-22deg); } 46% { transform: translateY(4px) rotate(20deg); }
+            58% { transform: translateY(-12px) rotate(-18deg); } 70% { transform: translateY(4px) rotate(16deg); }
+            82% { transform: translateY(-8px) rotate(-10deg); } 92% { transform: translateY(0) rotate(5deg); }
+            100% { transform: translateY(0) rotate(0); }
+        }
+        /* 逆さにして（〜38%）、トントンと 2 回振る。棒はその 2 回で少しずつ出る */
+        @keyframes omikuji-pour {
+            0% { transform: translateY(0) rotate(0); }
+            38% { transform: translateY(-54px) rotate(180deg); }
+            50% { transform: translateY(-70px) rotate(180deg); } 58% { transform: translateY(-50px) rotate(180deg); }
+            72% { transform: translateY(-70px) rotate(180deg); } 80% { transform: translateY(-50px) rotate(180deg); }
+            100% { transform: translateY(-54px) rotate(180deg); }
+        }
+        @keyframes omikuji-leave { 0% { transform: translateY(-54px) rotate(180deg); opacity: 1; } 100% { transform: translateY(-250px) rotate(168deg); opacity: 0; } }
+
+        .omikuji-stick { position: absolute; left: 50%; top: 22px; width: 34px; height: 174px; margin-left: -17px; z-index: 1; opacity: 0; transform-origin: 50% 50%; filter: drop-shadow(0 5px 6px rgba(0,0,0,0.32)); }
+        .omikuji-stick img { display: block; width: 100%; height: 100%; object-fit: fill; user-select: none; -webkit-user-drag: none; }
+        .omikuji.pouring .omikuji-stick { animation: omikuji-stick-out 1.5s linear both; }
+        .omikuji.shown .omikuji-stick { animation: omikuji-stick-show .6s cubic-bezier(.2,.9,.3,1.25) both; z-index: 3; }
+        @keyframes omikuji-stick-out {
+            0%, 44% { opacity: 0; transform: translateY(0); }
+            45% { opacity: 1; transform: translateY(0); }
+            58% { opacity: 1; transform: translateY(34px); } 72% { opacity: 1; transform: translateY(34px); }
+            80% { opacity: 1; transform: translateY(74px); } 100% { opacity: 1; transform: translateY(74px); }
+        }
+        @keyframes omikuji-stick-show { 0% { opacity: 1; transform: translateY(74px) scale(1); } 100% { opacity: 1; transform: translateY(34px) scale(1.42); } }
+        .omikuji-stick-text {
+            position: absolute; left: 0; right: 0; top: 20%; bottom: 8%; display: flex; align-items: center; justify-content: center;
+            writing-mode: vertical-rl; -webkit-writing-mode: vertical-rl; text-orientation: upright;
+            font-family: 'Hiragino Mincho ProN', 'Yu Mincho', 'Noto Serif JP', serif; font-weight: 800; font-size: 21px; letter-spacing: 3px; line-height: 1;
+            color: #3b2416; opacity: 0; white-space: nowrap;
+        }
+        .omikuji.win .omikuji-stick-text { color: #b3261e; }
+        .omikuji-stick-text .tcy { -webkit-text-combine: horizontal; text-combine-upright: all; letter-spacing: 0; }
+        .omikuji.shown .omikuji-stick-text { animation: omikuji-ink .5s ease-out .45s both; }
+        @keyframes omikuji-ink { 0% { opacity: 0; filter: blur(3px); transform: scale(1.25); } 100% { opacity: 1; filter: blur(0); transform: scale(1); } }
+
+        /* 画像を読み込めなかったときの簡易表示 */
+        .omikuji-box-fallback { display: none; }
+        .omikuji.no-image .omikuji-box img, .omikuji.no-image .omikuji-stick img { display: none; }
+        .omikuji.no-image .omikuji-box-fallback {
+            display: block; position: absolute; inset: 0; border-radius: 10px;
+            background: linear-gradient(90deg, #8a5a2b 0%, #c98d4f 22%, #e0a868 50%, #c98d4f 78%, #8a5a2b 100%);
+            box-shadow: inset 0 18px 0 #b3261e, inset 0 22px 0 #d4af37, inset 0 -18px 0 #b3261e, inset 0 -22px 0 #d4af37;
+        }
+        .omikuji.no-image .omikuji-box-fallback span { position: absolute; left: 50%; top: 5px; width: 22px; height: 9px; margin-left: -11px; border-radius: 50%; background: #2a1708; }
+        .omikuji.no-image .omikuji-stick { border-radius: 8px 8px 3px 3px; background: linear-gradient(180deg, #b3261e 0 12%, #f3e2bd 12% 100%); }
+
+        /* 商品名（棒が出きったあと、場面の下に出す） */
+        .omikuji-prize {
+            min-height: 2.9em; margin-top: 6px; padding: 0 4px; display: flex; align-items: center; justify-content: center;
+            font-family: 'Poppins', 'Noto Sans JP', sans-serif; font-size: 22px; font-weight: 800; line-height: 1.3; letter-spacing: .5px;
+            color: #ffffff; text-shadow: 0 2px 8px rgba(0,0,0,.45); opacity: 0; word-break: keep-all; overflow-wrap: anywhere;
+        }
+        .omikuji.shown .omikuji-prize { animation: omikuji-prize-in .5s cubic-bezier(.2,.9,.3,1.3) .85s both; }
+        @keyframes omikuji-prize-in { 0% { opacity: 0; transform: translateY(10px) scale(.86); } 100% { opacity: 1; transform: translateY(0) scale(1); } }
+
+        /* 当たりのときだけ、棒のうしろに光と星を出す */
+        .omikuji-rays { position: absolute; left: 50%; top: 144px; width: 340px; height: 340px; margin: -170px 0 0 -170px; border-radius: 50%; opacity: 0; pointer-events: none; z-index: 0;
+            background: repeating-conic-gradient(from 0deg, color-mix(in srgb, var(--rank) 60%, #fff) 0 9deg, rgba(255,255,255,0) 9deg 22deg);
+            -webkit-mask-image: radial-gradient(circle, #000 0, rgba(0,0,0,.5) 38%, rgba(0,0,0,0) 68%); mask-image: radial-gradient(circle, #000 0, rgba(0,0,0,.5) 38%, rgba(0,0,0,0) 68%); }
+        .omikuji.shown.win .omikuji-rays { animation: omikuji-rays 1.6s ease-out .3s both; }
+        @keyframes omikuji-rays { 0% { opacity: 0; transform: scale(.3) rotate(0); } 30% { opacity: .85; } 100% { opacity: .28; transform: scale(1) rotate(50deg); } }
+        .omikuji-sparks { position: absolute; left: 50%; top: 144px; width: 0; height: 0; z-index: 4; pointer-events: none; }
+        .omikuji-sparks i { position: absolute; left: -5px; top: -5px; width: 10px; height: 10px; opacity: 0; background: #fff8c9; clip-path: polygon(50% 0, 62% 38%, 100% 50%, 62% 62%, 50% 100%, 38% 62%, 0 50%, 38% 38%); }
+        .omikuji.shown.win .omikuji-sparks i { animation: gacha-spark .8s ease-out .45s both; }
+        .omikuji-sparks i:nth-child(1) { --sx: -88px; --sy: -74px; } .omikuji-sparks i:nth-child(2) { --sx: 88px; --sy: -74px; }
+        .omikuji-sparks i:nth-child(3) { --sx: -108px; --sy: 4px; } .omikuji-sparks i:nth-child(4) { --sx: 108px; --sy: 4px; }
+        .omikuji-sparks i:nth-child(5) { --sx: -56px; --sy: -118px; } .omikuji-sparks i:nth-child(6) { --sx: 56px; --sy: -118px; }
+        .omikuji-sparks i:nth-child(7) { --sx: -74px; --sy: 82px; } .omikuji-sparks i:nth-child(8) { --sx: 74px; --sy: 82px; }
+
         /* ガチャ（本体とハンドルは画像 public/lottery-assets/。カプセルはランク色で描く） */
         .gacha { position: relative; width: 200px; margin: 0 auto; padding-bottom: 34px; cursor: pointer; -webkit-tap-highlight-color: transparent; }
         .gacha-machine { position: relative; width: 100%; filter: drop-shadow(0 12px 18px rgba(0,0,0,0.35)); transform-origin: 50% 100%; }
@@ -1606,6 +1767,7 @@ export class StaticLotteryGenerator {
         body.line-only-blocked { overflow: hidden; }
 
         @media (prefers-reduced-motion: reduce) {
+            .omikuji-box, .omikuji-stick, .omikuji-stick-text, .omikuji-prize, .omikuji-rays, .omikuji-sparks i { animation: none !important; }
             .stage-deco span, .gacha-handle img, .gacha-machine, .gacha-capsule, .gacha-rays, .gacha-sparks i { animation: none !important; }
             .gacha-capsule.open { opacity: 0; }
         }

@@ -126,6 +126,39 @@ describe('StaticLotteryGenerator', () => {
     expect(html).toContain("gacha.classList.add('burst')");
   });
 
+  it('おみくじ: 筒と棒は画像（public/lottery-assets）。読み込めないときの簡易表示と、棒の文字・商品名の欄を持つ', () => {
+    const html = gen.generateHTML(makeForm({ presentation: { animation: 'omikuji' } }), 'production');
+    expect(html).toContain('class="anim-omikuji"');
+    expect(html).toContain('src="/lottery-assets/omikuji-box.webp"');
+    expect(html).toContain('src="/lottery-assets/omikuji-stick.webp"');
+    expect(html).toContain("classList.add('no-image')");
+    expect(html).toContain('id="omikujiBox"');
+    expect(html).toContain('id="omikujiStickText"');
+    expect(html).toContain('id="omikujiPrize"');
+    expect(html).not.toContain('id="scratchCanvas"');
+    expect(html).not.toContain('id="gachaLever"');
+    // 1 回タップで 振る → 逆さにして棒が出る → 棒の文字と商品名
+    expect(html).toContain('function startOmikuji()');
+    expect(html).toContain("if (anim === 'omikuji') startOmikuji();");
+    expect(html).toContain("omikuji.classList.add('shaking')");
+    expect(html).toContain("omikuji.classList.add('pouring')");
+    expect(html).toContain("omikuji.classList.add('shown')");
+    // もう一度抽選するときのために、前の状態を消してから始める
+    expect(html).toContain("omikuji.classList.remove('shaking', 'pouring', 'shown', 'win')");
+  });
+
+  it('おみくじ: 棒に書く文字は 賞品の順番（1等・2等…）/ 残念賞 / はずれ', () => {
+    const html = gen.generateHTML(makeForm({ presentation: { animation: 'omikuji' } }), 'production');
+    const m = html.match(/function omikujiStickLabel\(result\) \{[\s\S]*?\n        \}/);
+    expect(m).not.toBeNull();
+    const fn = new Function('FORM_CONFIG', m![0] + '; return omikujiStickLabel;')({ prizes: [{ id: 'a' }, { id: 'b' }] });
+    expect(fn({ entry: { status: 'drawn' }, prize: { id: 'a' } })).toEqual({ num: '1', text: '等' });
+    expect(fn({ entry: { status: 'drawn' }, prize: { id: 'b' } })).toEqual({ num: '2', text: '等' });
+    expect(fn({ entry: { status: 'drawn', is_consolation: true }, prize: { id: 'z' } })).toEqual({ num: '', text: '残念賞' });
+    expect(fn({ entry: { status: 'drawn' }, prize: { id: 'unknown' } })).toEqual({ num: '', text: '当たり' });
+    expect(fn({ entry: { status: 'lost' }, prize: null })).toEqual({ num: '', text: 'はずれ' });
+  });
+
   it('スクラッチ: 4 割削れたら開く。前の位置から線でつないで削り、指を離したときにも判定する', () => {
     const html = gen.generateHTML(makeForm({ presentation: { animation: 'scratch' } }), 'production');
     expect(html).toContain('var SCRATCH_REVEAL_RATIO = 0.4;');
