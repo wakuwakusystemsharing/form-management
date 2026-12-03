@@ -15,6 +15,7 @@ import { collectStaffCalendars } from '@/lib/reservation-calendar';
 import { resolveAdminVisibleOptions } from '@/lib/store-admin-tabs';
 import { deleteCalendarEvent, getCalendarEvent, insertCalendarEvent, patchCalendarEvent, searchCalendarEventsByText } from '@/lib/google-calendar';
 import { jstToday } from '@/lib/reservation-calendar';
+import { normalizeExtraCalendars } from '@/lib/extra-calendars';
 import {
   buildEventCalendars,
   buildGoogleEventBody,
@@ -43,6 +44,8 @@ export interface CalendarEventContext {
   canEdit: boolean;
   /** 予定の中身を表示するか（admin_visible_options.calendar_event_titles。運営は常に表示） */
   showTitles: boolean;
+  /** 表示するマイカレンダーを選べるか（admin_visible_options.calendar_extra + 店舗の Google アカウントで連携している店舗） */
+  canManageExtra: boolean;
 }
 
 /** その店舗のカレンダーの一覧と、見ている人が使える機能を読む。店舗が無ければ null */
@@ -80,11 +83,30 @@ export async function loadCalendarEventContext(request: Request, storeId: string
 
   const viewer = await resolveStoreViewer(request, storeId);
   const options = resolveAdminVisibleOptions(store.admin_visible_tabs, store.admin_visible_options, viewer.viewer === 'upper');
+  // 店舗のカレンダーで空きを見る予約フォーム（自分のマイカレンダーが無い / 店舗のカレンダーも数える）
+  const storeFormNames: string[] = [];
+  for (const f of forms) {
+    if (!f) continue;
+    const fc = resolveFormCalendar(f.config, store);
+    if (!fc || fc.includeStore) storeFormNames.push(f.name);
+  }
+  // 追加で表示するマイカレンダー（選べる店舗だけ。列が未適用・読めないときは無いものとして扱う）
+  const canManageExtra = options.calendar_extra && store.google_calendar_source === 'store_oauth';
+  let extraCalendars: Array<{ key: string; calendarId: string; name: string }> = [];
+  if (canManageExtra) {
+    try {
+      const { data, error } = await db.from('stores').select('calendar_view_calendars').eq('id', storeId).maybeSingle();
+      if (!error) extraCalendars = normalizeExtraCalendars(data?.calendar_view_calendars).map((c) => ({ key: c.key, calendarId: c.id, name: c.name }));
+    } catch {
+      extraCalendars = [];
+    }
+  }
   return {
     storeCalendarId,
-    calendars: buildEventCalendars({ storeCalendarId, formCalendars, staffCalendars }),
+    calendars: buildEventCalendars({ storeCalendarId, formCalendars, staffCalendars, storeFormNames, extraCalendars }),
     canEdit: options.calendar_events,
     showTitles: options.calendar_event_titles,
+    canManageExtra,
   };
 }
 
