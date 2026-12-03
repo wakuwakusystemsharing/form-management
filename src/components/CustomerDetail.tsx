@@ -954,6 +954,7 @@ export default function CustomerDetail({ storeId, customerId, open, onClose, onU
       onLeftClick={isEditing ? () => setIsEditing(false) : undefined}
       headerRight={headerRight}
       footer={footer}
+      presentation={isEditing ? 'full' : 'sheet'}
     >
       {body}
       {deleteDialog}
