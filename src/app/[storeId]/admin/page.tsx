@@ -37,17 +37,17 @@ import { ManualEntryBadge } from '@/components/reservations/ReservationBadges';
 import { resolveReservationView } from '@/lib/reservation-list';
 import CustomersTab from '@/components/customers/CustomersTab';
 import { resolveCustomersView } from '@/lib/customer-list-view';
+import SurveysTab from '@/components/surveys/SurveysTab';
+import { resolveSurveysView } from '@/lib/survey-response-list';
 import CustomerDetail from '@/components/CustomerDetail';
 import CustomerAnalytics from '@/components/CustomerAnalytics';
 import SurveyAnalytics from '@/components/SurveyAnalytics';
-import { ChipFilter } from '@/components/customers/ChipTabs';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useToast } from '@/components/ui/use-toast';
 import ManualFormSettingsDialog from '@/components/ManualFormSettingsDialog';
@@ -65,7 +65,6 @@ import {
   ExternalLink,
   Calendar,
   FileText,
-  ClipboardList,
   Settings as SettingsIcon,
   LogOut,
   Users,
@@ -103,7 +102,6 @@ export default function StoreAdminPage() {
   const [surveyForms, setSurveyForms] = useState<SurveyForm[]>([]);
   const [reservations, setReservations] = useState<Reservation[]>([]);
   const [surveyResponses, setSurveyResponses] = useState<any[]>([]);
-  const [selectedSurveyFormId, setSelectedSurveyFormId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [editingForm, setEditingForm] = useState<EditableForm | null>(null);
@@ -143,7 +141,6 @@ export default function StoreAdminPage() {
   // 顧客一覧のタグ絞り込み（顧客詳細のタグをタップしたときに設定）
   const [customersTagFilter, setCustomersTagFilter] = useState<string | null>(null);
   // アンケート管理: 回答一覧 / 分析 の切り替え
-  const [surveyView, setSurveyView] = useState<'list' | 'analytics'>('list');
   // ディープリンク: ?tab=customers&customerId=... で顧客詳細を直接開く（抽選履歴の「顧客情報を見る」など）
   const customerIdParam = searchParams.get('customerId');
   useEffect(() => {
@@ -175,6 +172,7 @@ export default function StoreAdminPage() {
   // タブ内の項目単位の表示（フォーム管理 / 顧客詳細の履歴）。上位管理者はすべて表示
   const adminOptions = resolveAdminVisibleOptions(visibleTabsForUser, store?.admin_visible_options ?? null, !applyStoreSettings);
   const reservationView = resolveReservationView(reservationViewParam, adminOptions.reservation_forms);
+  const surveysView = resolveSurveysView(searchParams.get('surveysView'), { forms: adminOptions.survey_forms, analytics: adminOptions.survey_analytics });
   // メニューに出す項目（タブ + カレンダー。カレンダーは未設定なら「予約管理」に連動）
   // トーク: 表示の設定（admin_visible_options.chat。未設定は非表示）が ON で、運営がトーク機能を ON にした店舗だけ出す
   const [chatState, setChatState] = useState<{ enabled: boolean; unread: number }>({ enabled: false, unread: 0 });
@@ -545,7 +543,7 @@ export default function StoreAdminPage() {
     if (!storeId || !user) return;
     const params = new URLSearchParams();
     if (debouncedSurveyResponseSearch) params.append('search', debouncedSurveyResponseSearch);
-    fetch(`/api/stores/${storeId}/surveys/responses?${params.toString()}`, { credentials: 'include' })
+    fetchWithAuth(`/api/stores/${storeId}/surveys/responses?${params.toString()}`, { credentials: 'include' })
       .then((r) => (r.ok ? r.json() : []))
       .then((data) => setSurveyResponses(data))
       .catch((err) => console.error('Survey responses fetch error:', err));
@@ -984,261 +982,41 @@ export default function StoreAdminPage() {
 
       case 'surveys':
         return (
-          <div className="space-y-5 p-4 lg:p-6">
-            <div>
-              <h2 className="text-lg font-semibold">アンケート管理</h2>
-              <p className="text-sm text-muted-foreground">アンケートフォームの編集・管理を行います</p>
+          <div>
+            <div className="px-4 pt-4 lg:px-6 lg:pt-6">
+              <StoreAdminGuide tab="surveys" />
             </div>
-            <StoreAdminGuide tab="surveys" />
-            <div className="space-y-6">
-              {/* フォーム管理セクション */}
-              {adminOptions.survey_forms && (
-              <div className="space-y-4">
-                <h3 className="text-sm font-semibold text-muted-foreground">フォーム管理</h3>
-                <GuideHint text={STORE_ADMIN_HINTS.surveyForms} />
-                  {surveyForms.filter(survey => {
-                    if (!formSearchQuery) return true;
-                    const query = formSearchQuery.toLowerCase();
-                    const surveyTitle = survey.config?.basic_info?.title || '';
-                    return surveyTitle.toLowerCase().includes(query);
-                  }).length === 0 ? (
-                    <div className="text-center py-8 text-muted-foreground">
-                      <FileText className="h-8 w-8 mx-auto mb-2 opacity-50" />
-                      <p className="text-sm">まだアンケートが作成されていません</p>
-                    </div>
-                  ) : (
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                      {surveyForms.filter(survey => {
-                        if (!formSearchQuery) return true;
-                        const query = formSearchQuery.toLowerCase();
-                        const surveyTitle = survey.config?.basic_info?.title || '';
-                        return surveyTitle.toLowerCase().includes(query);
-                      }).map((survey) => (
-                        <Card key={survey.id} className="shadow-sm hover:shadow-md transition-shadow border-border/60">
-                          <CardContent className="p-4">
-                            <div className="space-y-2.5">
-                              {/* アンケート名とステータス */}
-                              <div className="space-y-1">
-                                <div className="flex items-center gap-2 flex-wrap">
-                                  <h4 className="text-sm font-semibold">
-                                    {survey.config?.basic_info?.title || 'アンケート'}
-                                  </h4>
-                                  <Badge className={getFormStatusColor(survey.status)}>
-                                    {getFormStatusText(survey.status)}
-                                  </Badge>
-                                  {survey.draft_status === 'draft' && (
-                                    <Badge variant="outline" className="text-[rgb(244,144,49)] border-[rgb(244,144,49)]">
-                                      下書きあり
-                                    </Badge>
-                                  )}
-                                </div>
-                                <div className="hidden md:flex items-center gap-3 text-xs text-muted-foreground">
-                                  <div>
-                                    <span className="font-medium">アンケートID:</span>
-                                    <span className="ml-1 font-mono">{survey.id}</span>
-                                  </div>
-                                  <div>
-                                    <span className="font-medium">作成日:</span>
-                                    <span className="ml-1">{new Date(survey.created_at).toLocaleDateString('ja-JP')}</span>
-                                  </div>
-                                  <div>
-                                    <span className="font-medium">最終更新:</span>
-                                    <span className="ml-1">{new Date(survey.updated_at).toLocaleDateString('ja-JP')}</span>
-                                  </div>
-                                </div>
-                              </div>
-                              
-                              {/* 公開中URL */}
-                              {(survey as any).static_deploy?.deploy_url ? (
-                                <div className="space-y-2">
-                                  <div className="flex items-center justify-between">
-                                    <span className="text-sm font-medium">公開中URL</span>
-                                    <div className="flex gap-1">
-                                      <Button
-                                        variant="outline"
-                                        className="h-7 px-2 text-xs"
-                                        onClick={() => window.open(survey.static_deploy?.deploy_url, '_blank')}
-                                      >
-                                        <ExternalLink className="h-3 w-3 mr-1" />
-                                        開く
-                                      </Button>
-                                      <Button
-                                        variant="outline"
-                                        className="h-7 px-2 text-xs"
-                                        onClick={() => copyToClipboard(getFormCopyUrl(survey))}
-                                      >
-                                        <Copy className="h-3 w-3 mr-1" />
-                                        コピー
-                                      </Button>
-                                    </div>
-                                  </div>
-                                </div>
-                              ) : (
-                                <div className="text-xs text-muted-foreground bg-[rgb(254,225,190)] border border-[rgb(244,144,49)]/30 rounded p-2 text-[rgb(200,100,10)]">
-                                  📝 準備中 - 数秒後にページを再読み込みしてください
-                                </div>
-                              )}
-                              
-                              {/* 編集・プレビューボタン */}
-                              <div className="flex gap-2">
-                                <Button
-                                  variant="outline"
-                                  size="sm"
-                                  className="flex-1 h-9"
-                                  onClick={() => {
-                                    setEditingForm(survey);
-                                    setShowEditModal(true);
-                                  }}
-                                >
-                                  <Edit className="mr-2 h-4 w-4" />
-                                  編集
-                                </Button>
-                                <Button
-                                  variant="outline"
-                                  size="sm"
-                                  className="flex-1 h-9"
-                                  onClick={() => window.open(`/preview/${storeId}/surveys/${survey.id}`, '_blank')}
-                                >
-                                  <Eye className="mr-2 h-4 w-4" />
-                                  プレビュー
-                                </Button>
-                              </div>
-                            </div>
-                          </CardContent>
-                        </Card>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-
-                {/* 回答一覧 / 分析 の切り替え（分析を表示する店舗だけ） */}
-                {adminOptions.survey_analytics && (
-                  <div className="border-t pt-5 space-y-4" data-slot-name="survey-view">
-                    <ChipFilter
-                      ariaLabel="アンケートの表示"
-                      items={[{ value: 'list', label: '回答一覧' }, { value: 'analytics', label: '分析' }]}
-                      value={surveyView}
-                      onChange={setSurveyView}
-                    />
-                    {surveyView === 'analytics' && (
-                      <>
-                        <GuideHint text={STORE_ADMIN_HINTS.surveyAnalytics} />
-                        <SurveyAnalytics storeId={storeId} />
-                      </>
-                    )}
-                  </div>
-                )}
-
-                {/* 回答一覧セクション */}
-                <div className={adminOptions.survey_analytics ? (surveyView === 'analytics' ? 'hidden' : '') : 'border-t pt-5'}>
-                  <Card className="shadow-sm border-border/60">
-                    <CardHeader className="pb-4">
-                      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-                        <div>
-                      <CardTitle className="text-base">回答一覧</CardTitle>
-                      <CardDescription>{STORE_ADMIN_HINTS.surveyResponses}</CardDescription>
-                        </div>
-                        <Select 
-                          value={selectedSurveyFormId || 'all'} 
-                          onValueChange={(value) => setSelectedSurveyFormId(value === 'all' ? null : value)}
-                        >
-                          <SelectTrigger className="w-[200px]">
-                            <SelectValue placeholder="すべてのアンケート" />
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="all">すべてのアンケート</SelectItem>
-                            {surveyForms.map((form) => (
-                              <SelectItem key={form.id} value={form.id}>
-                                {form.config?.basic_info?.title || 'アンケート'}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                      </div>
-                    </CardHeader>
-                    <CardContent>
-                      <div className="mb-4">
-                        <SearchBar
-                          value={surveyResponseSearchQuery}
-                          onChange={setSurveyResponseSearchQuery}
-                          placeholder="回答内容 / 回答者で検索…"
-                          ariaLabel="アンケート回答を検索"
-                        />
-                      </div>
-                      {(() => {
-                        const filteredResponses = selectedSurveyFormId
-                          ? surveyResponses.filter((r: any) => r.survey_form_id === selectedSurveyFormId)
-                          : surveyResponses;
-
-                        if (filteredResponses.length === 0) {
-                          return (
-                      <div className="text-center py-12 text-muted-foreground">
-                        <ClipboardList className="h-12 w-12 mx-auto mb-4 opacity-50" />
-                        <p className="text-lg font-medium mb-2">
-                          {debouncedSurveyResponseSearch
-                            ? `「${debouncedSurveyResponseSearch}」に一致する回答が見つかりませんでした`
-                            : 'まだ回答がありません'}
-                        </p>
-                        <p className="text-sm">
-                          {debouncedSurveyResponseSearch
-                            ? '別のキーワードでお試しください'
-                            : 'アンケートフォームを公開すると、回答がここに表示されます'}
-                        </p>
-                            </div>
-                          );
-                        }
-
-                        return (
-                          <div className="space-y-4">
-                            {filteredResponses.map((response: any) => {
-                              const surveyForm = surveyForms.find(f => f.id === response.survey_form_id);
-                              const rawAnswers = response.answers || response.responses;
-                              const responses = typeof rawAnswers === 'string'
-                                ? JSON.parse(rawAnswers)
-                                : rawAnswers;
-
-                              return (
-                                <Card key={response.id} className="shadow-sm hover:shadow-md transition-shadow border-border/60">
-                                  <CardHeader className="pb-3">
-                                    <div className="flex items-center justify-between">
-                                      <div>
-                                        <CardTitle className="text-sm">
-                                          {surveyForm?.config?.basic_info?.title || 'アンケート'}
-                                        </CardTitle>
-                                        <CardDescription className="mt-1">
-                                          送信日時: {new Date(response.submitted_at).toLocaleString('ja-JP')}
-                                        </CardDescription>
-                                      </div>
-                                      <Badge variant="outline">
-                                        ID: {response.id.substring(0, 8)}...
-                                      </Badge>
-                                    </div>
-                                  </CardHeader>
-                                  <CardContent>
-                                    <div className="space-y-3">
-                                      {Object.entries(responses).map(([key, value]: [string, any]) => (
-                                        <div key={key} className="border-b pb-2 last:border-0">
-                                          <div className="font-medium text-sm text-muted-foreground mb-1">
-                                            {key}
-                                          </div>
-                                          <div className="text-sm">
-                                            {typeof value === 'string' ? value : JSON.stringify(value)}
-                                          </div>
-                                        </div>
-                                      ))}
-                      </div>
-                    </CardContent>
-                  </Card>
-                              );
-                            })}
-                          </div>
-                        );
-                      })()}
-                    </CardContent>
-                  </Card>
-                </div>
-              </div>
+            <SurveysTab
+              storeId={storeId}
+              view={surveysView}
+              onViewChange={(v) => {
+                const params = new URLSearchParams(searchParams.toString());
+                params.set('tab', 'surveys');
+                params.set('surveysView', v);
+                router.push(`/${storeId}/admin?${params.toString()}`);
+              }}
+              canSeeForms={adminOptions.survey_forms}
+              canSeeAnalytics={adminOptions.survey_analytics}
+              forms={surveyForms}
+              responses={surveyResponses}
+              search={surveyResponseSearchQuery}
+              onSearchChange={setSurveyResponseSearchQuery}
+              appliedSearch={debouncedSurveyResponseSearch}
+              onEditForm={(form) => {
+                setEditingForm(form);
+                setShowEditModal(true);
+              }}
+              onCopyFormUrl={(form) => copyToClipboard(getFormCopyUrl(form))}
+              onOpenCustomer={
+                customersTabVisible
+                  ? (customerId) => {
+                      setSelectedCustomerId(customerId);
+                      setShowCustomerDetail(true);
+                    }
+                  : undefined
+              }
+              analytics={<SurveyAnalytics storeId={storeId} />}
+            />
           </div>
         );
 
@@ -1461,7 +1239,7 @@ export default function StoreAdminPage() {
       default:
         return null;
     }
-  }, [activeTab, stats, filteredForms, reservations, surveyForms, storeId, store, user, formSearchQuery, reservationSearchQuery, debouncedReservationSearch, surveyResponseSearchQuery, debouncedSurveyResponseSearch, dashboardReservationSearch, debouncedDashboardReservationSearch, reservationView, router, searchParams, copyToClipboard, getFormName, selectedSurveyFormId, surveyResponses, surveyView, customersView, customersRefreshKey, customersTagFilter, selectedCustomerId, showCustomerDetail, showChat, lotteryForms, lotteryTodayCount, adminOptions, wallStats, wallTabVisible, navIds, chatState, showReservationDetail, forms, selectedReservation, isEditingReservation, customersTabVisible]);
+  }, [activeTab, stats, filteredForms, reservations, surveyForms, storeId, store, user, formSearchQuery, reservationSearchQuery, debouncedReservationSearch, surveyResponseSearchQuery, debouncedSurveyResponseSearch, dashboardReservationSearch, debouncedDashboardReservationSearch, reservationView, router, searchParams, copyToClipboard, getFormName, surveyResponses, surveysView, customersView, customersRefreshKey, customersTagFilter, selectedCustomerId, showCustomerDetail, showChat, lotteryForms, lotteryTodayCount, adminOptions, wallStats, wallTabVisible, navIds, chatState, showReservationDetail, forms, selectedReservation, isEditingReservation, customersTabVisible]);
 
   // 認証チェック中
   if (checkingAuth) {
