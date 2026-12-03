@@ -109,8 +109,8 @@ export const GUIDE_REQUESTS: GuideRequest[] = [
   {
     id: 'req-drag-on-phone',
     request: 'スマートフォンでも、カレンダーの予約をつかんで動かしたい',
-    verdict: 'cannot',
-    answer: 'ドラッグはパソコンのマウスだけです。スマートフォンでは「予約内容を編集」から変えます。',
+    verdict: 'can',
+    answer: '予約の帯を長押ししてから動かすと、別の日時に移せます。所要時間を変えるときは「予約内容を編集」から変えます。',
     cardIds: ['rsv-calendar'],
   },
   {
