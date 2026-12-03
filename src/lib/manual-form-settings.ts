@@ -153,6 +153,24 @@ function clearTimeWindows(node: unknown, depth = 0): void {
   }
 }
 
+/** メニュー / オプションの「予約フォームに表示する期間」「予約できる日の期間」を外す（入れ子をたどる。src/lib/menu-availability.ts） */
+function clearItemPeriods(node: unknown, depth = 0): void {
+  if (!node || typeof node !== 'object' || depth > 8) return;
+  if (Array.isArray(node)) {
+    node.forEach((child) => clearItemPeriods(child, depth + 1));
+    return;
+  }
+  const obj = node as Record<string, unknown>;
+  for (const key of ['display_period', 'booking_period']) {
+    const period = obj[key] as { enabled?: unknown } | undefined;
+    if (period && typeof period === 'object' && period.enabled === true) period.enabled = false;
+  }
+  for (const [key, value] of Object.entries(obj)) {
+    if (key === 'display_period' || key === 'booking_period') continue;
+    if (value && typeof value === 'object') clearItemPeriods(value, depth + 1);
+  }
+}
+
 /**
  * 手動予約フォームの設定（受付期間の制限を外す / 営業時間外・定休日も選べる）を、フォームの設定に反映する。
  * **渡した config を書き換える**（呼び出し側でコピーしてから渡すこと）。どちらも OFF なら何も変えない。
@@ -179,6 +197,8 @@ export function applyManualFormOverrides<T extends Partial<FormConfig>>(config: 
     cs.advance_booking_days = MANUAL_MAX_ADVANCE_DAYS;
     if (md) md.date_range_days = MANUAL_MAX_ADVANCE_DAYS;
     dropStaffKeys(PERIOD_KEYS);
+    // メニュー / オプションごとの期間（表示する期間・予約できる日の期間）も見ない
+    clearItemPeriods((config.menu_structure as { categories?: unknown } | undefined)?.categories);
   }
 
   if (s.ignoreBusinessHours) {

@@ -14,6 +14,8 @@ import TagInput from '@/components/customers/TagInput';
 import StaffScheduleEditor from './StaffScheduleEditor';
 import CategoryContentBlocksEditor from './CategoryContentBlocksEditor';
 import SubOptionsEditor from './SubOptionsEditor';
+import MenuAvailabilityEditor from './MenuAvailabilityEditor';
+import { toMenuAvailabilityValue, validateMenuAvailability, menuAvailabilityFieldsToSave, type MenuAvailabilityValue } from '@/lib/menu-availability';
 import MenuCapacityEditor, { toMenuCapacityValue, type MenuCapacityValue } from './MenuCapacityEditor';
 import { menuCapacityFieldsToSave } from '@/lib/menu-capacity';
 import PriceRangeFields from './PriceRangeFields';
@@ -863,9 +865,9 @@ const MenuOptionModal: React.FC<MenuOptionModalProps> = ({
   // 料金の幅（上限）と、料金の表示の自由入力（src/lib/price-range.ts）
   const [priceMax, setPriceMax] = useState('');
   const [priceLabel, setPriceLabel] = useState('');
-  const [timeWindowEnabled, setTimeWindowEnabled] = useState(false);
-  const [timeWindowStart, setTimeWindowStart] = useState('09:00');
-  const [timeWindowEnd, setTimeWindowEnd] = useState('18:00');
+  // 対応時間設定（曜日ごと）・予約フォームに表示する期間・予約できる日の期間（src/lib/menu-availability.ts）
+  const [availability, setAvailability] = useState<MenuAvailabilityValue>(toMenuAvailabilityValue(null));
+  const [availabilityError, setAvailabilityError] = useState<string | null>(null);
   // 同時刻に予約できる枠数（src/lib/menu-capacity.ts）
   const [capacity, setCapacity] = useState<MenuCapacityValue>(toMenuCapacityValue(null));
   const [additionalQuestions, setAdditionalQuestions] = useState<AdditionalQuestion[]>([]);
@@ -876,6 +878,8 @@ const MenuOptionModal: React.FC<MenuOptionModalProps> = ({
   React.useEffect(() => {
     setSubOptions(toSubOptionsEditorValue(option));
     setCapacity(toMenuCapacityValue(option));
+    setAvailability(toMenuAvailabilityValue(option));
+    setAvailabilityError(null);
     if (option) {
       setName(option.name);
       setPrice(formatPrice(option.price.toString()));
@@ -886,9 +890,6 @@ const MenuOptionModal: React.FC<MenuOptionModalProps> = ({
       setPriceMax(option.price_max ? String(option.price_max) : '');
       setPriceLabel(option.price_label || '');
       setHideDuration(option.hide_duration || false);
-      setTimeWindowEnabled(option.time_window_enabled === true);
-      setTimeWindowStart(option.time_window_start || '09:00');
-      setTimeWindowEnd(option.time_window_end || '18:00');
       setAdditionalQuestions(option.additional_questions || []);
       setExtraMessage(option.extra_message);
     } else {
@@ -901,15 +902,19 @@ const MenuOptionModal: React.FC<MenuOptionModalProps> = ({
       setPriceMax('');
       setPriceLabel('');
       setHideDuration(false);
-      setTimeWindowEnabled(false);
-      setTimeWindowStart('09:00');
-      setTimeWindowEnd('18:00');
       setAdditionalQuestions([]);
       setExtraMessage(undefined);
     }
   }, [option]);
 
   const handleSave = () => {
+    // 対応時間設定・期間の入力に不備があれば保存しない（欄の下に理由を出す）
+    const availabilityProblem = validateMenuAvailability(availability);
+    if (availabilityProblem) {
+      setAvailabilityError(availabilityProblem);
+      setTimeout(() => document.querySelector('[data-slot="menu-availability-error"]')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 0);
+      return;
+    }
     const newOption: MenuOption = {
       id: option?.id || `option_${Date.now()}`,
       name,
@@ -923,9 +928,7 @@ const MenuOptionModal: React.FC<MenuOptionModalProps> = ({
       price_max: sanitizePriceMax(parsePrice(price), priceMax),
       price_label: normalizePriceLabel(priceLabel),
       hide_duration: hideDuration || undefined,
-      time_window_enabled: timeWindowEnabled || undefined,
-      time_window_start: timeWindowEnabled ? timeWindowStart : undefined,
-      time_window_end: timeWindowEnabled ? timeWindowEnd : undefined,
+      ...menuAvailabilityFieldsToSave(availability),
       additional_questions: additionalQuestions.length > 0 ? additionalQuestions : undefined,
       extra_message: extraMessage,
       ...menuCapacityFieldsToSave(capacity, false),
@@ -1078,45 +1081,14 @@ const MenuOptionModal: React.FC<MenuOptionModalProps> = ({
               theme={theme}
             />
 
-            {/* このオプションの対応時間設定 */}
-            <div className={`p-3 rounded-md ${themeClasses.card}`}>
-              <div className="flex items-center justify-between">
-                <div>
-                  <h4 className={`text-sm font-medium ${themeClasses.text.primary}`}>このオプションの対応時間設定</h4>
-                  <p className={`text-xs ${themeClasses.text.tertiary} mt-1`}>
-                    ONにすると、選択時は指定した時間帯だけ予約カレンダーで〇になります（時間帯外は✕）
-                  </p>
-                </div>
-                <label className="relative inline-flex items-center cursor-pointer ml-4 shrink-0">
-                  <input
-                    type="checkbox"
-                    checked={timeWindowEnabled}
-                    onChange={(e) => setTimeWindowEnabled(e.target.checked)}
-                    className="sr-only"
-                  />
-                  <div className={`w-11 h-6 rounded-full transition-colors ${timeWindowEnabled ? themeClasses.toggle.enabled : themeClasses.toggle.disabled}`}>
-                    <div className={`w-5 h-5 bg-white rounded-full shadow-md transform transition-transform ${timeWindowEnabled ? 'translate-x-5' : 'translate-x-0'} mt-0.5 ml-0.5`}></div>
-                  </div>
-                </label>
-              </div>
-              {timeWindowEnabled && (
-                <div className="flex items-center gap-2 mt-3">
-                  <input
-                    type="time"
-                    value={timeWindowStart}
-                    onChange={(e) => setTimeWindowStart(e.target.value)}
-                    className={`px-3 py-2 rounded-md ${themeClasses.input}`}
-                  />
-                  <span className={`${themeClasses.text.secondary}`}>〜</span>
-                  <input
-                    type="time"
-                    value={timeWindowEnd}
-                    onChange={(e) => setTimeWindowEnd(e.target.value)}
-                    className={`px-3 py-2 rounded-md ${themeClasses.input}`}
-                  />
-                </div>
-              )}
-            </div>
+            {/* このオプションの対応時間設定（曜日ごと）・表示する期間・予約できる日の期間 */}
+            <MenuAvailabilityEditor
+              value={availability}
+              onChange={(v) => { setAvailability(v); setAvailabilityError(null); }}
+              kind="option"
+              error={availabilityError}
+              theme={theme}
+            />
 
             {/* このオプションの枠数設定 */}
             <MenuCapacityEditor value={capacity} onChange={setCapacity} kind="option" theme={theme} />
@@ -1191,9 +1163,9 @@ const MenuItemModal: React.FC<MenuItemModalProps> = ({
   // 料金の幅（上限）と、料金の表示の自由入力（src/lib/price-range.ts）
   const [priceMax, setPriceMax] = useState('');
   const [priceLabel, setPriceLabel] = useState('');
-  const [timeWindowEnabled, setTimeWindowEnabled] = useState(false);
-  const [timeWindowStart, setTimeWindowStart] = useState('09:00');
-  const [timeWindowEnd, setTimeWindowEnd] = useState('18:00');
+  // 対応時間設定（曜日ごと）・予約フォームに表示する期間・予約できる日の期間（src/lib/menu-availability.ts）
+  const [availability, setAvailability] = useState<MenuAvailabilityValue>(toMenuAvailabilityValue(null));
+  const [availabilityError, setAvailabilityError] = useState<string | null>(null);
   // 同時刻に予約できる枠数（src/lib/menu-capacity.ts）
   const [capacity, setCapacity] = useState<MenuCapacityValue>(toMenuCapacityValue(null));
   const [additionalQuestions, setAdditionalQuestions] = useState<AdditionalQuestion[]>([]);
@@ -1202,6 +1174,8 @@ const MenuItemModal: React.FC<MenuItemModalProps> = ({
   React.useEffect(() => {
     if (isOpen) {
       setCapacity(toMenuCapacityValue(menuItem));
+      setAvailability(toMenuAvailabilityValue(menuItem));
+      setAvailabilityError(null);
       if (menuItem) {
         setName(menuItem.name || '');
         setPrice(menuItem.price ? formatPrice(menuItem.price.toString()) : '');
@@ -1219,9 +1193,6 @@ const MenuItemModal: React.FC<MenuItemModalProps> = ({
         setPriceMax(menuItem.price_max ? String(menuItem.price_max) : '');
         setPriceLabel(menuItem.price_label || '');
         setHideDuration(menuItem.hide_duration || false);
-        setTimeWindowEnabled(menuItem.time_window_enabled === true);
-        setTimeWindowStart(menuItem.time_window_start || '09:00');
-        setTimeWindowEnd(menuItem.time_window_end || '18:00');
         setAdditionalQuestions(menuItem.additional_questions || []);
         setExtraMessage(menuItem.extra_message);
         setSubOptions(toSubOptionsEditorValue(menuItem));
@@ -1243,9 +1214,6 @@ const MenuItemModal: React.FC<MenuItemModalProps> = ({
       setPriceMax('');
       setPriceLabel('');
         setHideDuration(false);
-        setTimeWindowEnabled(false);
-        setTimeWindowStart('09:00');
-        setTimeWindowEnd('18:00');
         setAdditionalQuestions([]);
         setExtraMessage(undefined);
       }
@@ -1253,6 +1221,13 @@ const MenuItemModal: React.FC<MenuItemModalProps> = ({
   }, [menuItem, isOpen]);
 
   const handleSave = () => {
+    // 対応時間設定・期間の入力に不備があれば保存しない（欄の下に理由を出す）
+    const availabilityProblem = validateMenuAvailability(availability);
+    if (availabilityProblem) {
+      setAvailabilityError(availabilityProblem);
+      setTimeout(() => document.querySelector('[data-slot="menu-availability-error"]')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 0);
+      return;
+    }
     const newMenuItem: MenuItem = {
       id: menuItem?.id || `menu_${Date.now()}`,
       name,
@@ -1271,9 +1246,7 @@ const MenuItemModal: React.FC<MenuItemModalProps> = ({
       price_max: sanitizePriceMax(parsePrice(price), priceMax),
       price_label: normalizePriceLabel(priceLabel),
       hide_duration: hideDuration || undefined,
-      time_window_enabled: timeWindowEnabled || undefined,
-      time_window_start: timeWindowEnabled ? timeWindowStart : undefined,
-      time_window_end: timeWindowEnabled ? timeWindowEnd : undefined,
+      ...menuAvailabilityFieldsToSave(availability),
       additional_questions: additionalQuestions.length > 0 ? additionalQuestions : undefined,
       extra_message: extraMessage,
       ...menuCapacityFieldsToSave(capacity, !asCategoryOption),
@@ -1676,45 +1649,14 @@ const MenuItemModal: React.FC<MenuItemModalProps> = ({
               theme={theme}
             />
 
-            {/* このメニューの対応時間設定 */}
-            <div className={`p-3 rounded-md ${themeClasses.card}`}>
-              <div className="flex items-center justify-between">
-                <div>
-                  <h4 className={`text-sm font-medium ${themeClasses.text.primary}`}>このメニューの対応時間設定</h4>
-                  <p className={`text-xs ${themeClasses.text.tertiary} mt-1`}>
-                    ONにすると、選択時は指定した時間帯だけ予約カレンダーで〇になります（時間帯外は✕）
-                  </p>
-                </div>
-                <label className="relative inline-flex items-center cursor-pointer ml-4 shrink-0">
-                  <input
-                    type="checkbox"
-                    checked={timeWindowEnabled}
-                    onChange={(e) => setTimeWindowEnabled(e.target.checked)}
-                    className="sr-only"
-                  />
-                  <div className={`w-11 h-6 rounded-full transition-colors ${timeWindowEnabled ? themeClasses.toggle.enabled : themeClasses.toggle.disabled}`}>
-                    <div className={`w-5 h-5 bg-white rounded-full shadow-md transform transition-transform ${timeWindowEnabled ? 'translate-x-5' : 'translate-x-0'} mt-0.5 ml-0.5`}></div>
-                  </div>
-                </label>
-              </div>
-              {timeWindowEnabled && (
-                <div className="flex items-center gap-2 mt-3">
-                  <input
-                    type="time"
-                    value={timeWindowStart}
-                    onChange={(e) => setTimeWindowStart(e.target.value)}
-                    className={`px-3 py-2 rounded-md ${themeClasses.input}`}
-                  />
-                  <span className={`${themeClasses.text.secondary}`}>〜</span>
-                  <input
-                    type="time"
-                    value={timeWindowEnd}
-                    onChange={(e) => setTimeWindowEnd(e.target.value)}
-                    className={`px-3 py-2 rounded-md ${themeClasses.input}`}
-                  />
-                </div>
-              )}
-            </div>
+            {/* このメニューの対応時間設定（曜日ごと）・表示する期間・予約できる日の期間 */}
+            <MenuAvailabilityEditor
+              value={availability}
+              onChange={(v) => { setAvailability(v); setAvailabilityError(null); }}
+              kind={asCategoryOption ? 'option' : 'menu'}
+              error={availabilityError}
+              theme={theme}
+            />
 
             {/* このメニュー（カテゴリー共通オプション）の枠数設定 */}
             <MenuCapacityEditor value={capacity} onChange={setCapacity} kind={asCategoryOption ? 'option' : 'menu'} theme={theme} />
