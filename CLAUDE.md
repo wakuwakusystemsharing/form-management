@@ -446,6 +446,15 @@ EMAIL_FROM_ADDRESS=                     # 例: 予約通知 <noreply@send.your-d
   - 動きは CSS だけ（`globals.css` の「店舗管理者ページの新しい枠とダッシュボードの動き」= `dash-press` / `dash-row` / `admin-nav-item`）。DB の変更なし
   - Vitest: `store-dashboard.test.ts` / `store-dashboard-api.local.test.ts` / `admin-api-auth.test.ts`
 
+**店舗管理者ページの「アンケート管理」タブ（デザインの一新の 4 つ目の前半。回答一覧・フォーム・回答の内容。分析の中身は次の回）:**
+- タブ全体は `src/components/surveys/SurveysTab.tsx`（見出し + 上の切り替え「回答一覧 / フォーム / 分析」= `?tab=surveys&surveysView=list|forms|analytics`。`resolveSurveysView(view, { forms, analytics })` = 既定は回答一覧。`survey_forms` / `survey_analytics` を出していない店舗ではその切り替えを出さず、回答一覧になる。**前は 1 ページに フォーム管理 → 回答一覧 / 分析 が縦に並んでいた**）。回答・フォームの読み込みと検索の言葉はページ（`admin/page.tsx`）が持ち、**どの回答を開いているか・アンケートの絞り込み・重ねて開く画面は、この部品が持つ**（保存の処理が無いので、顧客管理・予約管理と違いページに持たせていない）。「分析」は今までの `SurveyAnalytics` を入れている
+- **回答一覧**: 1 件 1 行（`data-slot="survey-response-row"`。回答した時刻・回答した人・アンケート名・回答の出だし = 回答のある最初の 2 つ）を、回答した日（日本時間）ごとに新しい順でまとめる（見出しは 今日 / 昨日 / 12月5日（土）= 予約一覧と同じ `reservationDayLabel`）。一度に出すのは `SURVEY_RESPONSE_PAGE_SIZE` = 100 件（「さらに表示」）。アンケートの絞り込みはフォームが 2 つ以上のときだけ出す。**前は全部の回答の全部の質問を縦に並べていた**
+  - **回答の内容の出し方**: この部品の横幅が `SURVEY_PANE_MIN_WIDTH` = 960px 以上（`ResizeObserver`。画面の幅ではない）なら、一覧の右の欄（`data-slot="surveys-pane"`）に出す。狭いときは `MobileSheet` で重ねて開く（スマホ = 全画面）。中身はどちらも `SurveyResponseDetail.tsx`。選んでいた回答がいまの一覧に無くなったら（検索・絞り込み）、選んでいないものとして扱う
+  - **回答した人** = 顧客の名前 → LINE の表示名（`surveys.line_display_name`）→ 「名前なし」（`surveyRespondentName`）。**LINE のユーザー ID は画面に出さない**（Vitest で検査）
+  - **「顧客を開く」**: `GET /api/stores/{storeId}/surveys/responses` が各行に `customer_id` / `customer_name` を付ける（`attachSurveyRespondents` = 同じ店舗で LINE のユーザー ID が同じ顧客。**友だちだけの顧客（`line_friend_only`）には付けない**。顧客を読めなかったときは付けずに回答だけ返す）。ボタンは `customer_id` があり、顧客管理を出している店舗だけ（顧客詳細は重ねて開く。狭い画面では回答の画面を閉じてから開く）。**同じ API の検索は、回答の内容に加えて、顧客の名前・LINE の表示名でも探せるようにした**（`matchesSurveyResponseSearch`。前は回答の内容だけ。テナント側 店舗ページ・顧客詳細のアンケートのタブも同じ API を使う）
+- **フォーム**: カードに 状態・「公開中URL」の 開く / コピー・編集・プレビュー・「回答 N 件」（押すと、そのアンケートに絞り込んだ回答一覧へ。検索中は出さない = 件数が検索に合ったぶんだけになるため）。アンケート ID と作成日は出さなくなった（最終更新は出す）
+- 純粋ロジック `src/lib/survey-response-list.ts`（`surveyAnswerEntries` = 文字列の JSON も読む・読めない内容は空 / `surveyAnswerPreview` / `surveySubmittedParts` = 日本時間の日付と時刻 / `groupSurveyResponsesByDay`）。DB の変更なし。Vitest: `survey-response-list.test.ts` / `surveys-tab-view.test.ts`（jsdom。幅は `clientWidth` を差し替えて確かめる）/ `survey-responses-api.local.test.ts`
+
 **店舗管理者ページの「予約管理」タブ（デザインの一新の 2 つ目。予約一覧・フォーム・予約詳細。分析の中身は上の「予約分析機能」）:**
 - 部品は `src/components/reservations/`: `ReservationsTab.tsx`（タブ全体）/ `ReservationDetail.tsx`（予約の詳細）/ `ReservationBadges.tsx`（`ExternalBadge` = 外部予約メール連携の媒体 / `ManualEntryBadge` = 店舗登録）。**予約の読み込み・保存の状態はページ（`admin/page.tsx`）が持ち、部品は表示と絞り込みだけ**
 - **上の切り替えで 3 つに分ける**（`?tab=reservations&view=list|forms|analytics`。`resolveReservationView(view, canSeeForms)` = 既定は予約一覧。`reservation_forms` を出していない店舗では「フォーム」を出さず、`view=forms` は一覧になる）。前は 1 ページに フォーム管理 → 一覧 / 分析 が縦に並んでいた。「分析」は共用の部品 `ReservationAnalytics` を入れている（上の「予約分析機能」）
