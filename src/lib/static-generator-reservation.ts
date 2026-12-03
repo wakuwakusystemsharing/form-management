@@ -27,6 +27,7 @@ import type { FlatMenuOption, SubOptionHost } from './sub-options';
 import { PRICE_RANGE_RUNTIME_JS, itemPriceText } from './price-range';
 import { REQUIRED_OPTIONS_RUNTIME_JS } from './required-options';
 import { MENU_CAPACITY_RUNTIME_JS, collectMenuCapacities } from './menu-capacity';
+import { MENU_AVAILABILITY_RUNTIME_JS } from './menu-availability';
 import { ADDITIONAL_QUESTION_MAX_DEPTH, flattenAdditionalQuestions } from './additional-question-tree';
 import { applyManualFormOverrides, resolveManualFormSettings } from './manual-form-settings';
 
@@ -338,6 +339,7 @@ ${SUB_OPTIONS_RUNTIME_JS}
 ${PRICE_RANGE_RUNTIME_JS}
 ${REQUIRED_OPTIONS_RUNTIME_JS}
 ${MENU_CAPACITY_RUNTIME_JS}
+${MENU_AVAILABILITY_RUNTIME_JS}
 ${WAITLIST_RUNTIME_JS}
 function formatDateTimeForDisplay(value) {
     // "2026-04-30T15:08[:00]" → "2026年04月30日 15:08"
@@ -436,6 +438,9 @@ class BookingForm {
                 this.state.selectedDate = '';
                 this.state.selectedTime = '';
             }
+
+            // 「予約フォームに表示する期間」の外のメニュー / オプションを隠す
+            try { this.applyPeriodVisibility(); } catch (e) {}
 
             // 日時欄の初期表示制御（hide_datetime_until_menu_selected 対応）。
             // カレンダーモードは表示時に空き状況を取得 → renderCalendar。
@@ -633,6 +638,8 @@ class BookingForm {
         if (!src) return;
         this.state.menuChangeMode = true;
         this.state.menuChangePickDatetime = false;
+        // 表示する期間の外で隠していたメニュー / オプションを出し直す（メニュー変更フォームでは隠さない）
+        try { this.applyPeriodVisibility(); } catch (e) {}
         document.body.classList.add('menu-change-mode');
         const title = document.querySelector('.form-header h1');
         if (title) title.textContent = 'メニュー変更フォーム';
@@ -2527,8 +2534,10 @@ class BookingForm {
                 if (sp) widen(toMin(sp.open, '09:00'), toMin(sp.close, '18:00'));
             });
         });
-        // 選択中メニュー/オプションの対応時間設定（セルごとの判定用に1回だけ計算）
-        const menuTimeWindows = this.getActiveTimeWindows();
+        // 選択中メニュー/オプションの「対応時間設定」「予約できる日の期間」（セルごとの判定用に1回だけ集める。src/lib/menu-availability.ts）
+        const availabilityItems = this.getSelectedAvailabilityItems();
+        const availabilityNeedsHoliday = maUsesHolidayRow(availabilityItems);
+        const availabilityHolidayCache = {};
 
         const rawInterval = primaryCs?.time_interval;
         const timeInterval = (rawInterval === 10 || rawInterval === 15 || rawInterval === 20 || rawInterval === 30 || rawInterval === 45 || rawInterval === 60 || rawInterval === 120) ? rawInterval : 30;
@@ -2598,11 +2607,18 @@ class BookingForm {
         // 「このメニューの枠数だけで決める」: 全体の枠数（同時刻に埋まるイベント数）を見ない。スタッフ選択のフォームではスタッフの空きを必ず見る
         const ignoreTotal = capacity.ignoreTotal && !this.isStaffCalendarMode();
 
-        // メニュー/オプションの対応時間設定（すべての時間帯に収まらないスロットは✕）
+        // メニュー/オプションの対応時間設定（曜日ごとの設定を含む。すべての項目の時間帯に収まらないスロットは✕）と、
+        // 予約できる日の期間（期間の外の日は✕）
         let isWithinMenuWindows = true;
-        if (menuTimeWindows.length > 0) {
+        if (availabilityItems.length > 0) {
+            const slotYmd = formatLocalYmd(date);
+            let slotIsHoliday = false;
+            if (availabilityNeedsHoliday) {
+                if (availabilityHolidayCache[slotYmd] === undefined) availabilityHolidayCache[slotYmd] = !!getEffectiveHolidayType(date);
+                slotIsHoliday = availabilityHolidayCache[slotYmd];
+            }
             const slotMin = parseInt(time.split(':')[0], 10) * 60 + parseInt(time.split(':')[1], 10);
-            isWithinMenuWindows = menuTimeWindows.every(w => slotMin >= w.start && slotMin < w.end);
+            isWithinMenuWindows = maDateBookable(availabilityItems, slotYmd) && maSlotWithin(availabilityItems, date.getDay(), slotIsHoliday, slotMin);
         }
 
         // 終了時間が翌日になる場合は不可
@@ -2920,6 +2936,24 @@ class BookingForm {
         
         try {
             const selectionData = JSON.parse(savedData);
+            // 「予約フォームに表示する期間」の外のメニュー / オプションは復元しない
+            const periodHidden = this.getPeriodHidden();
+            if (periodHidden.menus.length > 0 || periodHidden.options.length > 0) {
+                const sm = selectionData.selectedMenus || {};
+                Object.keys(sm).forEach(cid => {
+                    const removed = (sm[cid] || []).filter(id => periodHidden.menus.indexOf(id) !== -1);
+                    removed.forEach(id => {
+                        if (selectionData.selectedSubMenus) delete selectionData.selectedSubMenus[id];
+                        if (selectionData.selectedMenuOptions) delete selectionData.selectedMenuOptions[id];
+                    });
+                    sm[cid] = (sm[cid] || []).filter(id => periodHidden.menus.indexOf(id) === -1);
+                    if (sm[cid].length === 0) delete sm[cid];
+                });
+                const so = selectionData.selectedMenuOptions || {};
+                Object.keys(so).forEach(mid => {
+                    so[mid] = (so[mid] || []).filter(id => periodHidden.options.indexOf(id) === -1);
+                });
+            }
             
             // データが1週間以内のもののみ復元
             const oneWeekAgo = Date.now() - (7 * 24 * 60 * 60 * 1000);
@@ -4206,7 +4240,22 @@ class BookingForm {
             const visitOpt = (this.config.visit_count_selection.options || []).find(o => o.value === this.state.visitCount);
             if (visitOpt && Array.isArray(visitOpt.hidden_option_ids)) visitOpt.hidden_option_ids.forEach(id => hidden.push(id));
         }
+        this.getPeriodHidden().options.forEach(id => hidden.push(id));
         return hidden;
+    }
+
+    // 「予約フォームに表示する期間」の外にあるメニュー / オプション（src/lib/menu-availability.ts）。
+    // メニュー変更フォームでは隠さない（いまの予約のメニューを残したまま、オプションだけ変えられるように）
+    getPeriodHidden() {
+        if (this.state.menuChangeMode) return { menus: [], options: [] };
+        return maPeriodHidden(this.config.menu_structure?.categories || [], Date.now());
+    }
+
+    // 表示する期間の外の項目を隠す（隠す項目があるとき・前に隠していたときだけ動く）
+    applyPeriodVisibility() {
+        const hidden = this.getPeriodHidden();
+        if (hidden.menus.length === 0 && hidden.options.length === 0 && !this.periodHiddenApplied) return;
+        this.applyStaffMenuVisibility();
     }
 
     // 「このメニューを選んだらオプション必須」なのに選ばれていないもの（選択中のメニューだけ。隠れているオプションは対象外）
@@ -4225,10 +4274,16 @@ class BookingForm {
         const ss = this.config.staff_selection;
         const staffEnabled = !!(ss && ss.enabled === true);
         const visitEnabled = this.config.visit_count_selection?.enabled === true;
-        if (!staffEnabled && !visitEnabled) return;
+        // 「予約フォームに表示する期間」の外の項目（前に隠していたら、期間に入ったあと・メニュー変更フォームで出し直す）
+        const periodHidden = this.getPeriodHidden();
+        const periodActive = periodHidden.menus.length > 0 || periodHidden.options.length > 0;
+        if (!staffEnabled && !visitEnabled && !periodActive && !this.periodHiddenApplied) return;
+        this.periodHiddenApplied = periodActive;
         const member = staffEnabled ? (ss.staff || []).find(m => m && m.id === this.state.selectedStaffId) : null;
         const hiddenMenus = new Set(member && Array.isArray(member.hidden_menu_ids) ? member.hidden_menu_ids : []);
         const hiddenOptions = new Set(member && Array.isArray(member.hidden_option_ids) ? member.hidden_option_ids : []);
+        periodHidden.menus.forEach(id => hiddenMenus.add(id));
+        periodHidden.options.forEach(id => hiddenOptions.add(id));
         // ご来店回数の選択肢ごとの非表示設定も合算（スタッフと両方ある場合は和集合 = どちらかで非表示なら非表示）
         if (visitEnabled && this.state.visitCount) {
             const visitOpt = (this.config.visit_count_selection.options || []).find(o => o.value === this.state.visitCount);
@@ -4342,19 +4397,13 @@ class BookingForm {
         }
     }
 
-    // 選択中のメニュー/オプションの「対応時間設定」を集める（分単位の時間帯リスト）
-    // 複数指定されている場合はすべての時間帯に収まるスロットのみ〇になる
-    getActiveTimeWindows() {
+    // 選択中のメニュー/オプションのうち、「対応時間設定」か「予約できる日の期間」を持つものを集める
+    // 複数あるときは、すべての項目の条件を満たすスロットのみ〇になる（判定は maSlotWithin / maDateBookable）
+    getSelectedAvailabilityItems() {
         const windows = [];
         const add = (item) => {
-            if (!item || item.time_window_enabled !== true) return;
-            const parse = (t, fallback) => {
-                const m = /^([0-9]{1,2}):([0-9]{2})$/.exec(t || '');
-                return m ? parseInt(m[1], 10) * 60 + parseInt(m[2], 10) : fallback;
-            };
-            const start = parse(item.time_window_start, 0);
-            const end = parse(item.time_window_end, 24 * 60);
-            if (end > start) windows.push({ start, end });
+            if (!item) return;
+            if (item.time_window_enabled === true || (item.booking_period && item.booking_period.enabled === true)) windows.push(item);
         };
         const cats = this.config.menu_structure?.categories || [];
         const allowCross = this.config.menu_structure?.allow_cross_category_selection || false;
