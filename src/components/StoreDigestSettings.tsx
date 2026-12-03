@@ -200,6 +200,35 @@ export default function StoreDigestSettings({ storeId }: { storeId: string }) {
                       </span>
                     </label>
                   ))}
+                  <label className="flex items-start gap-2 border-t pt-2 text-sm">
+                    <Checkbox
+                      checked={settings.reservation.quiet.enabled}
+                      onCheckedChange={(v) => patch({ reservation: { ...settings.reservation, quiet: { ...settings.reservation.quiet, enabled: v === true } } })}
+                      className="mt-0.5"
+                      data-slot="reservation-notify-quiet"
+                    />
+                    <span>
+                      夜間は LINE で知らせない
+                      <span className="block text-xs text-muted-foreground">この時間帯に入った予約・キャンセル・変更は、LINE では知らせません（あとからまとめて送ることもしません）。メールは時間帯に関係なく届きます。</span>
+                    </span>
+                  </label>
+                  {settings.reservation.quiet.enabled && (
+                    <div className="flex flex-wrap items-center gap-2 pl-6 text-sm">
+                      {(['start', 'end'] as const).map((key) => (
+                        <span key={key} className="inline-flex items-center gap-2">
+                          <select
+                            className="h-10 rounded-md border border-input bg-background px-2 text-base md:text-sm"
+                            value={settings.reservation.quiet[key]}
+                            onChange={(e) => patch({ reservation: { ...settings.reservation, quiet: { ...settings.reservation.quiet, [key]: Number(e.target.value) } } })}
+                            aria-label={key === 'start' ? '知らせない時間帯の始まり' : '知らせない時間帯の終わり'}
+                          >
+                            {Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{h} 時</option>)}
+                          </select>
+                          {key === 'start' ? 'から' : 'まで'}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                   <p className="text-[11px] text-muted-foreground">LINE で受け取ると、公式 LINE の通数を使います（1 回のお知らせ × スタッフの人数）。予約の多い店舗は、メールで受け取るか、知らせる内容をしぼってください。</p>
                 </div>
               )}

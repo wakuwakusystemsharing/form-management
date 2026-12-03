@@ -89,6 +89,20 @@ describe('予約のお知らせ（local）', () => {
     expect(emails).toHaveLength(0);
   });
 
+  it('夜間は LINE で知らせない: LINE は送らず、メールは送る。昼は LINE も送る。テスト送信は時間帯を見ない', async () => {
+    await digest.saveDigestSettings('st0001', { ...on, reservation: { enabled: true, quiet: { enabled: true, start: 22, end: 8 } } });
+    // JST 2026-12-10 23:30
+    const night = await svc.notifyReservationEvent({ storeId: 'st0001', kind: 'created', reservation, origin, now: new Date('2026-12-10T14:30:00Z') }, senders);
+    expect(night).toMatchObject({ email_sent: 1, line_sent: 0, quiet: true });
+    expect(pushes).toHaveLength(0);
+    // JST 2026-12-10 12:00
+    const noon = await svc.notifyReservationEvent({ storeId: 'st0001', kind: 'created', reservation, origin, now: new Date('2026-12-10T03:00:00Z') }, senders);
+    expect(noon.line_sent).toBe(2);
+    const test = await svc.sendReservationNotifyTest('st0001', origin, new Date('2026-12-10T14:30:00Z'), senders);
+    expect(test.ok && test.value.line_sent).toBe(2);
+    await digest.saveDigestSettings('st0001', on);
+  });
+
   it('予約した本人がスタッフのときは、その人には送らない', async () => {
     await svc.notifyReservationEvent({ storeId: 'st0001', kind: 'created', reservation: { ...reservation, line_user_id: 'Ustaff1' }, origin }, senders);
     expect(pushes.map((p) => p.to)).toEqual(['Ustaff2']);

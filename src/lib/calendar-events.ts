@@ -12,6 +12,7 @@
  *   このシステムから入れた予定（NAS_EVENT_MARK の印つき）は、設定に関係なく中身を返す
  */
 import { WEEKDAY_LABELS, addDays, diffDays, isValidYmd, parseYmd, timeToMinutes, weekdayOf, type GoogleEventInput } from '@/lib/reservation-calendar';
+import { isEventColorId } from '@/lib/calendar-colors';
 
 export const CALENDAR_EVENT_TITLE_MAX = 100;
 export const CALENDAR_EVENT_MEMO_MAX = 1000;
@@ -97,6 +98,8 @@ export interface CalendarEventInput {
   end_time?: string;
   /** くり返し（入れるときだけ。変更では使わない） */
   repeat?: EventRepeat;
+  /** 予定の色（Google カレンダーの colorId）。'' = 色なし（カレンダーの色）。届かなかったときは変えない */
+  color?: string;
 }
 
 export type CalendarEventValidation = { ok: true; value: CalendarEventInput } | { ok: false; error: string };
@@ -139,6 +142,10 @@ export function validateCalendarEventInput(raw: unknown): CalendarEventValidatio
   if (title !== undefined) value.title = title;
   const memo = cleanText(r.memo, CALENDAR_EVENT_MEMO_MAX);
   if (memo !== undefined) value.memo = memo;
+  if (r.color !== undefined && r.color !== null) {
+    if (r.color !== '' && !isEventColorId(r.color)) return { ok: false, error: '色を選び直してください' };
+    value.color = r.color as string;
+  }
   const repeat = validateEventRepeat(r.repeat, value);
   if (!repeat.ok) return { ok: false, error: repeat.error };
   if (repeat.value) value.repeat = repeat.value;
@@ -246,6 +253,7 @@ export function buildSeriesUpdateBody(master: GoogleEventDetail, value: Calendar
   }
   if (value.title !== undefined) body.summary = value.title || CALENDAR_EVENT_DEFAULT_TITLE;
   if (value.memo !== undefined) body.description = value.memo;
+  if (value.color !== undefined) body.colorId = value.color || null;
   return { ok: true, body };
 }
 
@@ -260,6 +268,7 @@ export interface GoogleEventBody {
   end: { date?: string | null; dateTime?: string | null; timeZone?: string | null };
   extendedProperties?: { private: Record<string, string> };
   recurrence?: string[];
+  colorId?: string | null;
 }
 
 /**
@@ -281,10 +290,13 @@ export function buildGoogleEventBody(value: CalendarEventInput, mode: 'create' |
     body.description = value.memo || '';
     body.extendedProperties = { private: { [NAS_EVENT_MARK]: '1' } };
     if (value.repeat) body.recurrence = [buildRecurrenceRule(value.repeat, value)];
+    if (value.color) body.colorId = value.color;
     return body;
   }
+  // 色: '' = 色を外す（null で消す）
   if (value.title !== undefined) body.summary = value.title || CALENDAR_EVENT_DEFAULT_TITLE;
   if (value.memo !== undefined) body.description = value.memo;
+  if (value.color !== undefined) body.colorId = value.color || null;
   return body;
 }
 
@@ -295,6 +307,7 @@ export function buildGoogleEventBody(value: CalendarEventInput, mode: 'create' |
 /** Google カレンダーの予定のうち、ここで読む項目 */
 export interface GoogleEventDetail extends GoogleEventInput {
   description?: string | null;
+  colorId?: string | null;
   recurringEventId?: string | null;
   extendedProperties?: { private?: Record<string, string> | null } | null;
 }
@@ -325,6 +338,8 @@ export interface BusyEventInfo {
   editable: boolean;
   /** くり返しの予定の 1 回ぶんか */
   recurring: boolean;
+  /** 予定ごとの色（Google カレンダーの colorId）。選んでいなければ null */
+  color?: string | null;
   external?: ExternalEventInfo;
 }
 
@@ -383,6 +398,7 @@ export function describeGoogleEvent(
     endTime,
     editable: opts.canEdit && !external,
     recurring: !!ev.recurringEventId,
+    color: isEventColorId(ev.colorId) ? ev.colorId : null,
     ...(external ? { external } : {}),
   };
 }
@@ -394,6 +410,46 @@ export function eventEditBlocker(ev: GoogleEventDetail | null | undefined, opts:
   if (opts.isExternal) return 'この予定は、外部の予約サイトから入った予約です。予約管理から操作してください';
   if ((ev.summary || '').includes('営業日')) return '「営業日」の予定は、ここでは変更できません';
   return null;
+}
+
+// ---------------------------------------------------------------------------
+// 検索
+// ---------------------------------------------------------------------------
+
+export const EVENT_SEARCH_QUERY_MAX = 50;
+/** 探す範囲: 今日からこの日数だけ前 〜 この日数だけ先 */
+export const EVENT_SEARCH_DAYS_BACK = 31;
+export const EVENT_SEARCH_DAYS_AHEAD = 366;
+export const EVENT_SEARCH_MAX_RESULTS = 30;
+
+/** 探す言葉を整える（空なら null） */
+export function normalizeEventSearchQuery(raw: unknown): string | null {
+  const q = typeof raw === 'string' ? raw.replace(/\s+/g, ' ').trim().slice(0, EVENT_SEARCH_QUERY_MAX) : '';
+  return q || null;
+}
+
+/** 探す範囲（日本時間の日付） */
+export function eventSearchRange(today: string): { from: string; to: string } {
+  return { from: addDays(today, -EVENT_SEARCH_DAYS_BACK), to: addDays(today, EVENT_SEARCH_DAYS_AHEAD) };
+}
+
+/**
+ * その予定が、探す言葉に合うか（空白で区切った言葉を、タイトル・メモがすべて含む。大文字・小文字は区別しない）。
+ * 中身を見られない予定（title が null）・外部予約は、合わないものとして扱う（見えない中身を、検索で当てられないようにする）
+ */
+export function matchesEventSearch(info: BusyEventInfo | null | undefined, query: string): boolean {
+  if (!info || info.title === null || info.external) return false;
+  const text = `${info.title}\n${info.memo || ''}`.toLowerCase();
+  const words = query.toLowerCase().split(' ').filter(Boolean);
+  return words.length > 0 && words.every((w) => text.includes(w));
+}
+
+/** 検索の結果の並び: 今日から先を近い順 → 過ぎたものを新しい順 */
+export function sortEventSearchResults<T extends { startDate: string; startTime?: string | null }>(items: T[], today: string): T[] {
+  const key = (i: T) => `${i.startDate} ${i.startTime || '00:00'}`;
+  const upcoming = items.filter((i) => i.startDate >= today).sort((a, b) => key(a).localeCompare(key(b)));
+  const past = items.filter((i) => i.startDate < today).sort((a, b) => key(b).localeCompare(key(a)));
+  return [...upcoming, ...past];
 }
 
 // ---------------------------------------------------------------------------

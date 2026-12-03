@@ -8,6 +8,7 @@ import {
   buildReservationNotifyEmail,
   buildReservationNotifyLineText,
   formatNotifyDateTime,
+  isReservationNotifyQuietTime,
   normalizeReservationNotifySettings,
   notifyMenuText,
   shouldNotifyReservation,
@@ -18,7 +19,23 @@ import { buildStoreAppManifest, storeAppShortName } from '@/lib/store-app-manife
 describe('設定', () => {
   it('未設定は OFF。項目は、未設定なら ON', () => {
     expect(normalizeReservationNotifySettings(undefined)).toEqual(RESERVATION_NOTIFY_DEFAULTS);
-    expect(normalizeReservationNotifySettings({ enabled: true, cancelled: false })).toEqual({ enabled: true, created: true, cancelled: false, changed: true });
+    expect(normalizeReservationNotifySettings({ enabled: true, cancelled: false })).toEqual({ enabled: true, created: true, cancelled: false, changed: true, quiet: { enabled: false, start: 22, end: 8 } });
+  });
+
+  it('夜間は LINE で知らせない: 既定は OFF。日付をまたぐ時間帯も判定する（日本時間）', () => {
+    const at = (jstHour: number) => new Date(Date.UTC(2026, 11, 10, jstHour - 9, 30));
+    expect(isReservationNotifyQuietTime(RESERVATION_NOTIFY_DEFAULTS, at(23))).toBe(false);
+    const night = normalizeReservationNotifySettings({ enabled: true, quiet: { enabled: true } });
+    expect(night.quiet).toEqual({ enabled: true, start: 22, end: 8 });
+    expect(isReservationNotifyQuietTime(night, at(23))).toBe(true);
+    expect(isReservationNotifyQuietTime(night, at(7))).toBe(true);
+    expect(isReservationNotifyQuietTime(night, at(8))).toBe(false);
+    expect(isReservationNotifyQuietTime(night, at(21))).toBe(false);
+    const day = normalizeReservationNotifySettings({ quiet: { enabled: true, start: 12, end: 14 } });
+    expect(isReservationNotifyQuietTime(day, at(13))).toBe(true);
+    expect(isReservationNotifyQuietTime(day, at(14))).toBe(false);
+    // おかしな値は既定の時刻にする
+    expect(normalizeReservationNotifySettings({ quiet: { enabled: true, start: 99, end: 'x' } }).quiet).toEqual({ enabled: true, start: 22, end: 8 });
   });
 
   it('全体が ON で、その項目が ON のときだけ知らせる', () => {
