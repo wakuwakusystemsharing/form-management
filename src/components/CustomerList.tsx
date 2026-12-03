@@ -33,6 +33,8 @@ interface CustomerListProps {
   reloadSignal?: number;
   /** 数字が変わるたびに「顧客を追加」を開く（ページの見出しのボタンから） */
   createSignal?: number;
+  /** 検索・絞り込みを、スマホ・タブレットでスクロールしても上に残すか（右に詳細の欄を出す幅では false） */
+  stickyFilters?: boolean;
 }
 
 const PAGE_SIZE = 50;
@@ -85,7 +87,7 @@ export function getSegmentLabel(segment: CustomerSegment): string {
 
 const yenFmt = new Intl.NumberFormat('ja-JP', { style: 'currency', currency: 'JPY', maximumFractionDigits: 0 });
 
-export default function CustomerList({ storeId, onCustomerClick, onTotalChange, tagFilter: tagFilterProp, onTagFilterChange, selectedId = null, reloadSignal = 0, createSignal = 0 }: CustomerListProps) {
+export default function CustomerList({ storeId, onCustomerClick, onTotalChange, tagFilter: tagFilterProp, onTagFilterChange, selectedId = null, reloadSignal = 0, createSignal = 0, stickyFilters = false }: CustomerListProps) {
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -327,18 +329,20 @@ export default function CustomerList({ storeId, onCustomerClick, onTotalChange, 
 
   const filters = (
     <div className="space-y-2" data-slot="customer-filters">
-      <div className="flex flex-col gap-2 md:flex-row md:items-center">
+      {/* 検索・タグ・セグメント: スマホ・タブレットでは、スクロールしても上に残す */}
+      <div className={`${stickyFilters ? 'admin-sticky admin-sticky-tools ' : ''}flex flex-col gap-2`} data-slot="customer-tools">
+      <div className="flex items-center gap-2">
         <SearchBar
           value={searchQuery}
           onChange={setSearchQuery}
           placeholder="顧客名、電話番号、メール、タグで検索"
           ariaLabel="顧客を検索"
-          className="md:flex-1 [&_input]:h-12 [&_input]:rounded-full [&_input]:border-0 [&_input]:bg-card md:[&_input]:h-10"
+          className="min-w-0 flex-1 [&_input]:h-11 [&_input]:rounded-full [&_input]:border-0 [&_input]:bg-card md:[&_input]:h-10"
         />
         {/* タグで絞り込み（店舗にタグが 1 つでもあるとき） */}
         {(storeTags.length > 0 || tagFilter) && (
           <Select value={tagFilter || '__all__'} onValueChange={(v) => setTagFilter(v === '__all__' ? null : v)}>
-            <SelectTrigger className="h-11 w-full rounded-full border-0 bg-card md:h-10 md:w-[200px]" aria-label="タグで絞り込み">
+            <SelectTrigger className="h-11 w-[8.5rem] shrink-0 rounded-full border-0 bg-card md:h-10 md:w-[200px]" aria-label="タグで絞り込み">
               <SelectValue placeholder="タグで絞り込み" />
             </SelectTrigger>
             <SelectContent>
@@ -361,6 +365,7 @@ export default function CustomerList({ storeId, onCustomerClick, onTotalChange, 
         </div>
       )}
       <ChipFilter items={SEGMENT_ITEMS} value={segmentFilter} onChange={setSegmentFilter} ariaLabel="セグメントで絞り込み" />
+      </div>
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-1 text-xs text-muted-foreground">
         <span className="tabular-nums" data-slot="customer-total">{loading ? '読み込み中…' : `${total} 件`}</span>
         {/* 予約なしの LINE 友だち（自動登録）がいるときだけ切り替えを出す */}

@@ -73,7 +73,9 @@ function withWidth(width: number, fn: () => void) {
   try {
     fn();
   } finally {
+    // 元の定義は Element 側にあるので、ここで足したものは消す（残すと、あとのテストも広い画面になる）
     if (original) Object.defineProperty(HTMLElement.prototype, 'clientWidth', original);
+    else delete (HTMLElement.prototype as unknown as Record<string, unknown>).clientWidth;
   }
 }
 const slot = (name: string) => container.querySelector(`[data-slot="${name}"]`);
@@ -90,6 +92,34 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   container.remove();
+});
+
+const sticky = (name: string) => container.querySelector(`[data-slot="${name}"]`)?.classList.contains('admin-sticky');
+
+describe('アンケート管理タブ: 切り替えと検索を上に貼り付ける', () => {
+  it('狭い画面では貼り付ける', () => {
+    render(props());
+    expect(sticky('surveys-view-tabs')).toBe(true);
+    expect(sticky('surveys-tools')).toBe(true);
+    expect(slot('surveys-tools')?.querySelector('input')).not.toBeNull();
+    expect(slot('surveys-tools')?.querySelector('[data-slot="survey-response-row"]')).toBeNull();
+  });
+
+  it('広い画面（右に中身の欄を出す幅）では貼り付けない', () => {
+    withWidth(1200, () => {
+      render(props());
+      expect(sticky('surveys-view-tabs')).toBe(false);
+      expect(sticky('surveys-tools')).toBe(false);
+    });
+  });
+
+  it('切り替えを出していない店舗では、検索をいちばん上に貼り付ける', () => {
+    render(props());
+    expect((slot('surveys-tools') as HTMLElement).style.getPropertyValue('--admin-tools-top')).toBe('');
+    render(props({ canSeeForms: false, canSeeAnalytics: false }));
+    expect(slot('surveys-view-tabs')).toBeNull();
+    expect((slot('surveys-tools') as HTMLElement).style.getPropertyValue('--admin-tools-top')).toBe('0px');
+  });
 });
 
 describe('アンケート管理タブ: 上の切り替え', () => {

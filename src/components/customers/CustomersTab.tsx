@@ -12,6 +12,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { UserPlus } from 'lucide-react';
 import type { Customer } from '@/types/form';
 import CustomerList from '@/components/CustomerList';
+import { stickyTabsClass } from '@/lib/admin-sticky';
 import GuidePillTabs from '@/components/feature-guide/GuidePillTabs';
 import { CUSTOMER_PANE_MIN_WIDTH, type CustomersView } from '@/lib/customer-list-view';
 
@@ -78,7 +79,9 @@ export default function CustomersTab(props: CustomersTabProps) {
         )}
       </div>
 
-      <GuidePillTabs items={VIEWS} value={view} onChange={props.onViewChange} label="顧客管理の表示" className="mb-4" />
+      <div className={stickyTabsClass(!wide)} data-slot="customers-view-tabs">
+        <GuidePillTabs items={VIEWS} value={view} onChange={props.onViewChange} label="顧客管理の表示" />
+      </div>
 
       {view === 'list' ? (
         <div className={showPane ? 'grid grid-cols-[minmax(0,1fr)_clamp(26rem,36%,36rem)] items-start gap-4' : ''} data-slot="customers-list-layout">
@@ -91,6 +94,7 @@ export default function CustomersTab(props: CustomersTabProps) {
               selectedId={showPane ? paneCustomerId : null}
               reloadSignal={props.reloadSignal}
               createSignal={createSignal}
+              stickyFilters={!wide}
             />
           </div>
           {showPane && paneCustomerId && (
