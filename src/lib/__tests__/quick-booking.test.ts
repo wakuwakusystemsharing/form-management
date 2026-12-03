@@ -129,3 +129,33 @@ describe('下の端を動かして長さを変える', () => {
     expect(resizedEventInput({ ...info, editable: false }, 15 * 60)).toBeNull();
   });
 });
+
+describe('カレンダーから予約を入れる: 所要時間の選択肢', () => {
+  it('10 分刻みと 15 分刻みの両方を、10 分から 800 分まで選べる', async () => {
+    const { QUICK_BOOKING_DURATIONS, QUICK_BOOKING_DURATION_MAX } = await import('@/lib/quick-booking');
+    expect(QUICK_BOOKING_DURATION_MAX).toBe(800);
+    expect(QUICK_BOOKING_DURATIONS.slice(0, 8)).toEqual([10, 15, 20, 30, 40, 45, 50, 60]);
+    expect(QUICK_BOOKING_DURATIONS[QUICK_BOOKING_DURATIONS.length - 1]).toBe(800);
+    // 今までの選択肢はすべて残っている
+    for (const d of [15, 30, 45, 60, 75, 90, 120, 150, 180, 240]) expect(QUICK_BOOKING_DURATIONS).toContain(d);
+    for (const d of [70, 100, 110, 135, 250, 465, 790]) expect(QUICK_BOOKING_DURATIONS).toContain(d);
+    // 10 でも 15 でも割り切れない数は入らない・小さい順・重複なし
+    expect(QUICK_BOOKING_DURATIONS.every((d) => d % 10 === 0 || d % 15 === 0)).toBe(true);
+    expect([...new Set(QUICK_BOOKING_DURATIONS)].sort((a, b) => a - b)).toEqual(QUICK_BOOKING_DURATIONS);
+  });
+
+  it('60 分以上は「○時間○分」も横に出す', async () => {
+    const { quickDurationLabel } = await import('@/lib/quick-booking');
+    expect(quickDurationLabel(10)).toBe('10 分');
+    expect(quickDurationLabel(50)).toBe('50 分');
+    expect(quickDurationLabel(60)).toBe('60 分（1時間）');
+    expect(quickDurationLabel(75)).toBe('75 分（1時間15分）');
+    expect(quickDurationLabel(240)).toBe('240 分（4時間）');
+    expect(quickDurationLabel(800)).toBe('800 分（13時間20分）');
+  });
+
+  it('800 分を選んでも、そのまま送る', () => {
+    const selection = buildQuickSelection(buildQuickMenuCatalog(config), { menuIds: [], subMenuIds: {}, optionIds: [] });
+    expect(quickBookingDuration(selection, 800)).toBe(800);
+  });
+});
