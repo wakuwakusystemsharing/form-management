@@ -569,6 +569,16 @@ export function moveTarget(input: { pointerMin: number; grabOffsetMin: number; s
   return Math.max(0, Math.min(1440 - snap, snapped));
 }
 
+/**
+ * 帯の下の端をつかんで動かした位置 → 終了時刻（0 時からの分）。
+ * 刻みに丸め、開始から 1 刻みより短くはしない。その日の終わり（24:00）まで
+ */
+export function resizeTarget(input: { pointerMin: number; startMin: number; snapMinutes: number }): number {
+  const snap = input.snapMinutes > 0 ? input.snapMinutes : 15;
+  const snapped = Math.round(input.pointerMin / snap) * snap;
+  return Math.max(input.startMin + snap, Math.min(1440, snapped));
+}
+
 /** 空いている所を押した位置 → その枠の開始時刻（切り捨て） */
 export function slotAtPointer(pointerMin: number, snapMinutes: number = SLOT_CLICK_SNAP_MINUTES): number {
   const snap = snapMinutes > 0 ? snapMinutes : SLOT_CLICK_SNAP_MINUTES;

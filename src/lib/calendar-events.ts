@@ -322,6 +322,17 @@ export function movedEventInput(info: BusyEventInfo, date: string, startMin: num
   return { all_day: false, start_date: date, start_time: fmt(start), end_date: date, end_time: fmt(end) };
 }
 
+/** 下の端を動かして長さを変えたときに送る内容（開始はそのまま。タイトル・メモは送らない） */
+export function resizedEventInput(info: BusyEventInfo, endMin: number): CalendarEventInput | null {
+  const s = timeToMinutes(info.startTime);
+  if (!isDraggableBusyEvent(info) || s === null || endMin <= s) return null;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const fmt = (min: number) => `${pad(Math.floor(min / 60))}:${pad(min % 60)}`;
+  // 24:00 ちょうどに終わる予定は、次の日の 00:00 として送る
+  if (endMin >= 1440) return { all_day: false, start_date: info.startDate, start_time: fmt(s), end_date: addDays(info.startDate, 1), end_time: '00:00' };
+  return { all_day: false, start_date: info.startDate, start_time: fmt(s), end_date: info.startDate, end_time: fmt(endMin) };
+}
+
 /** 新しく入れる予定の初期値（押した所から 1 時間） */
 export function defaultEventInput(date: string, startMin: number | null): CalendarEventInput {
   if (startMin === null) return { title: '', memo: '', all_day: true, start_date: date, end_date: date };
