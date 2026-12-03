@@ -543,6 +543,41 @@ export async function updateReservationEvent(
   });
 }
 
+/** 予定を 1 件読む（無い・読めないときは null） */
+export async function getCalendarEvent(calendarId: string, eventId: string, storeId?: string): Promise<calendar_v3.Schema$Event | null> {
+  const calendar = await getCalendarClient(storeId);
+  if (!calendar) {
+    throw new Error('Google Calendar APIの認証情報が設定されていません');
+  }
+  try {
+    const response = await calendar.events.get({ calendarId, eventId });
+    return response.data || null;
+  } catch (e) {
+    const code = (e as { code?: number | string })?.code;
+    if (code === 404 || code === 410 || code === '404' || code === '410') return null;
+    throw e;
+  }
+}
+
+/** 予定を作る（カレンダータブの「予定を入れる」。本文は src/lib/calendar-events.ts の buildGoogleEventBody） */
+export async function insertCalendarEvent(calendarId: string, requestBody: calendar_v3.Schema$Event, storeId?: string): Promise<string | null> {
+  const calendar = await getCalendarClient(storeId);
+  if (!calendar) {
+    throw new Error('Google Calendar APIの認証情報が設定されていません');
+  }
+  const response = await calendar.events.insert({ calendarId, requestBody });
+  return response.data.id || null;
+}
+
+/** 予定の一部を書き換える（送らなかった項目はそのまま） */
+export async function patchCalendarEvent(calendarId: string, eventId: string, requestBody: calendar_v3.Schema$Event, storeId?: string): Promise<void> {
+  const calendar = await getCalendarClient(storeId);
+  if (!calendar) {
+    throw new Error('Google Calendar APIの認証情報が設定されていません');
+  }
+  await calendar.events.patch({ calendarId, eventId, requestBody });
+}
+
 export async function deleteCalendarEvent(
   calendarId: string,
   eventId: string,

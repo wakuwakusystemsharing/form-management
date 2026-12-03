@@ -6,18 +6,16 @@ import { createAdminClient } from '@/lib/supabase';
 import { authorizeStoreAccess } from '@/lib/store-access';
 import { fetchAllRows } from '@/lib/supabase-fetch-all';
 import { listCalendarEventsAll } from '@/lib/google-calendar';
-import { collectFormCalendarIds } from '@/lib/form-calendar';
-import { normalizeForm } from '@/lib/form-normalizer';
+import { describeGoogleEvent, toEventTargets, type GoogleEventDetail } from '@/lib/calendar-events';
+import { loadCalendarEventContext, loadExternalEventMap } from '@/lib/calendar-events-service';
 import {
   STAY_LOOKBACK_DAYS,
   addDays,
   busyBlocksFromGoogle,
-  collectStaffCalendars,
   reservationOverlapsRange,
   validateCalendarRange,
   type BusyBlock,
   type CalendarReservationInput,
-  type GoogleEventInput,
 } from '@/lib/reservation-calendar';
 
 export const dynamic = 'force-dynamic';
@@ -51,7 +49,10 @@ function sortRows(rows: Row[]): Row[] {
  * 予約以外の予定（Google カレンダー）の灰色の帯を返す。期間は最大 62 日。
  *
  * - google: 'ok' = 予定を読めた / 'none' = カレンダー未設定（local を含む）/ 'error' = 読み込みに失敗（予約だけ返す）
- * - 予約以外の予定は時間だけを返す（タイトルなどの中身は返さない）
+ * - 予約以外の予定は、ふつうは時間だけを返す（タイトルなどの中身は返さない）。
+ *   予定を入れる機能（calendar_events）か中身の表示（calendar_event_titles）を使う店舗では、帯に event（src/lib/calendar-events.ts の BusyEventInfo）を付ける。
+ *   中身（タイトル・メモ）は、表示する設定の店舗と、このシステムから入れた予定だけ。外部予約（ホットペッパーなど）は媒体とお名前を付ける
+ * - events: { can_edit, titles, targets } = 予定を入れられるか・中身を表示するか・入れる先のカレンダー（名札と名前。ID は返さない）
  * - staff=1（日表示のスタッフごとの列）: スタッフの Google カレンダーの予定を staff_busy（スタッフ名 → 帯）で返す。
  *   staff_google は 'ok' / 'none'（スタッフのカレンダーが無い）/ 'error'（1 つでも読めなかった）
  */
@@ -74,7 +75,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ stor
 
     if (getAppEnvironment() === 'local') {
       const reservations = sortRows(readLocalReservations().filter((r) => r.store_id === storeId && reservationOverlapsRange(r, from, to)));
-      return NextResponse.json({ from, to, reservations, busy: [], google: 'none', staff_busy: {}, staff_google: 'none' }, { headers });
+      return NextResponse.json({ from, to, reservations, busy: [], google: 'none', staff_busy: {}, staff_google: 'none', events: { can_edit: false, titles: false, targets: [] } }, { headers });
     }
 
     const adminClient = createAdminClient();
@@ -97,71 +98,62 @@ export async function GET(request: Request, { params }: { params: Promise<{ stor
     // 予約以外の予定（Google カレンダー）。読めなくても予約は返す
     let busy: BusyBlock[] = [];
     let google: 'ok' | 'none' | 'error' = 'none';
-     
-    const { data: store } = await (adminClient as any).from('stores').select('google_calendar_id, google_calendar_source').eq('id', storeId).maybeSingle();
-    const calendarId = typeof store?.google_calendar_id === 'string' ? store.google_calendar_id : '';
-    // 予約フォームごとのマイカレンダー（src/lib/form-calendar.ts）の予定も「予約以外の予定」に出す。
-    // Google アカウントを連携している店舗だけ。フォームの設定が読めなくても、店舗のカレンダーの予定は出す
-    let formCalendarIds: string[] = [];
-    if (store?.google_calendar_source === 'store_oauth') {
-      try {
-        const { data: formRows } = await (adminClient as any).from('reservation_forms').select('id, store_id, config').eq('store_id', storeId);
-        const configs = (Array.isArray(formRows) ? formRows : []).map((row: any) => {
-          try {
-            return normalizeForm(row).config;
-          } catch {
-            return null;
-          }
-        });
-        formCalendarIds = collectFormCalendarIds(configs, store);
-      } catch (e) {
-        console.error('[API] reservations calendar: フォームの設定の取得に失敗:', e instanceof Error ? e.message : e);
-      }
-    }
-    const busyCalendarIds = [...(calendarId ? [calendarId] : []), ...formCalendarIds];
-    if (busyCalendarIds.length > 0) {
-      // このシステムの予約から作った予定は、予約として別に描くので除く（期間に掛からない予約のぶんも除くため、読んだ行すべてを見る）
-      const reservationEventIds = rows.map((r) => r.google_calendar_event_id).filter((id): id is string => typeof id === 'string' && id.length > 0);
-      const results = await Promise.allSettled(
-        busyCalendarIds.map((id) => listCalendarEventsAll(id, `${from}T00:00:00+09:00`, `${addDays(to, 1)}T00:00:00+09:00`, storeId))
-      );
+    // その店舗のカレンダー（店舗 → 予約フォームごとのマイカレンダー → スタッフ）と、見ている人が使える機能
+    const ctx = await loadCalendarEventContext(request, storeId).catch((e) => {
+      console.error('[API] reservations calendar: カレンダーの設定の取得に失敗:', e instanceof Error ? e.message : e);
+      return null;
+    });
+    const canEdit = ctx?.canEdit === true;
+    const showTitles = ctx?.showTitles === true;
+    const busyCalendars = (ctx?.calendars || []).filter((c) => c.kind !== 'staff');
+    const staffCalendars = (ctx?.calendars || []).filter((c) => c.kind === 'staff');
+    // このシステムの予約から作った予定は、予約として別に描くので除く（期間に掛からない予約のぶんも除くため、読んだ行すべてを見る）
+    const reservationEventIds = rows.map((r) => r.google_calendar_event_id).filter((id): id is string => typeof id === 'string' && id.length > 0);
+    // 外部予約メール連携（ホットペッパーなど）の予約は、媒体とお名前を出す
+    const externalMap = busyCalendars.length > 0 ? await loadExternalEventMap(storeId, addDays(from, -1), to) : new Map();
+    // 予定の中身を帯に付ける。予定を入れる機能も中身の表示も使わない店舗では、外部予約だけに付ける（ほかは今までどおり「予定あり」）
+    const describeFor = (ref: string) => (ev: GoogleEventDetail) => {
+      const external = ev.id ? externalMap.get(ev.id) || null : null;
+      if (!canEdit && !showTitles && !external) return null;
+      return describeGoogleEvent(ev, { ref, showTitles, canEdit, external });
+    };
+    const timeMin = `${from}T00:00:00+09:00`;
+    const timeMax = `${addDays(to, 1)}T00:00:00+09:00`;
+    if (busyCalendars.length > 0) {
+      const results = await Promise.allSettled(busyCalendars.map((c) => listCalendarEventsAll(c.calendarId, timeMin, timeMax, storeId)));
       google = 'ok';
-      for (const result of results) {
+      results.forEach((result, i) => {
         if (result.status !== 'fulfilled') {
           // 1 つでも読めなければ「読み込めませんでした」と知らせる（読めたカレンダーの予定は出す）
           console.error('[API] reservations calendar: Google カレンダーの取得に失敗:', result.reason instanceof Error ? result.reason.message : result.reason);
           google = 'error';
-          continue;
+          return;
         }
-        busy = [...busy, ...busyBlocksFromGoogle(result.value as GoogleEventInput[], { from, to, reservationEventIds })];
-      }
+        busy = [...busy, ...busyBlocksFromGoogle(result.value as GoogleEventDetail[], { from, to, reservationEventIds, describe: describeFor(busyCalendars[i].ref) })];
+      });
     }
 
     // スタッフごとの Google カレンダーの予定（日表示のスタッフごとの列で使う。頼まれたときだけ読む）
     const staffBusy: Record<string, BusyBlock[]> = {};
     let staffGoogle: 'ok' | 'none' | 'error' = 'none';
-    if (searchParams.get('staff') === '1') {
-      const { data: forms } = await (adminClient as any).from('reservation_forms').select('config').eq('store_id', storeId);
-      const calendars = collectStaffCalendars((forms || []).map((f: { config: unknown }) => f.config), { skipCalendarId: calendarId || null });
-      if (calendars.length > 0) {
-        const reservationEventIds = rows.map((r) => r.google_calendar_event_id).filter((id): id is string => typeof id === 'string' && id.length > 0);
-        const results = await Promise.allSettled(
-          calendars.map((c) => listCalendarEventsAll(c.calendarId, `${from}T00:00:00+09:00`, `${addDays(to, 1)}T00:00:00+09:00`, storeId))
-        );
-        staffGoogle = 'ok';
-        results.forEach((result, i) => {
-          if (result.status !== 'fulfilled') {
-            console.error('[API] reservations calendar: スタッフのカレンダーの取得に失敗:', result.reason instanceof Error ? result.reason.message : result.reason);
-            staffGoogle = 'error';
-            return;
-          }
-          const blocks = busyBlocksFromGoogle(result.value as GoogleEventInput[], { from, to, reservationEventIds });
-          for (const name of calendars[i].names) staffBusy[name] = [...(staffBusy[name] || []), ...blocks];
-        });
-      }
+    if (searchParams.get('staff') === '1' && staffCalendars.length > 0) {
+      const results = await Promise.allSettled(staffCalendars.map((c) => listCalendarEventsAll(c.calendarId, timeMin, timeMax, storeId)));
+      staffGoogle = 'ok';
+      results.forEach((result, i) => {
+        if (result.status !== 'fulfilled') {
+          console.error('[API] reservations calendar: スタッフのカレンダーの取得に失敗:', result.reason instanceof Error ? result.reason.message : result.reason);
+          staffGoogle = 'error';
+          return;
+        }
+        const blocks = busyBlocksFromGoogle(result.value as GoogleEventDetail[], { from, to, reservationEventIds, describe: describeFor(staffCalendars[i].ref) });
+        for (const name of staffCalendars[i].names || []) staffBusy[name] = [...(staffBusy[name] || []), ...blocks];
+      });
     }
 
-    return NextResponse.json({ from, to, reservations, busy, google, staff_busy: staffBusy, staff_google: staffGoogle }, { headers });
+    // 予定を入れる先（カレンダーの ID は返さない）。使えない店舗では空
+    const events = { can_edit: canEdit && (ctx?.calendars.length || 0) > 0, titles: showTitles, targets: canEdit ? toEventTargets(ctx?.calendars || []) : [] };
+
+    return NextResponse.json({ from, to, reservations, busy, google, staff_busy: staffBusy, staff_google: staffGoogle, events }, { headers });
   } catch (error) {
     console.error('[API] reservations calendar error:', error);
     return NextResponse.json({ error: '予約カレンダーの取得に失敗しました' }, { status: 500 });

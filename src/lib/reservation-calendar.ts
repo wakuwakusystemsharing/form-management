@@ -7,6 +7,8 @@
  * - DB にも画面にも触らない（Vitest の対象）
  */
 
+import type { BusyEventInfo } from '@/lib/calendar-events';
+
 export type CalendarView = 'month' | 'week' | 'day';
 export const CALENDAR_VIEWS: { id: CalendarView; label: string }[] = [
   { id: 'month', label: '月' },
@@ -436,12 +438,16 @@ export interface GoogleEventInput {
   end?: { dateTime?: string | null; date?: string | null } | null;
 }
 
-/** 灰色の帯（予約以外の予定）。中身は持たない = 画面には「予定あり」とだけ出す */
+/**
+ * 灰色の帯（予約以外の予定）。event が無い帯は中身を持たない = 画面には「予定あり」とだけ出す。
+ * event（src/lib/calendar-events.ts）は、予定を入れる・中身を表示する設定の店舗と、外部予約のときだけ付く
+ */
 export interface BusyBlock {
   date: string;
   startMin: number;
   endMin: number;
   allDay: boolean;
+  event?: BusyEventInfo;
 }
 
 function jstParts(iso: string): { date: string; minutes: number } | null {
@@ -457,17 +463,22 @@ function jstParts(iso: string): { date: string; minutes: number } | null {
  * - 「営業日」の予定は受付時間の印なので除く
  * - 日をまたぐ予定は日ごとに分ける。期間の外は捨てる
  */
-export function busyBlocksFromGoogle(events: GoogleEventInput[], opts: { from: string; to: string; reservationEventIds?: Iterable<string> }): BusyBlock[] {
+export function busyBlocksFromGoogle<E extends GoogleEventInput>(
+  events: E[],
+  opts: { from: string; to: string; reservationEventIds?: Iterable<string>; /** 予定の中身を帯に付けるとき（付けないときは null を返す） */ describe?: (ev: E) => BusyEventInfo | null | undefined }
+): BusyBlock[] {
   const skip = new Set(opts.reservationEventIds || []);
   const blocks: BusyBlock[] = [];
+  let info: BusyEventInfo | null | undefined = null;
   const push = (date: string, startMin: number, endMin: number, allDay: boolean) => {
     if (date < opts.from || date > opts.to || endMin <= startMin) return;
-    blocks.push({ date, startMin, endMin, allDay });
+    blocks.push(info ? { date, startMin, endMin, allDay, event: info } : { date, startMin, endMin, allDay });
   };
   for (const ev of Array.isArray(events) ? events : []) {
     if (!ev || ev.status === 'cancelled') continue;
     if (ev.id && skip.has(ev.id)) continue;
     if ((ev.summary || '').includes('営業日')) continue;
+    info = opts.describe ? opts.describe(ev) : null;
     // 終日の予定（end.date はその日を含まない）
     if (ev.start?.date && isValidYmd(ev.start.date)) {
       const endExclusive = ev.end?.date && isValidYmd(ev.end.date) && ev.end.date > ev.start.date ? ev.end.date : addDays(ev.start.date, 1);
