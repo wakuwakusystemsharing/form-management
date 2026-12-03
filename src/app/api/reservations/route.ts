@@ -9,8 +9,8 @@ import { isVerifiedManualEntry } from '@/lib/manual-form-auth';
 import { createAdminClient } from '@/lib/supabase';
 import { fetchAllRows } from '@/lib/supabase-fetch-all';
 import { getAccessibleStoreIds, resolveStoreScope } from '@/lib/admin-store-scope';
-import { createReservationEvent, getBusyCalendarsByEvents, countStoreCalendarEventsInSlot } from '@/lib/google-calendar';
-import { resolveMaxConcurrentEvents, resolveReservationSlotWindow } from '@/lib/staff-availability';
+import { createReservationEvent, getBusyCalendarsByEvents, listStoreCalendarEventsInSlot } from '@/lib/google-calendar';
+import { peakEventsInSlot, resolveMaxConcurrentEvents, resolveReservationSlotWindow } from '@/lib/staff-availability';
 import { checkMenuCapacity, collectMenuCapacities, reservationCapacityKeys } from '@/lib/menu-capacity';
 import { formAvailabilityCalendarIds, formEventCalendarId, stripServerOnlyCustomerInfo } from '@/lib/form-calendar';
 import { listMenuCapacityBookings } from '@/lib/menu-capacity-service';
@@ -1113,10 +1113,11 @@ export async function POST(request: Request) {
           const maxConcurrent = resolveMaxConcurrentEvents(formCalendarSettings);
           let count: number;
           try {
-            const counts = await Promise.all(
-              checkCalendarIds.map((calendarId) => countStoreCalendarEventsInSlot(calendarId, window.slotStart, window.slotEnd, body.store_id))
+            const lists = await Promise.all(
+              checkCalendarIds.map((calendarId) => listStoreCalendarEventsInSlot(calendarId, window.slotStart, window.slotEnd, body.store_id))
             );
-            count = counts.reduce((sum, n) => sum + n, 0);
+            // 同時に重なる予定の数の最大値（時間がずれている予定は別々に数えない）。複数のカレンダーの予定はまとめてから数える
+            count = peakEventsInSlot(lists.flat(), window.slotStart, window.slotEnd);
           } catch (checkError) {
             console.error('[API] store calendar availability check error:', checkError);
             return NextResponse.json(

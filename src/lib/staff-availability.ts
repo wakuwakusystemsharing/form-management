@@ -9,6 +9,8 @@
  * 埋まり扱いにする。DB・API に依存しない純粋ロジック（Vitest 対象）。
  */
 
+import { peakOverlapCount, type TimeRange } from './slot-concurrency';
+
 export interface CalendarEventLike {
   start?: { dateTime?: string | null; date?: string | null } | null;
   end?: { dateTime?: string | null; date?: string | null } | null;
@@ -81,11 +83,27 @@ export function normalizeEventTimeForClient(
 }
 
 /**
- * 予約枠 [slotStart, slotEnd) と重なる予定の数（営業日イベントは数えない。終日予定は JST の 1 日全体）。
- * フォーム画面が「同時刻に埋まるイベント数」の〇✕を描くときと同じ数え方。
+ * 予約枠 [slotStart, slotEnd) に少しでも重なる予定の数（営業日イベントは数えない。終日予定は JST の 1 日全体）。
+ * **「同時刻に埋まるイベント数」の判定には使わない**（時間がずれている予定も別々に数えるため）。判定は `peakEventsInSlot`。
  */
 export function countEventsOverlappingSlot(events: CalendarEventLike[], slotStart: Date, slotEnd: Date): number {
   return events.reduce((acc, ev) => acc + (eventOverlapsSlot(ev, slotStart, slotEnd) ? 1 : 0), 0);
+}
+
+/**
+ * 予約枠 [slotStart, slotEnd) の中で、同時に重なっている予定の数の最大値
+ * （営業日イベントは数えない。終日予定は JST の 1 日全体）。
+ * 「同時刻に埋まるイベント数」の 〇✕ はこれで決める（フォーム画面の埋め込み JS `scPeak` と同じ数え方）。
+ * 複数のカレンダーを見るときは、予定を 1 つの配列にまとめてから渡す（カレンダーごとの結果を足さない）。
+ */
+export function peakEventsInSlot(events: CalendarEventLike[], slotStart: Date, slotEnd: Date): number {
+  const ranges: TimeRange[] = [];
+  for (const ev of events) {
+    if (isBusinessDayEvent(ev)) continue;
+    const range = resolveEventRange(ev);
+    if (range) ranges.push([range.start.getTime(), range.end.getTime()]);
+  }
+  return peakOverlapCount(ranges, slotStart.getTime(), slotEnd.getTime());
 }
 
 /** `calendar_settings.max_concurrent_events` を 1 以上の整数に正規化（未設定・不正は 1） */
@@ -113,7 +131,7 @@ export function resolveReservationSlotWindow(
   return { slotStart, slotEnd: new Date(slotStart.getTime() + width * 60 * 1000) };
 }
 
-/** 同時刻の予定数が上限に達しているか（count >= max で埋まり） */
+/** 同時に重なる予定の数が上限に達しているか（最大値 >= max で埋まり） */
 export function isSlotFull(events: CalendarEventLike[], slotStart: Date, slotEnd: Date, maxConcurrent: number): boolean {
-  return countEventsOverlappingSlot(events, slotStart, slotEnd) >= maxConcurrent;
+  return peakEventsInSlot(events, slotStart, slotEnd) >= maxConcurrent;
 }
