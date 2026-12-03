@@ -13,6 +13,7 @@
  */
 import { WEEKDAY_LABELS, addDays, diffDays, isValidYmd, parseYmd, timeToMinutes, weekdayOf, type GoogleEventInput } from '@/lib/reservation-calendar';
 import { isEventColorId } from '@/lib/calendar-colors';
+import { EXTRA_CALENDAR_NOTE, formLinkNote, staffCalendarNote, storeCalendarNote } from '@/lib/extra-calendars';
 
 export const CALENDAR_EVENT_TITLE_MAX = 100;
 export const CALENDAR_EVENT_MEMO_MAX = 1000;
@@ -27,7 +28,7 @@ export const NAS_EVENT_MARK = 'nas_event';
 // カレンダーの名札（ref）
 // ---------------------------------------------------------------------------
 
-export type EventCalendarKind = 'store' | 'form' | 'staff';
+export type EventCalendarKind = 'store' | 'form' | 'staff' | 'extra';
 
 export interface EventCalendar {
   ref: string;
@@ -38,35 +39,48 @@ export interface EventCalendar {
   label: string;
   /** スタッフのカレンダーのときの、スタッフ名（同じカレンダーを使うスタッフが複数いることがある） */
   names?: string[];
+  /** 「このカレンダーは〇〇予約フォームと連携しているカレンダーです」などの説明 */
+  note?: string;
 }
 
 export const STORE_CALENDAR_REF = 'store';
 export const STORE_CALENDAR_LABEL = '店舗のカレンダー';
 
 /**
- * その店舗で予定を読み書きできるカレンダーの一覧（店舗 → フォームごとのマイカレンダー → スタッフ の順。同じカレンダーは 1 回だけ）
+ * その店舗で予定を読み書きできるカレンダーの一覧（店舗 → フォームごとのマイカレンダー → スタッフ → 追加で表示するマイカレンダー の順。同じカレンダーは 1 回だけ）
+ * - storeFormNames = 店舗のカレンダーで空きを見る予約フォームの名前（説明に使う）
+ * - extraCalendars = 店舗管理者が「表示するカレンダー」で選んだマイカレンダー（空きには使わない）
  */
 export function buildEventCalendars(input: {
   storeCalendarId?: string | null;
   formCalendars?: Array<{ formId: string; formName?: string | null; calendarId: string }>;
   staffCalendars?: Array<{ calendarId: string; names: string[] }>;
+  storeFormNames?: string[];
+  extraCalendars?: Array<{ key: string; calendarId: string; name: string }>;
 }): EventCalendar[] {
   const out: EventCalendar[] = [];
   const seen = new Set<string>();
   const storeCalendarId = (input.storeCalendarId || '').trim();
   if (storeCalendarId) {
-    out.push({ ref: STORE_CALENDAR_REF, kind: 'store', calendarId: storeCalendarId, label: STORE_CALENDAR_LABEL });
+    out.push({ ref: STORE_CALENDAR_REF, kind: 'store', calendarId: storeCalendarId, label: STORE_CALENDAR_LABEL, note: storeCalendarNote(input.storeFormNames || []) });
     seen.add(storeCalendarId);
   }
   for (const f of input.formCalendars || []) {
     if (!f || !f.formId || !f.calendarId || seen.has(f.calendarId)) continue;
     seen.add(f.calendarId);
-    out.push({ ref: `form:${f.formId}`, kind: 'form', calendarId: f.calendarId, label: `${f.formName || 'フォーム'}のカレンダー` });
+    // 同じマイカレンダーを使うフォームが複数あるときは、説明にすべての名前を出す
+    const sharing = (input.formCalendars || []).filter((o) => o && o.calendarId === f.calendarId).map((o) => o.formName || 'フォーム');
+    out.push({ ref: `form:${f.formId}`, kind: 'form', calendarId: f.calendarId, label: `${f.formName || 'フォーム'}のカレンダー`, note: formLinkNote(sharing) });
   }
   for (const s of input.staffCalendars || []) {
     if (!s || !s.calendarId || !Array.isArray(s.names) || s.names.length === 0 || seen.has(s.calendarId)) continue;
     seen.add(s.calendarId);
-    out.push({ ref: `staff:${s.names[0]}`, kind: 'staff', calendarId: s.calendarId, label: `${s.names.join('・')}（スタッフ）`, names: [...s.names] });
+    out.push({ ref: `staff:${s.names[0]}`, kind: 'staff', calendarId: s.calendarId, label: `${s.names.join('・')}（スタッフ）`, names: [...s.names], note: staffCalendarNote(s.names) });
+  }
+  for (const x of input.extraCalendars || []) {
+    if (!x || !x.key || !x.calendarId || seen.has(x.calendarId)) continue;
+    seen.add(x.calendarId);
+    out.push({ ref: `extra:${x.key}`, kind: 'extra', calendarId: x.calendarId, label: x.name || 'マイカレンダー', note: EXTRA_CALENDAR_NOTE });
   }
   return out;
 }
@@ -78,8 +92,8 @@ export function resolveEventCalendar(calendars: EventCalendar[], ref: unknown): 
 }
 
 /** 画面に返す形（カレンダーの ID を落とす） */
-export function toEventTargets(calendars: EventCalendar[]): Array<{ ref: string; kind: EventCalendarKind; label: string; names?: string[] }> {
-  return calendars.map((c) => ({ ref: c.ref, kind: c.kind, label: c.label, ...(c.names ? { names: c.names } : {}) }));
+export function toEventTargets(calendars: EventCalendar[]): Array<{ ref: string; kind: EventCalendarKind; label: string; names?: string[]; note?: string }> {
+  return calendars.map((c) => ({ ref: c.ref, kind: c.kind, label: c.label, ...(c.names ? { names: c.names } : {}), ...(c.note ? { note: c.note } : {}) }));
 }
 
 // ---------------------------------------------------------------------------

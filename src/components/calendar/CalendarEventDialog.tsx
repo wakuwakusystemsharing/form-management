@@ -38,6 +38,8 @@ export interface CalendarEventTarget {
   kind: EventCalendarKind;
   label: string;
   names?: string[];
+  /** 「このカレンダーは〇〇予約フォームと連携しているカレンダーです」などの説明 */
+  note?: string;
 }
 
 /** 開くときに渡す内容。info があれば既存の予定（変更 / 見るだけ）、無ければ新しい予定 */
@@ -102,7 +104,8 @@ function EventDialogBody({ storeId, draft, targets, onClose, onSaved }: Props & 
   const readOnly = !!info && !info.editable;
   // 中身を表示しない設定で、Google カレンダーから入った予定（タイトル・メモが届いていない）
   const hidden = !!info && info.title === null;
-  const targetLabel = targets.find((t) => t.ref === (info?.ref || ref))?.label;
+  const target = targets.find((t) => t.ref === (info?.ref || ref));
+  const targetLabel = target?.label;
 
   const patch = (next: Partial<CalendarEventInput>) => setForm((cur) => ({ ...cur, ...next }));
 
@@ -308,6 +311,12 @@ function EventDialogBody({ storeId, draft, targets, onClose, onSaved }: Props & 
                 )
               )}
             </div>
+
+            {target?.note && (
+              <p className="rounded-md bg-muted/60 px-2 py-1.5 text-xs text-muted-foreground" data-slot="calendar-event-target-note">
+                {target.note}
+              </p>
+            )}
 
             <div className="space-y-1.5" data-slot="calendar-event-color">
               <span className="text-sm font-medium">色（任意）</span>

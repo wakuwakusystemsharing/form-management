@@ -35,6 +35,7 @@ describe('resolveAdminVisibleOptions', () => {
       calendar: false,                     // 予約管理 OFF に連動
       calendar_events: false,              // 予約管理 OFF に連動
       calendar_event_titles: false,        // 未設定は非表示
+      calendar_extra: false,               // 未設定は非表示
       rich_menu: false,                    // 未設定は非表示
       chat: false,                         // 未設定は非表示
       feature_guide: false,                // 未設定は非表示
@@ -45,8 +46,11 @@ describe('resolveAdminVisibleOptions', () => {
     expect(all.chat).toBe(false);
     expect(all.feature_guide).toBe(false);
     expect(all.calendar_event_titles).toBe(false);
+    expect(all.calendar_extra).toBe(false);
+    expect(resolveAdminVisibleOptions(null, { calendar_extra: true }).calendar_extra).toBe(true);
+    expect(resolveAdminVisibleOptions(null, null, true).calendar_extra).toBe(true);
     expect(all.calendar_events).toBe(true);
-    expect(Object.entries(all).filter(([k]) => k !== 'rich_menu' && k !== 'chat' && k !== 'feature_guide' && k !== 'calendar_event_titles').every(([, v]) => v)).toBe(true);
+    expect(Object.entries(all).filter(([k]) => k !== 'rich_menu' && k !== 'chat' && k !== 'feature_guide' && k !== 'calendar_event_titles' && k !== 'calendar_extra').every(([, v]) => v)).toBe(true);
     // 機能ガイド: チェックを入れた店舗だけ。「設定」を隠していても出せる。運営が開いたときは常に表示
     expect(resolveAdminVisibleOptions(['dashboard', 'settings'], null).feature_guide).toBe(false);
     expect(resolveAdminVisibleOptions(['dashboard'], { feature_guide: true }).feature_guide).toBe(true);
