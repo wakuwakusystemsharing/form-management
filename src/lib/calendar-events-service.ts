@@ -13,11 +13,18 @@ import { collectFormCalendarIds, resolveFormCalendar } from '@/lib/form-calendar
 import { getReservationFormName } from '@/lib/form-display-name';
 import { collectStaffCalendars } from '@/lib/reservation-calendar';
 import { resolveAdminVisibleOptions } from '@/lib/store-admin-tabs';
-import { deleteCalendarEvent, getCalendarEvent, insertCalendarEvent, patchCalendarEvent } from '@/lib/google-calendar';
+import { deleteCalendarEvent, getCalendarEvent, insertCalendarEvent, patchCalendarEvent, searchCalendarEventsByText } from '@/lib/google-calendar';
+import { jstToday } from '@/lib/reservation-calendar';
 import {
   buildEventCalendars,
   buildGoogleEventBody,
   buildSeriesUpdateBody,
+  describeGoogleEvent,
+  eventSearchRange,
+  matchesEventSearch,
+  normalizeEventSearchQuery,
+  sortEventSearchResults,
+  EVENT_SEARCH_MAX_RESULTS,
   parseEventScope,
   eventEditBlocker,
   resolveEventCalendar,
@@ -223,4 +230,60 @@ export async function removeCalendarEvent(request: Request, storeId: string, eve
   } catch (e) {
     return describeGoogleError(e);
   }
+}
+
+/**
+ * 予約以外の予定を、タイトル・メモで探す（1 か月前 〜 1 年先）。
+ * - 返すのは、中身を見られる予定だけ（中身を表示しない設定の店舗では、このシステムから入れた予定だけ）
+ * - 予約の予定・外部予約の予定・「営業日」の予定は返さない（予約は、予約の検索で探す）
+ * - 読めなかったカレンダーがあっても、読めたぶんを返す（partial = true）
+ */
+export async function searchCalendarEvents(request: Request, storeId: string, rawQuery: unknown, now: Date = new Date()): Promise<CalendarEventResult> {
+  const query = normalizeEventSearchQuery(rawQuery);
+  if (!query) return fail(400, '探す言葉を入力してください');
+  if (getAppEnvironment() === 'local') return { status: 200, body: { events: [], partial: false } };
+  const ctx = await loadCalendarEventContext(request, storeId);
+  if (!ctx) return fail(404, '店舗が見つかりません');
+  if (ctx.calendars.length === 0 || (!ctx.canEdit && !ctx.showTitles)) return { status: 200, body: { events: [], partial: false } };
+
+  const today = jstToday(now);
+  const range = eventSearchRange(today);
+  const results = await Promise.allSettled(
+    ctx.calendars.map((c) => searchCalendarEventsByText(c.calendarId, query, `${range.from}T00:00:00+09:00`, `${range.to}T23:59:59+09:00`, storeId))
+  );
+  const found: Array<{ info: NonNullable<ReturnType<typeof describeGoogleEvent>>; label: string }> = [];
+  let partial = false;
+  results.forEach((r, i) => {
+    if (r.status !== 'fulfilled') {
+      partial = true;
+      console.error('[calendar-events] 予定の検索に失敗:', r.reason instanceof Error ? r.reason.message : r.reason);
+      return;
+    }
+    for (const ev of r.value as GoogleEventDetail[]) {
+      if (!ev || ev.status === 'cancelled' || (ev.summary || '').includes('営業日')) continue;
+      const info = describeGoogleEvent(ev, { ref: ctx.calendars[i].ref, showTitles: ctx.showTitles, canEdit: ctx.canEdit });
+      if (info && matchesEventSearch(info, query)) found.push({ info, label: ctx.calendars[i].label });
+    }
+  });
+
+  // 予約・外部予約から作られた予定は除く
+  const ids = [...new Set(found.map((f) => f.info.id))];
+  const owned = new Set<string>();
+  const adminClient = createAdminClient();
+  if (adminClient && ids.length > 0) {
+    const db = adminClient as any;
+    for (const table of ['reservations', 'external_reservations']) {
+      try {
+        const { data } = await db.from(table).select('google_calendar_event_id').eq('store_id', storeId).in('google_calendar_event_id', ids);
+        for (const row of Array.isArray(data) ? data : []) if (row.google_calendar_event_id) owned.add(row.google_calendar_event_id);
+      } catch {
+        // 外部予約のテーブルが無い環境では、外部予約は無いものとして扱う
+      }
+    }
+  }
+  const events = sortEventSearchResults(
+    found.filter((f) => !owned.has(f.info.id)).map((f) => ({ ...f.info, calendar: f.label })),
+    today
+  ).slice(0, EVENT_SEARCH_MAX_RESULTS);
+  return { status: 200, body: { events, partial } };
 }

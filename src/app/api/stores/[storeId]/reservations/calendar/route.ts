@@ -151,7 +151,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ stor
     }
 
     // 予定を入れる先（カレンダーの ID は返さない）。使えない店舗では空
-    const events = { can_edit: canEdit && (ctx?.calendars.length || 0) > 0, titles: showTitles, targets: canEdit ? toEventTargets(ctx?.calendars || []) : [] };
+    const events = { can_edit: canEdit && (ctx?.calendars.length || 0) > 0, titles: showTitles, targets: canEdit || showTitles ? toEventTargets(ctx?.calendars || []) : [] };
 
     return NextResponse.json({ from, to, reservations, busy, google, staff_busy: staffBusy, staff_google: staffGoogle, events }, { headers });
   } catch (error) {

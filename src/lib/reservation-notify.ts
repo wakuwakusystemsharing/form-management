@@ -18,9 +18,11 @@ export interface ReservationNotifySettings {
   cancelled: boolean;
   /** お客様が LINE で日時・メニューを変えたとき */
   changed: boolean;
+  /** 夜間は LINE で知らせない（日本時間の「時」。日付またぎ可。メールは時間帯に関係なく送る） */
+  quiet: { enabled: boolean; start: number; end: number };
 }
 
-export const RESERVATION_NOTIFY_DEFAULTS: ReservationNotifySettings = { enabled: false, created: true, cancelled: true, changed: true };
+export const RESERVATION_NOTIFY_DEFAULTS: ReservationNotifySettings = { enabled: false, created: true, cancelled: true, changed: true, quiet: { enabled: false, start: 22, end: 8 } };
 
 export const RESERVATION_NOTIFY_KINDS: Array<{ id: ReservationNotifyKind; label: string; hint: string }> = [
   { id: 'created', label: '新しい予約が入ったとき', hint: 'お客様が予約フォームから予約したとき' },
@@ -32,7 +34,23 @@ export function normalizeReservationNotifySettings(raw: unknown): ReservationNot
   const r = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
   // 項目ごとの ON / OFF は、未設定なら ON（全体の ON / OFF は、未設定なら OFF）
   const flag = (v: unknown) => v !== false;
-  return { enabled: r.enabled === true, created: flag(r.created), cancelled: flag(r.cancelled), changed: flag(r.changed) };
+  const q = r.quiet && typeof r.quiet === 'object' ? (r.quiet as Record<string, unknown>) : {};
+  const hour = (v: unknown, fallback: number) => (typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 23 ? v : fallback);
+  return {
+    enabled: r.enabled === true,
+    created: flag(r.created),
+    cancelled: flag(r.cancelled),
+    changed: flag(r.changed),
+    quiet: { enabled: q.enabled === true, start: hour(q.start, 22), end: hour(q.end, 8) },
+  };
+}
+
+/** いまが「LINE で知らせない時間帯」か（日本時間）。OFF、または始まりと終わりが同じなら false */
+export function isReservationNotifyQuietTime(settings: ReservationNotifySettings | null | undefined, now: Date): boolean {
+  const quiet = settings?.quiet;
+  if (!quiet || quiet.enabled !== true || quiet.start === quiet.end) return false;
+  const hour = new Date(now.getTime() + 9 * 3600000).getUTCHours();
+  return quiet.start < quiet.end ? hour >= quiet.start && hour < quiet.end : hour >= quiet.start || hour < quiet.end;
 }
 
 /** その出来事を知らせる設定か */
