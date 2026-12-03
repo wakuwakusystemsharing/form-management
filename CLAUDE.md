@@ -446,8 +446,8 @@ EMAIL_FROM_ADDRESS=                     # 例: 予約通知 <noreply@send.your-d
   - 動きは CSS だけ（`globals.css` の「店舗管理者ページの新しい枠とダッシュボードの動き」= `dash-press` / `dash-row` / `admin-nav-item`）。DB の変更なし
   - Vitest: `store-dashboard.test.ts` / `store-dashboard-api.local.test.ts` / `admin-api-auth.test.ts`
 
-**店舗管理者ページの「アンケート管理」タブ（デザインの一新の 4 つ目の前半。回答一覧・フォーム・回答の内容。分析の中身は次の回）:**
-- タブ全体は `src/components/surveys/SurveysTab.tsx`（見出し + 上の切り替え「回答一覧 / フォーム / 分析」= `?tab=surveys&surveysView=list|forms|analytics`。`resolveSurveysView(view, { forms, analytics })` = 既定は回答一覧。`survey_forms` / `survey_analytics` を出していない店舗ではその切り替えを出さず、回答一覧になる。**前は 1 ページに フォーム管理 → 回答一覧 / 分析 が縦に並んでいた**）。回答・フォームの読み込みと検索の言葉はページ（`admin/page.tsx`）が持ち、**どの回答を開いているか・アンケートの絞り込み・重ねて開く画面は、この部品が持つ**（保存の処理が無いので、顧客管理・予約管理と違いページに持たせていない）。「分析」は今までの `SurveyAnalytics` を入れている
+**店舗管理者ページの「アンケート管理」タブ（デザインの一新の 4 つ目。前半 = 回答一覧・フォーム・回答の内容、後半 = 分析 = 下の「アンケートの分析」）:**
+- タブ全体は `src/components/surveys/SurveysTab.tsx`（見出し + 上の切り替え「回答一覧 / フォーム / 分析」= `?tab=surveys&surveysView=list|forms|analytics`。`resolveSurveysView(view, { forms, analytics })` = 既定は回答一覧。`survey_forms` / `survey_analytics` を出していない店舗ではその切り替えを出さず、回答一覧になる。**前は 1 ページに フォーム管理 → 回答一覧 / 分析 が縦に並んでいた**）。回答・フォームの読み込みと検索の言葉はページ（`admin/page.tsx`）が持ち、**どの回答を開いているか・アンケートの絞り込み・重ねて開く画面は、この部品が持つ**（保存の処理が無いので、顧客管理・予約管理と違いページに持たせていない）。「分析」は `SurveyAnalytics` を入れている
 - **回答一覧**: 1 件 1 行（`data-slot="survey-response-row"`。回答した時刻・回答した人・アンケート名・回答の出だし = 回答のある最初の 2 つ）を、回答した日（日本時間）ごとに新しい順でまとめる（見出しは 今日 / 昨日 / 12月5日（土）= 予約一覧と同じ `reservationDayLabel`）。一度に出すのは `SURVEY_RESPONSE_PAGE_SIZE` = 100 件（「さらに表示」）。アンケートの絞り込みはフォームが 2 つ以上のときだけ出す。**前は全部の回答の全部の質問を縦に並べていた**
   - **回答の内容の出し方**: この部品の横幅が `SURVEY_PANE_MIN_WIDTH` = 960px 以上（`ResizeObserver`。画面の幅ではない）なら、一覧の右の欄（`data-slot="surveys-pane"`）に出す。狭いときは `MobileSheet` で重ねて開く（スマホ = 全画面）。中身はどちらも `SurveyResponseDetail.tsx`。選んでいた回答がいまの一覧に無くなったら（検索・絞り込み）、選んでいないものとして扱う
   - **回答した人** = 顧客の名前 → LINE の表示名（`surveys.line_display_name`）→ 「名前なし」（`surveyRespondentName`）。**LINE のユーザー ID は画面に出さない**（Vitest で検査）
@@ -1111,7 +1111,11 @@ export async function GET(req, { params }) {
   - `summary`: 回答数 / 回答した人数（LINE のユーザーごと。**LINE の外からの回答は 1 件 = 1 人**として数える）/ 2 回以上答えた人 / 回答者のうち顧客として登録されている人数 / 最後の回答
   - `by_form`: アンケートごとの回答数（**フォームで絞り込んでも全フォームぶん**。回答 0 件のフォームも出す。消えたフォームは「削除されたアンケート」）。`monthly` / `daily` / `weekday` / `hourly`（回答のタイミング）
   - `questions`（**フォームを 1 つ選んだときだけ**。フォームが違えば質問も違うため）: 選択式（単一 / 複数 / ドロップダウン）= 選択肢ごとの数と割合（**分母はその質問に答えた回答数**。選ばれなかった選択肢も 0 件で出す。「その他（理由）」は「その他」にまとめる。複数選択は ", " で分ける = `splitChoiceAnswer`）/ 自由記述 = 回答数と最近の 5 件（200 文字まで）/ 誕生日 = 年代と平均年齢 / 住所 = 都道府県 / それ以外 = 回答数だけ。**質問の一覧に無い回答（選択肢の追加質問・前に使っていた質問）は `extra: true`** = 「そのほかの回答項目」
-- 画面 `src/components/SurveyAnalytics.tsx`（店舗管理者ページのアンケート管理と、テナント側 店舗ページのアンケートのタブで共用。タブ = 概要 / 質問ごとの回答 / 回答のタイミング。フォーム別の一覧の行を押すと、そのアンケートに絞り込む）
+- 画面 `src/components/SurveyAnalytics.tsx`（**デザインの一新の 4 つ目の後半**。出す数字・集計の決まり・API は変えていない。店舗管理者ページのアンケート管理と、テナント側 店舗ページのアンケートのタブで共用 = **2 か所とも同じ見た目になる**）: 上に期間チップ + アンケートのプルダウン、数字のタイル（回答数 / 回答した人数 = 「うち顧客 N 人」つき / 2 回以上答えた人 / 最後の回答）、その下のチップで 3 つを切り替える（概要 / 質問ごとの回答 / 回答のタイミング。**最初に出すのは「質問ごとの回答」**。切り替えは画面の中の状態だけで、選んでいる内容だけを描く）
+  - 質問ごとの回答 = 質問 1 つ = 1 欄（`data-slot="survey-question-stat"`。選択式・年代・都道府県は割合つきの横棒 = `ShareList`、自由記述は最近の回答）。アンケートを選んでいないときは、選ぶ案内（`data-slot="survey-pick-form"`）を出す。**アンケートが 1 つだけの店舗では、最初の読み込みのあとにそのアンケートを選んだ状態にする**（`autoPicked` = 1 回だけ。「すべてのアンケート」に戻したあとは選び直さない。そのぶん読み込みは 2 回になる）
+  - 概要 = 「回答数の移り変わり」（縦の棒グラフ。「月ごと / 日ごと」を欄の中で切り替え。**前は 2 つの欄だった**。日ごとは回答のある最後の日までの 31 日間）+ アンケートごとの回答数（名前を押すと絞り込み。消えたアンケートは押せない）/ 回答のタイミング = 曜日・時間帯の縦の棒グラフ + 「いちばん多いのは 土曜日（30%）」（時間帯は回答のあった時間のあいだだけ）
+  - 部品は予約管理・顧客管理の分析と同じもの（`src/components/analytics/`、`src/lib/analytics-chart.ts`）。Vitest: `survey-analytics-view.test.ts`（jsdom。グラフの中身は読み上げ用の表から読む）
+  - **画面写真で確かめるときの注意**: ヘッドレス Chrome の画面写真では、チップを押した直後の色の切り替えが写らないことがある（押す前のチップが選ばれた色のまま写る）。選ばれているチップは `--dump-dom` の `aria-checked` で確かめる
 - **表示設定**: `admin_visible_options.survey_analytics`（「店舗管理者に表示するメニュー」の「アンケート管理」の下の「分析を表示」。未設定は「アンケート管理」に連動）
 - **顧客分析の「アンケート」タブ**（`CustomerSurveyAnalytics.tsx`。`CustomerAnalytics` の `showSurvey` = `admin_visible_options.customer_survey_history`）: `GET /api/stores/{storeId}/customers/survey-analytics` → `computeCustomerSurveyStats`。**分母は LINE と連携している顧客**（回答と顧客は LINE のユーザー ID で結び付けるため。友だちだけの顧客は除く）。回答した顧客の人数と回答率 / 顧客として登録されていない回答者の数 / アンケートごとの回答した顧客 / セグメントごとの回答率（`segmentOf`）/ 回答した人・していない人の 平均の来店回数・平均の利用額（因果ではない旨を画面に書いている）
 - DB の変更なし。Vitest: `survey-analytics.test.ts` / `survey-analytics-api.local.test.ts`
