@@ -13,8 +13,24 @@ import { flattenSubOptions } from '@/lib/sub-options';
 
 export const QUICK_BOOKING_NAME_MAX = 60;
 export const QUICK_BOOKING_MESSAGE_MAX = 500;
-/** 所要時間を手で決めるときの選択肢（分） */
-export const QUICK_BOOKING_DURATIONS = [15, 30, 45, 60, 75, 90, 120, 150, 180, 240];
+/** 所要時間を手で決めるときの、いちばん長い選択肢（分） */
+export const QUICK_BOOKING_DURATION_MAX = 800;
+/** 所要時間を手で決めるときの選択肢（分）: 10 分刻みと 15 分刻みの両方を、小さい順に */
+export const QUICK_BOOKING_DURATIONS: number[] = (() => {
+  const list: number[] = [];
+  for (let d = 5; d <= QUICK_BOOKING_DURATION_MAX; d += 5) {
+    if (d % 10 === 0 || d % 15 === 0) list.push(d);
+  }
+  return list;
+})();
+
+/** 所要時間の選択肢の文字: 60 分以上は「○時間○分」も横に出す（例: 90 分（1時間30分）） */
+export function quickDurationLabel(minutes: number): string {
+  if (!(minutes >= 60)) return `${minutes} 分`;
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return `${minutes} 分（${h}時間${m > 0 ? `${m}分` : ''}）`;
+}
 /** メニューを選ばないときの所要時間 */
 export const QUICK_BOOKING_DEFAULT_DURATION = 60;
 /** 電話番号を聞いていないときに入れる値（予約 API・顧客の照合が「電話番号なし」として扱う） */

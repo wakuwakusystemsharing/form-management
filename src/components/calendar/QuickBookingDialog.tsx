@@ -25,6 +25,7 @@ import {
   buildQuickSelection,
   quickBookingBlocker,
   quickBookingDuration,
+  quickDurationLabel,
   toggleQuickMenu,
 } from '@/lib/quick-booking';
 
@@ -279,10 +280,10 @@ function QuickBookingBody({ storeId, draft, forms, onClose, onSaved, onOpenManua
             onChange={(e) => setDurationOverride(e.target.value ? Number(e.target.value) : null)}
             className={`${fieldClass} min-w-0`}
           >
-            <option value="">{selection.duration > 0 ? `メニューに合わせる（${selection.duration} 分）` : `${duration} 分`}</option>
+            <option value="">{selection.duration > 0 ? `メニューに合わせる（${quickDurationLabel(selection.duration)}）` : quickDurationLabel(duration)}</option>
             {QUICK_BOOKING_DURATIONS.map((d) => (
               <option key={d} value={d}>
-                {d} 分
+                {quickDurationLabel(d)}
               </option>
             ))}
           </select>
