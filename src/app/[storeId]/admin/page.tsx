@@ -21,6 +21,7 @@ import type { WallStats } from '@/types/wall';
 import type { LotteryFormWithStats } from '@/types/lottery';
 import StoreAdminLayout from '@/components/StoreAdminLayout';
 import StoreDigestSettings from '@/components/StoreDigestSettings';
+import HomeScreenGuide from '@/components/HomeScreenGuide';
 import MonthlyReportView from '@/components/MonthlyReportView';
 import { buildStoreAdminNav, resolveAdminVisibleOptions, resolveVisibleTabs } from '@/lib/store-admin-tabs';
 import ReservationCalendar from '@/components/ReservationCalendar';
@@ -1205,6 +1206,7 @@ export default function StoreAdminPage() {
             {adminOptions.store_digest && <StoreDigestSettings storeId={storeId} />}
             {/* トークの新着の通知（トークのタブが出ている店舗だけ） */}
             {showChat && <ChatNotificationSettings storeId={storeId} />}
+            <HomeScreenGuide />
             <Card className="shadow-sm">
               <CardHeader className="pb-4">
                 <CardTitle className="text-base">店舗設定</CardTitle>

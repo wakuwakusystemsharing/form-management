@@ -17,6 +17,7 @@ import { handleBroadcastOptCommand } from '@/lib/broadcast-opt-out';
 import { STAFF_REGISTER_KEYWORD } from '@/lib/store-digest';
 import { handleStaffLineCommand } from '@/lib/store-digest-service';
 import { scheduleCancelOpeningBroadcast } from '@/lib/broadcast-automation-service';
+import { scheduleReservationNotify } from '@/lib/reservation-notify-service';
 import { ensureFriendCustomer } from '@/lib/line-friend-customers';
 import { LINE_SIGNATURE_HEADER, decideWebhookSignature } from '@/lib/line-signature';
 import { getStoreLineSecret } from '@/lib/line-secret-repository';
@@ -1036,6 +1037,8 @@ async function handleLineWebhook(req: NextRequest): Promise<NextResponse> {
     scheduleWaitlistCheck(storeId);
     // 自動配信「予約フォームでキャンセルが出た時」: ON のルールがある店舗だけ、キャンセルした本人以外へ「空きが出ました」を送る
     scheduleCancelOpeningBroadcast({ storeId, reservation: target, source: 'customer', origin: new URL(req.url).origin });
+    // スタッフへのお知らせ（「キャンセルされたとき」が ON の店舗だけ。店舗への通知メールを送ったときは LINE だけ）
+    scheduleReservationNotify({ storeId, kind: 'cancelled', reservation: target, origin: new URL(req.url).origin, skipEmail: cancelRules.notify_store_on_cancel === true });
 
     const menu = target.submenu_name
       ? `${target.menu_name} > ${target.submenu_name}`
