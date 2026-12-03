@@ -13,9 +13,9 @@ import { isCancelAllowed, resolveCancelRules, type CancelRules } from './cancel-
 import { dayBusinessHours, isSlotBookableForSettings } from './staff-slot-rules';
 import { checkMenuCapacity, type CapacityBooking, type MenuCapacityMap } from './menu-capacity';
 import {
-  countEventsOverlappingSlot,
   eventOverlapsSlot,
   isBusinessDayEvent,
+  peakEventsInSlot,
   resolveEventRange,
   resolveReservationSlotWindow,
   type CalendarEventLike,
@@ -351,8 +351,8 @@ export function isSlotFreeByEvents(ctx: ChangeSlotContext, date: string, time: s
     }
     return true;
   }
-  const count = countEventsOverlappingSlot(ctx.events, slotStart, slotEnd);
-  if (!ignoreTotal && count >= ctx.capacity) return false;
+  // 同時に重なる予定の数の最大値で決める（時間がずれている予定は別々に数えない）
+  if (!ignoreTotal && peakEventsInSlot(ctx.events, slotStart, slotEnd) >= ctx.capacity) return false;
   // 「営業日」イベントがその日にあるときは、その時間帯の中だけ予約できる
   const dayStart = new Date(`${date}T00:00:00+09:00`).getTime();
   const dayEnd = dayStart + 86400000;

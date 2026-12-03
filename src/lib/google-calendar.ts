@@ -1,5 +1,5 @@
 import { google, type calendar_v3 } from 'googleapis';
-import { busyCalendarIdsFromEvents, countEventsOverlappingSlot, type CalendarEventLike } from './staff-availability';
+import { busyCalendarIdsFromEvents, type CalendarEventLike } from './staff-availability';
 import { createAdminClient } from './supabase';
 import { decryptRefreshToken } from './google-calendar-token';
 import { getServiceAccountCredentials } from './google-service-account';
@@ -336,15 +336,17 @@ export async function getBusyCalendarsByEvents(
 }
 
 /**
- * 店舗カレンダーの予定一覧を取得して予約枠と重なる予定の数を返す（営業日イベントは数えない。
- * 終日予定は JST の 1 日全体）。取得に失敗したら例外を投げる（呼び出し側で「確認できない = 止める」を判断）。
+ * 予約枠に掛かる店舗カレンダーの予定を返す（「同時刻に埋まるイベント数」の送信時の再確認用）。
+ * 数えるのは呼び出し側: 複数のカレンダーを見るときは予定をまとめてから `peakEventsInSlot` に渡す
+ * （カレンダーごとの件数を足すと、時間がずれている予定も同時として数えてしまう）。
+ * 取得に失敗したら例外を投げる（呼び出し側で「確認できない = 止める」を判断）。
  */
-export async function countStoreCalendarEventsInSlot(
+export async function listStoreCalendarEventsInSlot(
   calendarId: string,
   slotStart: Date,
   slotEnd: Date,
   storeId?: string
-): Promise<number> {
+): Promise<CalendarEventLike[]> {
   const calendar = await getCalendarClient(storeId);
   if (!calendar) {
     throw new Error('Google Calendar APIの認証情報が設定されていません');
@@ -357,7 +359,7 @@ export async function countStoreCalendarEventsInSlot(
     orderBy: 'startTime',
     maxResults: 250,
   });
-  return countEventsOverlappingSlot((response.data.items || []) as CalendarEventLike[], slotStart, slotEnd);
+  return (response.data.items || []) as CalendarEventLike[];
 }
 
 export interface ReservationEventParams {
