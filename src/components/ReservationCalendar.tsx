@@ -124,6 +124,9 @@ interface StaffChange {
   name: string;
 }
 
+/** 自動の読み込み直しの間隔 */
+const AUTO_RELOAD_MS = 60_000;
+
 type PointerDownHandler = (e: React.PointerEvent<HTMLElement>, ev: CalendarEvent, mode: 'grid' | 'month' | 'resize') => void;
 type BusyPointerDownHandler = (e: React.PointerEvent<HTMLElement>, info: BusyEventInfo, mode: 'grid' | 'resize') => void;
 /** 下の端を動かして長さを変えるときの確認 */
@@ -209,6 +212,8 @@ export default function ReservationCalendar({ storeId, onSelectReservation, onRe
   // タッチで帯を動かしているあいだ、画面がスクロールしないようにする
   useEffect(() => (rootRef.current ? attachTouchDragGuard(rootRef.current) : undefined), []);
   const lastLoadedRef = useRef(0);
+  const quietReloadRef = useRef(false);
+  const uiBusyRef = useRef(false);
   const savingRef = useRef(false);
 
   const range = useMemo(() => calendarRange(view, anchor), [view, anchor]);
@@ -228,7 +233,9 @@ export default function ReservationCalendar({ storeId, onSelectReservation, onRe
 
   useEffect(() => {
     let cancelled = false;
-    setLoading(true);
+    // 自動の読み込み直しのときは、画面を薄くしない（見ている最中にちらつかせない）
+    if (!quietReloadRef.current) setLoading(true);
+    quietReloadRef.current = false;
     (async () => {
       try {
         const res = await fetchWithAuth(`/api/stores/${storeId}/reservations/calendar?from=${range.from}&to=${range.to}${staffMode ? '&staff=1' : ''}`, { cache: 'no-store' });
@@ -279,6 +286,18 @@ export default function ReservationCalendar({ storeId, onSelectReservation, onRe
       window.removeEventListener('focus', onFocus);
       document.removeEventListener('visibilitychange', onFocus);
     };
+  }, []);
+
+  // 自動の読み込み直し: 画面を開いているあいだ、AUTO_RELOAD_MS ごとに新しい予約・予定を取り込む。
+  // 画面が隠れているとき・操作の途中（ドラッグ・保存・ダイアログ）は読み込まない
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== 'visible' || uiBusyRef.current) return;
+      if (Date.now() - lastLoadedRef.current < AUTO_RELOAD_MS - 1000) return;
+      quietReloadRef.current = true;
+      setReloadCount((n) => n + 1);
+    }, AUTO_RELOAD_MS);
+    return () => window.clearInterval(timer);
   }, []);
 
   const today = useMemo(() => jstToday(), [nowTick]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -695,6 +714,11 @@ export default function ReservationCalendar({ storeId, onSelectReservation, onRe
         busyByKey: staffBusyByKey,
       }
     : undefined;
+  // 操作の途中か（自動の読み込み直しを止める）
+  useEffect(() => {
+    uiBusyRef.current = !!(drag || draggingId || saving || confirmMove || confirmResize || confirmBusyMove || quickDraft || eventDraft || slotChoice);
+  });
+
   const shared = { events, busy, onOpenEvent: openEvent, onEventPointerDown, onOpenBusy: openBusyEvent, onBusyPointerDown, drag, draggingId, savingId: saving?.id ?? null };
   const canSlot = canManual || canEvents;
   const slotHint = canManual && canEvents ? '空いている所を押すと、その日時に予約や予定を入れられます。' : canEvents ? '空いている所を押すと、その日時に予定（休み・私用など）を入れられます。' : '空いている所を押すと、その日時に予約を入れられます。';

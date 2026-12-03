@@ -27,6 +27,7 @@ import { collectMenuCapacities, reservationCapacityKeys } from '@/lib/menu-capac
 import { listMenuCapacityBookings } from '@/lib/menu-capacity-service';
 import { formAvailabilityCalendarIds, reservationEventCalendarId } from '@/lib/form-calendar';
 import type { FormConfig, StaticDeploy } from '@/types/form';
+import { scheduleReservationNotify } from '@/lib/reservation-notify-service';
 import {
   CHANGE_DATES_PAGE_DAYS,
   addDays,
@@ -344,6 +345,8 @@ async function applyReservationChange(adminClient: any, store: ChangeStore, rese
   }
 
   await notifyStoreOfChange(store, config, reservation, updated);
+  // スタッフへのお知らせ（「予約が変更されたとき」が ON の店舗だけ。店舗への通知メールを送ったときは LINE だけ）
+  scheduleReservationNotify({ storeId: store.id, kind: 'changed', reservation: updated, before: reservation, skipEmail: (config.cancel_rules as { notify_store_on_cancel?: boolean } | undefined)?.notify_store_on_cancel === true });
 
   // 空き待ち: 元の枠が空いたかもしれないので、この店舗の空き待ちを見回る（レスポンスを返したあとに実行）
   try {

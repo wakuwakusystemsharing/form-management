@@ -21,6 +21,7 @@ import { shouldSendReservationEmails } from '@/lib/reservation-email-policy';
 import { scheduleFollowMessageForReservation } from '@/lib/follow-message-repository';
 import { onReservationCreatedForWaitlist } from '@/lib/waitlist-service';
 import { scheduleRichMenuSync } from '@/lib/line-rich-menu-service';
+import { scheduleReservationNotify } from '@/lib/reservation-notify-service';
 import { applyReservationCustomFieldTags } from '@/lib/reservation-tags-apply';
 import { attachReservationSource, resolveActiveSourceCode } from '@/lib/reservation-source-repository';
 import { applyNominationFeeToCustomerInfo } from '@/lib/nomination-fee';
@@ -516,6 +517,20 @@ export async function POST(request: Request) {
     const crmLookupPhone: string | null =
       (isManualEntry && body.line_user_id) ? null : (body.customer_phone || null);
 
+    // スタッフへのお知らせ（「新しい予約が入ったとき」が ON の店舗だけ。レスポンスを返したあとに送る）。
+    // 店舗が自分で入れた予約（手動予約・カレンダーからの登録）は知らせない。
+    // Web 予約などで店舗通知メールを送る予約は、メールが二重にならないよう LINE だけにする
+    const notifyStaffOfNewReservation = async (saved: any) => {
+      if (isManualEntry || !saved) return;
+      let skipEmail = false;
+      try {
+        skipEmail = shouldSendReservationEmails(await getFormConfig(body.form_id), { manualEntry: false });
+      } catch {
+        skipEmail = false;
+      }
+      scheduleReservationNotify({ storeId: body.store_id, kind: 'created', reservation: saved, origin: new URL(request.url).origin, skipEmail });
+    };
+
     // カスタム項目の選択肢に付けたタグを予約に紐付いた顧客へ付与する（失敗しても予約は成功扱い）
     const applyCustomFieldTagsSafely = async (customerId: string | null) => {
       if (!customerId) return;
@@ -783,6 +798,7 @@ export async function POST(request: Request) {
       await onReservationCreatedForWaitlist({ storeId: body.store_id, lineUserId: body.line_user_id, date: body.reservation_date, time: body.reservation_time });
       // リッチメニューのお客様ごとの切り替え: 予約で条件（来店回数・予約したメニューなど）が変わるので見直す（出していない店舗では何もしない）
       scheduleRichMenuSync(body.store_id);
+      await notifyStaffOfNewReservation(newReservation);
 
       return NextResponse.json(newReservation, { status: 201 });
     }
@@ -1394,6 +1410,8 @@ export async function POST(request: Request) {
       const sourceCode = await resolveActiveSourceCode(body.store_id, (body as { source_code?: unknown }).source_code);
       await attachReservationSource(body.store_id, reservation.id, sourceCode);
     }
+
+    await notifyStaffOfNewReservation(reservation);
 
     return NextResponse.json(reservation, { status: 201 });
   } catch (error) {
