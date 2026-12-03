@@ -11,6 +11,7 @@ import { Input } from '@/components/ui/input';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useToast } from '@/components/ui/use-toast';
+import { RESERVATION_NOTIFY_KINDS } from '@/lib/reservation-notify';
 import { DIGEST_DEFAULT_SETTINGS, DIGEST_EMAIL_MAX, DIGEST_STAFF_MAX, DIGEST_TIME_OPTIONS, STAFF_REGISTER_KEYWORD, STAFF_UNREGISTER_KEYWORD, formatDigestDate, monthLabel, type DigestSettings } from '@/lib/store-digest';
 
 interface StaffView {
@@ -122,7 +123,7 @@ export default function StoreDigestSettings({ storeId }: { storeId: string }) {
     }
   };
 
-  const sendTest = async (kind: 'morning' | 'monthly') => {
+  const sendTest = async (kind: 'morning' | 'monthly' | 'reservation') => {
     setBusy(`test-${kind}`);
     try {
       const res = await fetch(`${base}/test`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include', body: JSON.stringify({ kind }) });
@@ -177,6 +178,31 @@ export default function StoreDigestSettings({ storeId }: { storeId: string }) {
                 </Select>
                 <span className="text-xs text-muted-foreground">ごろ（月次レポートも同じ時刻）</span>
               </div>
+            </div>
+
+            <div className="space-y-3" data-slot="reservation-notify-settings">
+              <h3 className="text-sm font-semibold">予約のお知らせ</h3>
+              <label className="flex items-start gap-2 text-sm">
+                <Checkbox checked={settings.reservation.enabled} onCheckedChange={(v) => patch({ reservation: { ...settings.reservation, enabled: v === true } })} className="mt-0.5" />
+                <span>
+                  <span className="font-medium">予約が入ったとき・変わったときに、すぐ知らせる</span>
+                  <span className="block text-xs text-muted-foreground">お名前・日時・メニュー・担当を、下の送り先へ送ります。店舗が管理画面で入れた予約・変更は知らせません。</span>
+                </span>
+              </label>
+              {settings.reservation.enabled && (
+                <div className="space-y-2 rounded-md border bg-muted/30 p-3 pl-4">
+                  {RESERVATION_NOTIFY_KINDS.map((k) => (
+                    <label key={k.id} className="flex items-start gap-2 text-sm">
+                      <Checkbox checked={settings.reservation[k.id]} onCheckedChange={(v) => patch({ reservation: { ...settings.reservation, [k.id]: v === true } })} className="mt-0.5" />
+                      <span>
+                        {k.label}
+                        <span className="block text-xs text-muted-foreground">{k.hint}</span>
+                      </span>
+                    </label>
+                  ))}
+                  <p className="text-[11px] text-muted-foreground">LINE で受け取ると、公式 LINE の通数を使います（1 回のお知らせ × スタッフの人数）。予約の多い店舗は、メールで受け取るか、知らせる内容をしぼってください。</p>
+                </div>
+              )}
             </div>
 
             <div className="space-y-3">
@@ -245,6 +271,7 @@ export default function StoreDigestSettings({ storeId }: { storeId: string }) {
               <Button type="button" disabled={saving} onClick={save}>{saving ? '保存中…' : '保存'}</Button>
               <Button type="button" variant="outline" size="sm" disabled={busy === 'test-morning'} onClick={() => sendTest('morning')}>今日の予約まとめをテスト送信</Button>
               <Button type="button" variant="outline" size="sm" disabled={busy === 'test-monthly'} onClick={() => sendTest('monthly')}>月次レポートをテスト送信</Button>
+              <Button type="button" variant="outline" size="sm" disabled={busy === 'test-reservation'} onClick={() => sendTest('reservation')}>予約のお知らせをテスト送信</Button>
               <a href={reportHref} className="text-sm text-primary underline underline-offset-2">月次レポートを見る</a>
             </div>
             <p className="text-[11px] text-muted-foreground">テスト送信は、保存済みの送り先へいまの内容を送ります（先に「保存」を押してください）。</p>

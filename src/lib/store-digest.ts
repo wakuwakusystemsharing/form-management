@@ -7,6 +7,7 @@
  *   アレルギー・既往歴（要配慮個人情報）は中身を載せず「注意あり」とだけ出す（中身は管理画面で見る）
  * - 月次レポート … 予約数・売上・新規・リピート率・キャンセル率・前月比・人気メニュー・配信の成果
  */
+import { RESERVATION_NOTIFY_DEFAULTS, normalizeReservationNotifySettings, type ReservationNotifySettings } from './reservation-notify';
 import { computeReservationAnalytics, isCancelledReservation, menuDisplayName, type AnalyticsReservation } from './reservation-analytics';
 
 // ---------------------------------------------------------------------------
@@ -20,6 +21,8 @@ export interface DigestSettings {
   monthly: { enabled: boolean };
   channels: { email: boolean; line: boolean };
   emails: string[];
+  /** 予約が入った・キャンセルされた・変更されたときのお知らせ（src/lib/reservation-notify.ts。送り先は共通） */
+  reservation: ReservationNotifySettings;
 }
 
 /** 送る時刻の選択肢（5 時 〜 12 時） */
@@ -38,6 +41,7 @@ export const DIGEST_DEFAULT_SETTINGS: DigestSettings = {
   monthly: { enabled: false },
   channels: { email: false, line: false },
   emails: [],
+  reservation: RESERVATION_NOTIFY_DEFAULTS,
 };
 
 const EMAIL_RE = /^[^\s@<>",;]+@[^\s@<>",;]+\.[^\s@<>",;]+$/;
@@ -66,6 +70,7 @@ export function normalizeDigestSettings(raw: unknown): DigestSettings {
     monthly: { enabled: rec(r.monthly).enabled === true },
     channels: { email: channels.email === true, line: channels.line === true },
     emails: emailList(r.emails),
+    reservation: normalizeReservationNotifySettings(r.reservation),
   };
 }
 
@@ -78,7 +83,7 @@ export function validateDigestSettings(raw: unknown): DigestValidation {
   if (rawEmails.length > DIGEST_EMAIL_MAX) return { ok: false, error: `メールアドレスは ${DIGEST_EMAIL_MAX} 件までです` };
   const bad = value.emails.find((e) => !EMAIL_RE.test(e));
   if (bad) return { ok: false, error: `メールアドレスの形式が正しくありません: ${bad}` };
-  if (value.morning.enabled || value.monthly.enabled) {
+  if (value.morning.enabled || value.monthly.enabled || value.reservation.enabled) {
     if (!value.channels.email && !value.channels.line) return { ok: false, error: '送り先（メール / LINE）を 1 つ以上選んでください' };
     if (value.channels.email && value.emails.length === 0) return { ok: false, error: '送り先のメールアドレスを入力してください' };
   }
