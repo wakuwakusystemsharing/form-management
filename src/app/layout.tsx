@@ -38,7 +38,7 @@ export default function RootLayout({
   return (
     <html lang="ja" suppressHydrationWarning>
       <head>
-        {/* 店舗管理画面の表示スタイル（標準 / Material）を初回描画前に適用してちらつきを防ぐ */}
+        {/* 店舗管理者ページだけの決まり（スマホの全画面ダイアログなど）を、初回の描画の前から効かせる */}
         <script dangerouslySetInnerHTML={{ __html: UI_STYLE_INIT_SCRIPT }} />
       </head>
       <body

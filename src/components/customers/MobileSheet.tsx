@@ -28,8 +28,8 @@ interface MobileSheetProps {
  * 顧客管理用の全画面シート。
  * - スマホ（< 768px）: 画面いっぱい（100dvh）、角丸なし、固定ヘッダー + 任意の下部固定バー
  * - PC: 従来の中央ダイアログ
- * 標準 / M3E のどちらのスタイルでも同じ挙動になるよう、レイアウトは Tailwind クラスで制御する。
- * M3E 側の dialog-content 全画面ルールの padding は data-slot="mobile-sheet" で打ち消す（globals.css）。
+ * レイアウトは Tailwind クラスで制御する。
+ * 店舗管理者ページの「スマホのダイアログは全画面」の余白は data-slot="mobile-sheet" で打ち消す（globals.css）。
  */
 export default function MobileSheet({
   open,

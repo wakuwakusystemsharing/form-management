@@ -146,7 +146,7 @@ export default function ReservationsTab(props: ReservationsTabProps) {
     <div ref={rootRef} className="p-4 lg:p-6" data-slot="reservations-tab">
       <header className="mb-4 flex flex-wrap items-end justify-between gap-3">
         <div className="min-w-0">
-          <h1 className="text-[22px] font-bold leading-snug">予約管理</h1>
+          <h1 className="admin-page-title text-[22px] font-bold leading-snug">予約管理</h1>
           <p className="text-[13px] text-muted-foreground">お客様からの予約を確認・変更します</p>
         </div>
         <div className="flex flex-wrap gap-2">

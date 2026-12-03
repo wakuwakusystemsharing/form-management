@@ -20,7 +20,6 @@ import BroadcastPanel from '@/components/broadcast/BroadcastPanel';
 import type { WallStats } from '@/types/wall';
 import type { LotteryFormWithStats } from '@/types/lottery';
 import StoreAdminLayout from '@/components/StoreAdminLayout';
-import UiStyleSettings from '@/components/UiStyleSettings';
 import StoreDigestSettings from '@/components/StoreDigestSettings';
 import MonthlyReportView from '@/components/MonthlyReportView';
 import { buildStoreAdminNav, resolveAdminVisibleOptions, resolveVisibleTabs } from '@/lib/store-admin-tabs';
@@ -1061,7 +1060,7 @@ export default function StoreAdminPage() {
         return (
           <div className="space-y-5 p-4 lg:p-6">
             <div>
-              <h2 className="text-lg font-semibold">抽選管理</h2>
+              <h2 className="admin-page-title text-lg font-semibold">抽選管理</h2>
               <p className="text-sm text-muted-foreground">抽選フォームの編集と、抽選履歴・当選の引換を行います</p>
             </div>
             <StoreAdminGuide tab="lotteries" />
@@ -1116,7 +1115,7 @@ export default function StoreAdminPage() {
           <div className="space-y-5 p-4 lg:p-6">
             <StoreAdminGuide tab="calendar" />
             <div>
-              <h2 className="text-lg font-semibold">カレンダー</h2>
+              <h2 className="admin-page-title text-lg font-semibold">カレンダー</h2>
               <p className="text-sm text-muted-foreground">{STORE_ADMIN_HINTS.calendar}</p>
             </div>
             <ReservationCalendar
@@ -1159,7 +1158,7 @@ export default function StoreAdminPage() {
         return (
           <div className="space-y-5 p-4 lg:p-6 [--guide-bottom:8.5rem] lg:[--guide-bottom:1rem]">
             <div>
-              <h2 className="text-lg font-semibold">機能ガイド</h2>
+              <h2 className="admin-page-title text-lg font-semibold">機能ガイド</h2>
               <p className="text-sm text-muted-foreground">このシステムでできることの一覧です</p>
             </div>
             <StoreAdminGuide tab="guide" />
@@ -1180,7 +1179,7 @@ export default function StoreAdminPage() {
         return (
           <div className="space-y-5 p-4 lg:p-6">
             <div>
-              <h2 className="text-lg font-semibold">寄せ書き</h2>
+              <h2 className="admin-page-title text-lg font-semibold">寄せ書き</h2>
               <p className="text-sm text-muted-foreground">お客様が匿名で貼った付箋の確認と、寄せ書きボードの設定を行います</p>
             </div>
             <WallAdminPanel storeId={storeId} />
@@ -1191,7 +1190,7 @@ export default function StoreAdminPage() {
         return (
           <div className="space-y-5 p-4 lg:p-6">
             <div>
-              <h2 className="text-lg font-semibold">配信</h2>
+              <h2 className="admin-page-title text-lg font-semibold">配信</h2>
               <p className="text-sm text-muted-foreground">公式 LINE の友だちへ、タグや予約したメニューなどで絞り込んでメッセージを送ります</p>
             </div>
             <StoreAdminGuide tab="broadcasts" />
@@ -1203,7 +1202,6 @@ export default function StoreAdminPage() {
         return (
           <div className="space-y-4 p-4 lg:p-6">
             <StoreAdminGuide tab="settings" />
-            <UiStyleSettings />
             {adminOptions.store_digest && <StoreDigestSettings storeId={storeId} />}
             {/* トークの新着の通知（トークのタブが出ている店舗だけ） */}
             {showChat && <ChatNotificationSettings storeId={storeId} />}
@@ -1344,7 +1342,6 @@ export default function StoreAdminPage() {
         storeName={store?.name}
         userEmail={user.email}
         onLogout={handleSignOut}
-        themeColor={store?.theme_color}
         visibleTabs={visibleTabsForUser}
         showCalendar={adminOptions.calendar}
         showRichMenu={adminOptions.rich_menu}
@@ -1370,7 +1367,6 @@ export default function StoreAdminPage() {
         storeName={store?.name}
         userEmail={user.email}
         onLogout={handleSignOut}
-        themeColor={store?.theme_color}
         visibleTabs={visibleTabsForUser}
         showCalendar={adminOptions.calendar}
         showRichMenu={adminOptions.rich_menu}
@@ -1397,7 +1393,6 @@ export default function StoreAdminPage() {
       storeName={store.name}
       userEmail={user.email}
       onLogout={handleSignOut}
-      themeColor={store.theme_color}
       visibleTabs={visibleTabsForUser}
       showCalendar={adminOptions.calendar}
       showRichMenu={adminOptions.rich_menu}

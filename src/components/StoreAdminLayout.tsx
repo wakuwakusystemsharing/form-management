@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { useRouter } from 'next/navigation';
 import {
@@ -24,7 +24,7 @@ import {
 } from 'lucide-react';
 import { Sheet, SheetContent, SheetTrigger, SheetTitle } from '@/components/ui/sheet';
 import { cn } from '@/lib/utils';
-import { applyUiStyle, applyM3Palette, clearUiStyle, UI_STYLE_CHANGE_EVENT } from '@/lib/ui-style';
+import { applyStoreAdminUi, clearStoreAdminUi } from '@/lib/ui-style';
 import { buildStoreAdminNav, groupStoreAdminNav, resolveVisibleTabs, splitBottomNav, type StoreAdminNavId, type StoreAdminTabId } from '@/lib/store-admin-tabs';
 
 interface StoreAdminLayoutProps {
@@ -33,8 +33,6 @@ interface StoreAdminLayoutProps {
   storeName?: string;
   userEmail?: string;
   onLogout?: () => void;
-  /** 店舗テーマカラー（HEX）。Material スタイル時のダイナミックカラーのシードに使う */
-  themeColor?: string | null;
   /** 表示するタブ（stores.admin_visible_tabs）。null / 未指定 = すべて表示 */
   visibleTabs?: StoreAdminTabId[] | null;
   /** 「カレンダー」をメニューに出すか（admin_visible_options.calendar の判定結果） */
@@ -68,6 +66,9 @@ type MenuItem = (typeof allMenuItems)[number];
 
 /** スマホの下のメニューでは、短い名前で出す */
 const BOTTOM_NAV_LABELS: Partial<Record<StoreAdminNavId, string>> = { dashboard: 'ホーム', reservations: '予約', customers: '顧客', surveys: 'アンケート', lotteries: '抽選' };
+
+/** スマホの上の帯に画面の名前を出し始めるスクロールの量（画面の見出しが隠れるあたり） */
+const TOPBAR_TITLE_AFTER_PX = 48;
 
 function NavBadge({ count, className }: { count: number; className?: string }) {
   if (count <= 0) return null;
@@ -137,7 +138,6 @@ export default function StoreAdminLayout({
   storeName,
   userEmail,
   onLogout,
-  themeColor,
   visibleTabs,
   showCalendar = false,
   showRichMenu = false,
@@ -155,26 +155,20 @@ export default function StoreAdminLayout({
   const menuItems = allMenuItems.filter((item) => visibleIds.includes(item.id));
   const badges: Partial<Record<StoreAdminNavId, number>> = { chat: chatUnread };
 
-  // 表示スタイル（標準 / Material）を <html data-ui> に反映。画面幅の変化・設定変更にも追従し、離脱時に解除
+  // 店舗管理者ページだけの決まり（スマホの全画面ダイアログなど）の目印を <html> に付け、離れるときに外す
   useEffect(() => {
-    applyUiStyle();
-    const onResize = () => applyUiStyle();
-    const onChange = () => applyUiStyle();
-    window.addEventListener('resize', onResize);
-    window.addEventListener(UI_STYLE_CHANGE_EVENT, onChange);
-    return () => {
-      window.removeEventListener('resize', onResize);
-      window.removeEventListener(UI_STYLE_CHANGE_EVENT, onChange);
-      clearUiStyle();
-    };
+    applyStoreAdminUi();
+    return () => clearStoreAdminUi();
   }, []);
 
-  // ダイナミックカラー: 店舗テーマカラーに合わせてパレットを差し替え（離脱時に既定へ戻す）
-  useEffect(() => {
-    applyM3Palette(themeColor);
-    return () => applyM3Palette(null);
-  }, [themeColor]);
-  
+  // スマホの上の帯: 中身をスクロールしたら、いまの画面の名前を出す
+  const mainRef = useRef<HTMLElement>(null);
+  const [scrolled, setScrolled] = useState(false);
+  const handleMainScroll = () => {
+    const next = (mainRef.current?.scrollTop ?? 0) > TOPBAR_TITLE_AFTER_PX;
+    setScrolled((prev) => (prev === next ? prev : next));
+  };
+
   // 現在のアクティブなタブを判定
   const activeTab = searchParams.get('tab') || 'dashboard';
 
@@ -187,6 +181,12 @@ export default function StoreAdminLayout({
     }
   }, [activeTabHidden, firstVisible, router, storeId]);
   
+  // 別の画面に移ったら、いちばん上から見せる
+  useEffect(() => {
+    if (mainRef.current) mainRef.current.scrollTop = 0;
+    setScrolled(false);
+  }, [activeTab]);
+
   const handleTabChange = (tabId: string) => {
     router.push(`/${storeId}/admin?tab=${tabId}`);
     setMobileMenuOpen(false);
@@ -202,6 +202,7 @@ export default function StoreAdminLayout({
   const restGroups = toGroups(bottom.rest);
   const restActive = bottom.rest.includes(activeTab as StoreAdminNavId);
   const restBadge = bottom.rest.reduce((sum, id) => sum + (badges[id] ?? 0), 0);
+  const activeLabel = itemOf(activeTab as StoreAdminNavId)?.label ?? '';
 
   return (
     <div className="store-admin-bg flex h-dvh bg-background" data-slot="store-admin-root">
@@ -241,14 +242,17 @@ export default function StoreAdminLayout({
 
       {/* メインコンテンツ */}
       <div className="flex-1 min-w-0 w-full flex flex-col overflow-hidden">
-        {/* スマホ: 上の帯（店舗名だけ。メニューは下にまとめる） */}
-        <header className="flex items-center gap-2.5 px-4 py-2.5 lg:hidden" data-slot="admin-topbar">
+        {/* スマホ: 上の帯（店舗名。スクロールすると、いまの画面の名前が真ん中に入る） */}
+        <header className="admin-topbar relative z-10 flex items-center gap-2 px-4 pb-2 pt-[calc(0.5rem+env(safe-area-inset-top))] lg:hidden" data-slot="admin-topbar" data-scrolled={scrolled ? 'true' : 'false'}>
           <StoreMark storeName={storeName} size="sm" />
-          <h1 className="min-w-0 flex-1 truncate text-base font-semibold">{storeName || '店舗管理'}</h1>
+          <p className={cn('min-w-0 truncate text-[13px] font-semibold text-muted-foreground', scrolled ? 'max-w-[32%]' : 'flex-1')}>{storeName || '店舗管理'}</p>
+          <p className="admin-topbar-title pointer-events-none absolute bottom-2.5 left-1/2 max-w-[44%] truncate text-base font-bold" data-slot="admin-topbar-title" aria-hidden={scrolled ? undefined : true}>
+            {activeLabel}
+          </p>
         </header>
 
         {/* コンテンツエリア */}
-        <main className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden overscroll-y-contain">
+        <main ref={mainRef} onScroll={handleMainScroll} className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden overscroll-y-contain">
           {children}
         </main>
 
