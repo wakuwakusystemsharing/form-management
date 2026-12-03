@@ -352,7 +352,7 @@ export default function SurveysTab(props: SurveysTabProps) {
           </div>
 
           {/* 狭い画面: 回答の中身を重ねて開く（スマホ = 全画面） */}
-          <MobileSheet open={!showPane && sheetOpen && selected !== null} onOpenChange={setSheetOpen} title="回答の内容" description="アンケートの回答の内容" desktopClassName="md:max-w-xl">
+          <MobileSheet presentation="sheet" open={!showPane && sheetOpen && selected !== null} onOpenChange={setSheetOpen} title="回答の内容" description="アンケートの回答の内容" desktopClassName="md:max-w-xl">
             <div className="p-4">
               {selected &&
                 detailOf(
