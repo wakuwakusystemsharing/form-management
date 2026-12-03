@@ -10,7 +10,7 @@ import type { SurveyQuestion } from './survey';
 
 export type LotteryType = 'instant' | 'deferred';
 export type LotteryRedeemMethod = 'code' | 'qr';
-export type LotteryAnimation = 'scratch' | 'gacha' | 'simple';
+export type LotteryAnimation = 'scratch' | 'gacha' | 'omikuji' | 'simple';
 export type LotteryEntryLimit = 'once' | 'daily' | 'period_n';
 export type LotteryScratchStyle = 'silver' | 'gold' | 'image';
 export type LotteryFormStatus = 'active' | 'inactive' | 'paused';

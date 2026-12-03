@@ -2494,7 +2494,7 @@ export default function StoreDetailPage() {
                         <Label>抽選方式</Label>
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                           {([
-                            { id: 'instant', name: '🎯 即時抽選', description: 'その場で結果が出る。スクラッチ / ガチャ / シンプルの演出' },
+                            { id: 'instant', name: '🎯 即時抽選', description: 'その場で結果が出る。スクラッチ / ガチャ / おみくじ / シンプルの演出' },
                             { id: 'deferred', name: '📮 後日抽選', description: '応募を集めて締切後に抽選し、当選者へ LINE で通知（チャネルアクセストークンが必要）' },
                           ] as const).map((t) => (
                             <div

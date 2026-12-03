@@ -63,6 +63,11 @@ describe('normalizeLotteryConfig', () => {
     expect(c.presentation.scratch_style).toBe('silver');
   });
 
+  it('演出: おみくじ（omikuji）を選べる', () => {
+    const c = normalizeLotteryConfig({ presentation: { animation: 'omikuji' } });
+    expect(c.presentation.animation).toBe('omikuji');
+  });
+
   it('後日抽選は limit を once に固定し deferred ブロックを補完する', () => {
     const c = normalizeLotteryConfig({ lottery_type: 'deferred', entry_rules: { limit: 'daily' } });
     expect(c.entry_rules.limit).toBe('once');
