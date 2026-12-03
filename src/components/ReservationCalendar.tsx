@@ -14,18 +14,19 @@
  * - 日表示は、スタッフ選択を使っている店舗ではスタッフごとの列にできる（列をまたいで落とすと担当を変更）
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CalendarPlus, ChevronLeft, ChevronRight } from 'lucide-react';
+import { CalendarPlus, ChevronLeft, ChevronRight, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useToast } from '@/components/ui/use-toast';
 import { fetchWithAuth } from '@/lib/client-auth';
 import { cn } from '@/lib/utils';
+import QuickBookingDialog, { type QuickBookingDraft } from '@/components/calendar/QuickBookingDialog';
 import CalendarEventDialog, { type CalendarEventDraft, type CalendarEventTarget } from '@/components/calendar/CalendarEventDialog';
-import { busyEventLabel, defaultEventInput, isDraggableBusyEvent, movedEventInput, type BusyEventInfo } from '@/lib/calendar-events';
+import { attachTouchDragGuard, startDragSession } from '@/components/calendar/drag-session';
+import { busyEventLabel, defaultEventInput, isDraggableBusyEvent, movedEventInput, resizedEventInput, type BusyEventInfo } from '@/lib/calendar-events';
 import {
   CALENDAR_VIEWS,
-  DRAG_THRESHOLD_PX,
   STAFF_NONE_KEY,
   STAFF_NONE_LABEL,
   WEEKDAY_LABELS,
@@ -40,6 +41,7 @@ import {
   hasUnassignedEvents,
   isDraggableEvent,
   isSameSlot,
+  resizeTarget,
   jstNowMinutes,
   jstToday,
   layoutDayEvents,
@@ -122,8 +124,10 @@ interface StaffChange {
   name: string;
 }
 
-type PointerDownHandler = (e: React.PointerEvent<HTMLElement>, ev: CalendarEvent, mode: 'grid' | 'month') => void;
-type BusyPointerDownHandler = (e: React.PointerEvent<HTMLElement>, info: BusyEventInfo) => void;
+type PointerDownHandler = (e: React.PointerEvent<HTMLElement>, ev: CalendarEvent, mode: 'grid' | 'month' | 'resize') => void;
+type BusyPointerDownHandler = (e: React.PointerEvent<HTMLElement>, info: BusyEventInfo, mode: 'grid' | 'resize') => void;
+/** 下の端を動かして長さを変えるときの確認 */
+type ResizeConfirm = { kind: 'reservation'; event: CalendarEvent; durationMinutes: number } | { kind: 'busy'; info: BusyEventInfo; endMin: number };
 
 /** ドラッグ中の予定（予約以外の予定）の ID に付ける印。予約の ID と混ざらないようにする */
 const BUSY_DRAG_PREFIX = 'busy:';
@@ -189,17 +193,21 @@ export default function ReservationCalendar({ storeId, onSelectReservation, onRe
   const [drag, setDrag] = useState<DragTarget | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [confirmMove, setConfirmMove] = useState<{ event: CalendarEvent; date: string; startMin: number; staff: StaffChange | null; staffKey?: string } | null>(null);
-  const [saving, setSaving] = useState<{ id: string; date: string; startMin: number; staff: StaffChange | null } | null>(null);
+  const [saving, setSaving] = useState<{ id: string; date: string; startMin: number; staff: StaffChange | null; durationMinutes?: number } | null>(null);
+  const [confirmResize, setConfirmResize] = useState<ResizeConfirm | null>(null);
   // スタッフごとの列（日表示だけ）
   const [staffView, setStaffView] = useState<boolean>(initialStaffView);
   // 空いている所から手動予約
-  const [manualSlot, setManualSlot] = useState<{ date: string; time: string; formId: string; staffKey?: string } | null>(null);
+  const [quickDraft, setQuickDraft] = useState<QuickBookingDraft | null>(null);
   // 予定（予約以外の予定）
   const [eventDraft, setEventDraft] = useState<CalendarEventDraft | null>(null);
   const [slotChoice, setSlotChoice] = useState<{ date: string; startMin: number; staffKey?: string } | null>(null);
   const [confirmBusyMove, setConfirmBusyMove] = useState<{ info: BusyEventInfo; date: string; startMin: number } | null>(null);
 
   const suppressClickRef = useRef(false);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  // タッチで帯を動かしているあいだ、画面がスクロールしないようにする
+  useEffect(() => (rootRef.current ? attachTouchDragGuard(rootRef.current) : undefined), []);
   const lastLoadedRef = useRef(0);
   const savingRef = useRef(false);
 
@@ -282,7 +290,7 @@ export default function ReservationCalendar({ storeId, onSelectReservation, onRe
     if (!saving) return baseEvents;
     return baseEvents.map((ev) =>
       ev.id === saving.id && ev.kind === 'timed'
-        ? { ...ev, date: saving.date, endDate: saving.date, startMin: saving.startMin, endMin: Math.min(1440, saving.startMin + ev.durationMinutes), ...(saving.staff ? { staffId: saving.staff.id, staffName: saving.staff.name } : {}) }
+        ? { ...ev, date: saving.date, endDate: saving.date, startMin: saving.startMin, endMin: Math.min(1440, saving.startMin + (saving.durationMinutes ?? ev.durationMinutes)), ...(saving.durationMinutes ? { durationMinutes: saving.durationMinutes } : {}), ...(saving.staff ? { staffId: saving.staff.id, staffName: saving.staff.name } : {}) }
         : ev
     );
   }, [baseEvents, saving]);
@@ -307,17 +315,57 @@ export default function ReservationCalendar({ storeId, onSelectReservation, onRe
     changeView('day');
   };
 
-  // ---- ドラッグで移動（マウスだけ。スマホ・タブレットは予約を開いて「予約内容を編集」から変える）
-  const onEventPointerDown: PointerDownHandler = (e, ev, mode) => {
-    if (e.pointerType !== 'mouse' || e.button !== 0 || !isDraggableEvent(ev) || savingRef.current) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const startX = e.clientX;
-    const startY = e.clientY;
-    const grabOffsetMin = mode === 'grid' ? ((e.clientY - rect.top) / HOUR_HEIGHT) * 60 : 0;
-    const snapMinutes = dragSnapMinutes(intervalByForm.get(rowsById.get(ev.id)?.form_id || '') ?? null);
-    let active = false;
-    let target: DragTarget | null = null;
+  // ---- ドラッグで移動・長さの変更（マウス = つかんで動かす / タッチ = 長押ししてから動かす。src/components/calendar/drag-session.ts）
+  /** 落とした直後のクリック（予約詳細・手動予約）を止める */
+  const suppressNextClick = () => {
+    suppressClickRef.current = true;
+    window.setTimeout(() => {
+      suppressClickRef.current = false;
+    }, 250);
+  };
+  /** 下の端を動かしたとき: 帯のある列の上端から、位置 → 終了時刻 */
+  const resizeLocator = (source: HTMLElement, startMin: number, snapMinutes: number) => {
+    const col = source.closest<HTMLElement>('[data-cal-col]');
+    return (y: number): { endMin: number; staffKey?: string } | null => {
+      if (!col) return null;
+      const pointerMin = Number(col.dataset.gridStart || 0) + ((y - col.getBoundingClientRect().top) / HOUR_HEIGHT) * 60;
+      return { endMin: resizeTarget({ pointerMin, startMin, snapMinutes }), staffKey: col.dataset.staffKey };
+    };
+  };
 
+  const onEventPointerDown: PointerDownHandler = (e, ev, mode) => {
+    if (!isDraggableEvent(ev) || savingRef.current || ev.startMin === null) return;
+    const snapMinutes = dragSnapMinutes(intervalByForm.get(rowsById.get(ev.id)?.form_id || '') ?? null);
+    const startMin = ev.startMin;
+
+    // 下の端をつかんだとき: 所要時間を変える（マウスだけ）
+    if (mode === 'resize') {
+      e.stopPropagation();
+      if (e.pointerType !== 'mouse') return;
+      const locate = resizeLocator(e.currentTarget, startMin, snapMinutes);
+      let end: number | null = null;
+      startDragSession(e, {
+        cursor: 'ns-resize',
+        onStart: () => setDraggingId(ev.id),
+        onMove: (_x, y) => {
+          const hit = locate(y);
+          end = hit ? hit.endMin : null;
+          setDrag(hit ? { id: ev.id, date: ev.date, startMin, durationMinutes: hit.endMin - startMin, staffKey: hit.staffKey } : null);
+        },
+        onEnd: (dropped) => {
+          suppressNextClick();
+          setDrag(null);
+          setDraggingId(null);
+          if (!dropped || end === null || end - startMin === ev.durationMinutes) return;
+          setConfirmResize({ kind: 'reservation', event: ev, durationMinutes: end - startMin });
+        },
+      });
+      return;
+    }
+
+    const rect = e.currentTarget.getBoundingClientRect();
+    const grabOffsetMin = mode === 'grid' ? ((e.clientY - rect.top) / HOUR_HEIGHT) * 60 : 0;
+    let target: DragTarget | null = null;
     const locate = (x: number, y: number): DragTarget | null => {
       for (const el of document.elementsFromPoint(x, y)) {
         if (!(el instanceof HTMLElement)) continue;
@@ -329,74 +377,43 @@ export default function ReservationCalendar({ storeId, onSelectReservation, onRe
           return { id: ev.id, date, startMin: moveTarget({ pointerMin, grabOffsetMin, snapMinutes }), durationMinutes: ev.durationMinutes, staffKey: el.dataset.staffKey };
         }
         // 月表示: 日だけ変える（時刻はそのまま）
-        if (el.dataset.calCell !== undefined && ev.startMin !== null) return { id: ev.id, date, startMin: ev.startMin, durationMinutes: ev.durationMinutes };
+        if (el.dataset.calCell !== undefined) return { id: ev.id, date, startMin, durationMinutes: ev.durationMinutes };
       }
       return null;
     };
-    const cleanup = () => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-      window.removeEventListener('pointercancel', onCancel);
-      window.removeEventListener('keydown', onKey);
-      document.body.style.userSelect = '';
-      document.body.style.cursor = '';
-      setDrag(null);
-      setDraggingId(null);
-    };
-    const onMove = (me: PointerEvent) => {
-      if (!active) {
-        if (Math.hypot(me.clientX - startX, me.clientY - startY) < DRAG_THRESHOLD_PX) return;
-        active = true;
-        document.body.style.userSelect = 'none';
-        document.body.style.cursor = 'grabbing';
-        setDraggingId(ev.id);
-      }
-      target = locate(me.clientX, me.clientY);
-      setDrag(target);
-    };
-    const onUp = () => {
-      const dropped = active ? target : null;
-      if (active) {
-        // 落とした直後のクリック（予約詳細・手動予約）を止める
-        suppressClickRef.current = true;
-        window.setTimeout(() => {
-          suppressClickRef.current = false;
-        }, 80);
-      }
-      cleanup();
-      if (!dropped) return;
-      // スタッフごとの列: 別の列に落としたら担当も変える
-      const fromKey = staffColumnKeyOf(ev, staffColumns);
-      const toKey = dropped.staffKey;
-      let staff: StaffChange | null = null;
-      if (toKey !== undefined && toKey !== fromKey) {
-        if (toKey === STAFF_NONE_KEY) {
-          toast({ title: '「担当なし」には動かせません', description: '担当を外すときは、予約を押して「予約内容を編集」から変更してください', variant: 'destructive' });
-          return;
+    startDragSession(e, {
+      onStart: () => setDraggingId(ev.id),
+      onMove: (x, y) => {
+        target = locate(x, y);
+        setDrag(target);
+      },
+      onEnd: (wasDropped) => {
+        const dropped = wasDropped ? target : null;
+        suppressNextClick();
+        setDrag(null);
+        setDraggingId(null);
+        if (!dropped) return;
+        // スタッフごとの列: 別の列に落としたら担当も変える
+        const fromKey = staffColumnKeyOf(ev, staffColumns);
+        const toKey = dropped.staffKey;
+        let staff: StaffChange | null = null;
+        if (toKey !== undefined && toKey !== fromKey) {
+          if (toKey === STAFF_NONE_KEY) {
+            toast({ title: '「担当なし」には動かせません', description: '担当を外すときは、予約を押して「予約内容を編集」から変更してください', variant: 'destructive' });
+            return;
+          }
+          const column = staffColumns.find((c) => c.key === toKey);
+          const staffId = resolveStaffIdForForm(column, staffByForm.get(ev.formId || ''));
+          if (!column || !staffId) {
+            toast({ title: '担当を変更できません', description: `この予約のフォームには「${column?.name || 'このスタッフ'}」が登録されていません`, variant: 'destructive' });
+            return;
+          }
+          staff = { id: staffId, name: column.name };
         }
-        const column = staffColumns.find((c) => c.key === toKey);
-        const staffId = resolveStaffIdForForm(column, staffByForm.get(ev.formId || ''));
-        if (!column || !staffId) {
-          toast({ title: '担当を変更できません', description: `この予約のフォームには「${column?.name || 'このスタッフ'}」が登録されていません`, variant: 'destructive' });
-          return;
-        }
-        staff = { id: staffId, name: column.name };
-      }
-      if (!staff && isSameSlot(ev, dropped.date, dropped.startMin)) return;
-      setConfirmMove({ event: ev, date: dropped.date, startMin: dropped.startMin, staff, staffKey: toKey });
-    };
-    const onCancel = () => cleanup();
-    const onKey = (ke: KeyboardEvent) => {
-      if (ke.key === 'Escape') {
-        active = false;
-        target = null;
-        cleanup();
-      }
-    };
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-    window.addEventListener('pointercancel', onCancel);
-    window.addEventListener('keydown', onKey);
+        if (!staff && isSameSlot(ev, dropped.date, dropped.startMin)) return;
+        setConfirmMove({ event: ev, date: dropped.date, startMin: dropped.startMin, staff, staffKey: toKey });
+      },
+    });
   };
 
   const saveMove = async () => {
@@ -444,15 +461,13 @@ export default function ReservationCalendar({ storeId, onSelectReservation, onRe
     // そのスタッフが登録されているフォームを先に選ぶ
     const column = manualStaffColumn(staffKey);
     const preferred = column ? manualForms.find((f) => resolveStaffIdForForm(column, f.staff)) : undefined;
-    setManualSlot({ date, time: minutesToTime(startMin), formId: (preferred || manualForms[0]).id, staffKey });
+    setQuickDraft({ date, time: minutesToTime(startMin), formId: (preferred || manualForms[0]).id, staffName: column?.name });
   };
-  const openManualForm = () => {
-    if (!manualSlot) return;
-    const minutes = timeToMinutes(manualSlot.time);
-    const staffId = resolveStaffIdForForm(manualStaffColumn(manualSlot.staffKey), staffByForm.get(manualSlot.formId));
-    const query = minutes === null ? '' : `?date=${manualSlot.date}&time=${encodeURIComponent(minutesToTime(minutes))}${staffId ? `&staff=${encodeURIComponent(staffId)}` : ''}`;
-    window.open(`/api/stores/${storeId}/forms/${manualSlot.formId}/manual-form${query}`, '_blank', 'noopener');
-    setManualSlot(null);
+  // くわしく入力するとき: 店舗側手動予約フォームを新しいタブで開く
+  const openManualForm = (input: { formId: string; date: string; time: string; staffId: string | null }) => {
+    const minutes = timeToMinutes(input.time);
+    const query = minutes === null ? `?date=${input.date}` : `?date=${input.date}&time=${encodeURIComponent(minutesToTime(minutes))}${input.staffId ? `&staff=${encodeURIComponent(input.staffId)}` : ''}`;
+    window.open(`/api/stores/${storeId}/forms/${input.formId}/manual-form${query}`, '_blank', 'noopener');
   };
 
   // ---- 予定（予約以外の予定）を入れる・開く・動かす
@@ -480,20 +495,41 @@ export default function ReservationCalendar({ storeId, onSelectReservation, onRe
     else if (canEvents) openNewEvent(date, startMin, staffKey);
     else openManualSlot(date, startMin, staffKey);
   };
-  // 予定の帯をつかんで動かす（マウスだけ。1 日の中に収まる、時間の決まった予定）
-  const onBusyPointerDown: BusyPointerDownHandler = (e, info) => {
-    if (e.pointerType !== 'mouse' || e.button !== 0 || !isDraggableBusyEvent(info) || savingRef.current) return;
+  // 予定の帯をつかんで動かす・下の端で長さを変える（変更できる・1 日の中に収まる・時間の決まった予定）
+  const onBusyPointerDown: BusyPointerDownHandler = (e, info, mode) => {
+    if (mode === 'resize') e.stopPropagation();
+    if (!isDraggableBusyEvent(info) || savingRef.current) return;
     const s = timeToMinutes(info.startTime);
     const en = timeToMinutes(info.endTime);
     if (s === null || en === null) return;
     const id = `${BUSY_DRAG_PREFIX}${info.id}`;
     const durationMinutes = en - s;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const startX = e.clientX;
-    const startY = e.clientY;
-    const grabOffsetMin = ((e.clientY - rect.top) / HOUR_HEIGHT) * 60;
     const snapMinutes = dragSnapMinutes(null);
-    let active = false;
+
+    if (mode === 'resize') {
+      if (e.pointerType !== 'mouse') return;
+      const locate = resizeLocator(e.currentTarget, s, snapMinutes);
+      let end: number | null = null;
+      startDragSession(e, {
+        cursor: 'ns-resize',
+        onStart: () => setDraggingId(id),
+        onMove: (_x, y) => {
+          const hit = locate(y);
+          end = hit ? hit.endMin : null;
+          setDrag(hit ? { id, date: info.startDate, startMin: s, durationMinutes: hit.endMin - s, staffKey: hit.staffKey } : null);
+        },
+        onEnd: (dropped) => {
+          suppressNextClick();
+          setDrag(null);
+          setDraggingId(null);
+          if (!dropped || end === null || end === en) return;
+          setConfirmResize({ kind: 'busy', info, endMin: end });
+        },
+      });
+      return;
+    }
+
+    const grabOffsetMin = ((e.clientY - e.currentTarget.getBoundingClientRect().top) / HOUR_HEIGHT) * 60;
     let target: DragTarget | null = null;
     const locate = (x: number, y: number): DragTarget | null => {
       for (const el of document.elementsFromPoint(x, y)) {
@@ -505,51 +541,93 @@ export default function ReservationCalendar({ storeId, onSelectReservation, onRe
       }
       return null;
     };
-    const cleanup = () => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-      window.removeEventListener('pointercancel', cleanup);
-      window.removeEventListener('keydown', onKey);
-      document.body.style.userSelect = '';
-      document.body.style.cursor = '';
-      setDrag(null);
-      setDraggingId(null);
-    };
-    const onMove = (me: PointerEvent) => {
-      if (!active) {
-        if (Math.hypot(me.clientX - startX, me.clientY - startY) < DRAG_THRESHOLD_PX) return;
-        active = true;
-        document.body.style.userSelect = 'none';
-        document.body.style.cursor = 'grabbing';
-        setDraggingId(id);
-      }
-      target = locate(me.clientX, me.clientY);
-      setDrag(target);
-    };
-    const onUp = () => {
-      const dropped = active ? target : null;
-      if (active) {
-        suppressClickRef.current = true;
-        window.setTimeout(() => {
-          suppressClickRef.current = false;
-        }, 80);
-      }
-      cleanup();
-      if (!dropped || (dropped.date === info.startDate && dropped.startMin === s)) return;
-      setConfirmBusyMove({ info, date: dropped.date, startMin: dropped.startMin });
-    };
-    const onKey = (ke: KeyboardEvent) => {
-      if (ke.key === 'Escape') {
-        active = false;
-        target = null;
-        cleanup();
-      }
-    };
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-    window.addEventListener('pointercancel', cleanup);
-    window.addEventListener('keydown', onKey);
+    startDragSession(e, {
+      onStart: () => setDraggingId(id),
+      onMove: (x, y) => {
+        target = locate(x, y);
+        setDrag(target);
+      },
+      onEnd: (wasDropped) => {
+        const dropped = wasDropped ? target : null;
+        suppressNextClick();
+        setDrag(null);
+        setDraggingId(null);
+        if (!dropped || (dropped.date === info.startDate && dropped.startMin === s)) return;
+        setConfirmBusyMove({ info, date: dropped.date, startMin: dropped.startMin });
+      },
+    });
   };
+  // ---- 下の端を動かして、長さを変える
+  const saveResize = async () => {
+    const target = confirmResize;
+    if (!target || savingRef.current) return;
+    setConfirmResize(null);
+    savingRef.current = true;
+    try {
+      if (target.kind === 'reservation') {
+        const ev = target.event;
+        const row = rowsById.get(ev.id) as (CalendarReservationInput & { updated_at?: string }) | undefined;
+        setSaving({ id: ev.id, date: ev.date, startMin: ev.startMin ?? 0, staff: null, durationMinutes: target.durationMinutes });
+        const res = await fetchWithAuth(`/api/reservations/${ev.id}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ total_duration: target.durationMinutes, expected_updated_at: row?.updated_at }),
+        });
+        const json = await res.json().catch(() => null);
+        if (!res.ok || !json) {
+          toast({ title: '予約を変更できませんでした', description: json?.error || `エラーコード: ${res.status}`, variant: 'destructive' });
+        } else {
+          setData((cur) => (cur ? { ...cur, reservations: cur.reservations.map((r) => (r.id === ev.id ? { ...r, ...json } : r)) } : cur));
+          onReservationChanged?.(json);
+          const sync = json.calendar_sync;
+          toast({ title: '所要時間を変更しました', description: `${ev.title} さん: ${describeSlot(ev.date, ev.startMin ?? 0, target.durationMinutes)}${sync && sync.ok === false ? '（Google カレンダーの予定は変更できませんでした）' : ''}` });
+        }
+      } else {
+        const input = resizedEventInput(target.info, target.endMin);
+        if (!input) return;
+        const s = timeToMinutes(target.info.startTime) ?? 0;
+        setSaving({ id: `${BUSY_DRAG_PREFIX}${target.info.id}`, date: target.info.startDate, startMin: s, staff: null });
+        const res = await fetchWithAuth(`/api/stores/${storeId}/calendar-events/${encodeURIComponent(target.info.id)}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...input, ref: target.info.ref }),
+        });
+        const json = await res.json().catch(() => null);
+        if (!res.ok) toast({ title: '予定を変更できませんでした', description: json?.error || `エラーコード: ${res.status}`, variant: 'destructive' });
+        else toast({ title: '予定の長さを変更しました', description: `${busyEventLabel(target.info)}: ${describeSlot(target.info.startDate, s, target.endMin - s)}` });
+      }
+      setReloadCount((n) => n + 1);
+    } catch {
+      toast({ title: '変更できませんでした', description: '通信に失敗しました。もう一度お試しください', variant: 'destructive' });
+    } finally {
+      savingRef.current = false;
+      setSaving(null);
+    }
+  };
+  const resizeInfo = confirmResize
+    ? confirmResize.kind === 'reservation'
+      ? {
+          title: `${confirmResize.event.title} さん`,
+          from: describeSlot(confirmResize.event.date, confirmResize.event.startMin ?? 0, confirmResize.event.durationMinutes),
+          to: describeSlot(confirmResize.event.date, confirmResize.event.startMin ?? 0, confirmResize.durationMinutes),
+          conflicts: countOverlappingEvents(baseEvents, { excludeId: confirmResize.event.id, date: confirmResize.event.date, startMin: confirmResize.event.startMin ?? 0, endMin: (confirmResize.event.startMin ?? 0) + confirmResize.durationMinutes }),
+          note: 'メニューと料金は変わりません。Google カレンダーの予定の長さも一緒に変わります。お客様への通知は送られません。',
+          recurring: false,
+        }
+      : (() => {
+          const s = timeToMinutes(confirmResize.info.startTime) ?? 0;
+          const e = timeToMinutes(confirmResize.info.endTime) ?? s;
+          return {
+            title: busyEventLabel(confirmResize.info),
+            from: describeSlot(confirmResize.info.startDate, s, e - s),
+            to: describeSlot(confirmResize.info.startDate, s, confirmResize.endMin - s),
+            conflicts: countOverlappingEvents(baseEvents, { excludeId: '', date: confirmResize.info.startDate, startMin: s, endMin: confirmResize.endMin }),
+            note: 'Google カレンダーの予定が変わり、予約フォームで ✕ になる時間も変わります。',
+            recurring: confirmResize.info.recurring,
+          };
+        })()
+    : null;
+
   const saveBusyMove = async () => {
     const move = confirmBusyMove;
     if (!move || savingRef.current) return;
@@ -619,10 +697,10 @@ export default function ReservationCalendar({ storeId, onSelectReservation, onRe
     : undefined;
   const shared = { events, busy, onOpenEvent: openEvent, onEventPointerDown, onOpenBusy: openBusyEvent, onBusyPointerDown, drag, draggingId, savingId: saving?.id ?? null };
   const canSlot = canManual || canEvents;
-  const slotHint = canManual && canEvents ? '空いている所を押すと、その日時に予約や予定を入れられます。' : canEvents ? '空いている所を押すと、その日時に予定（休み・私用など）を入れられます。' : '空いている所を押すと、その日時で手動予約フォームを開けます。';
+  const slotHint = canManual && canEvents ? '空いている所を押すと、その日時に予約や予定を入れられます。' : canEvents ? '空いている所を押すと、その日時に予定（休み・私用など）を入れられます。' : '空いている所を押すと、その日時に予約を入れられます。';
 
   return (
-    <div className={cn('space-y-3', className)} data-slot="reservation-calendar">
+    <div ref={rootRef} className={cn('space-y-3', className)} data-slot="reservation-calendar">
       {/* 操作 */}
       <div className="flex flex-wrap items-center gap-2">
         <div className="flex flex-1 items-center gap-1 sm:flex-none">
@@ -655,6 +733,12 @@ export default function ReservationCalendar({ storeId, onSelectReservation, onRe
             </button>
           ))}
         </div>
+        {canManual && (
+          <Button type="button" size="sm" onClick={() => openManualSlot(view === 'month' && anchor.slice(0, 7) === today.slice(0, 7) ? today : anchor, 10 * 60)} data-slot="reservation-calendar-add-booking">
+            <Plus className="mr-1 h-4 w-4" aria-hidden="true" />
+            予約を入れる
+          </Button>
+        )}
         {canEvents && (
           <Button type="button" variant="outline" size="sm" onClick={() => openNewEvent(view === 'month' && anchor.slice(0, 7) === today.slice(0, 7) ? today : anchor, view === 'month' ? null : 10 * 60)} data-slot="reservation-calendar-add-event">
             <CalendarPlus className="mr-1 h-4 w-4" aria-hidden="true" />
@@ -692,9 +776,11 @@ export default function ReservationCalendar({ storeId, onSelectReservation, onRe
         )}
       </div>
       <p className="hidden text-xs text-muted-foreground lg:block" data-slot="reservation-calendar-hint">
-        予約の帯はドラッグで別の日時に動かせます。{staffMode ? '別のスタッフの列に落とすと、担当も変わります。' : ''}{canEvents ? '灰色の予定も、押して変更・ドラッグで移動できます。' : ''}{canSlot && view !== 'month' ? slotHint : ''}
+        予約の帯はドラッグで別の日時に動かせます。下の端をつかむと、長さを変えられます。{staffMode ? '別のスタッフの列に落とすと、担当も変わります。' : ''}{canEvents ? '灰色の予定も、押して変更・ドラッグで移動できます。' : ''}{canSlot && view !== 'month' ? slotHint : ''}
       </p>
-      {canSlot && view !== 'month' && <p className="text-xs text-muted-foreground lg:hidden">{slotHint}</p>}
+      <p className="text-xs text-muted-foreground lg:hidden" data-slot="reservation-calendar-hint-touch">
+        予約の帯は、長押ししてから動かすと別の日時に移せます。{canSlot && view !== 'month' ? slotHint : ''}
+      </p>
 
       {data?.google === 'error' && (
         <p className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900" role="status">
@@ -772,6 +858,37 @@ export default function ReservationCalendar({ storeId, onSelectReservation, onRe
         </AlertDialogContent>
       </AlertDialog>
 
+      {/* 下の端を動かして長さを変えたときの確認 */}
+      <AlertDialog open={!!confirmResize} onOpenChange={(open) => !open && setConfirmResize(null)}>
+        <AlertDialogContent data-slot="reservation-calendar-resize-confirm">
+          <AlertDialogHeader>
+            <AlertDialogTitle>{confirmResize?.kind === 'reservation' ? '予約の所要時間を変更しますか？' : '予定の長さを変更しますか？'}</AlertDialogTitle>
+            <AlertDialogDescription asChild>
+              <div className="space-y-3 text-sm text-muted-foreground">
+                {resizeInfo && (
+                  <>
+                    <p className="font-medium text-foreground">{resizeInfo.title}</p>
+                    <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 rounded-md border bg-muted/40 p-3">
+                      <dt>変更前</dt>
+                      <dd className="tabular-nums">{resizeInfo.from}</dd>
+                      <dt className="font-medium text-foreground">変更後</dt>
+                      <dd className="font-medium tabular-nums text-foreground">{resizeInfo.to}</dd>
+                    </dl>
+                    {resizeInfo.conflicts > 0 && <p className="rounded-md border border-amber-200 bg-amber-50 p-2 text-amber-900">この時間には、ほかの予約が {resizeInfo.conflicts} 件あります。</p>}
+                    {resizeInfo.recurring && <p className="rounded-md border border-amber-200 bg-amber-50 p-2 text-amber-900">くり返しの予定です。変わるのは、この日のぶんだけです。</p>}
+                    <p>{resizeInfo.note}</p>
+                  </>
+                )}
+              </div>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>やめる</AlertDialogCancel>
+            <AlertDialogAction onClick={() => void saveResize()}>変更する</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
       {/* 予定（予約以外の予定）をドラッグで動かしたときの確認 */}
       <AlertDialog open={!!confirmBusyMove} onOpenChange={(open) => !open && setConfirmBusyMove(null)}>
         <AlertDialogContent data-slot="reservation-calendar-busy-move-confirm">
@@ -823,7 +940,7 @@ export default function ReservationCalendar({ storeId, onSelectReservation, onRe
               }}
             >
               <span className="block text-sm font-medium">予約を入れる</span>
-              <span className="block text-xs text-muted-foreground">電話や店頭で受けた予約を、手動予約フォームから登録します</span>
+              <span className="block text-xs text-muted-foreground">電話や店頭で受けた予約を、この画面で登録します</span>
             </button>
             <button
               type="button"
@@ -844,75 +961,18 @@ export default function ReservationCalendar({ storeId, onSelectReservation, onRe
 
       <CalendarEventDialog storeId={storeId} draft={eventDraft} targets={eventTargets} onClose={() => setEventDraft(null)} onSaved={() => setReloadCount((n) => n + 1)} />
 
-      {/* 空いている所から手動予約 */}
-      <Dialog open={!!manualSlot} onOpenChange={(open) => !open && setManualSlot(null)}>
-        <DialogContent className="max-w-md" data-slot="reservation-calendar-manual">
-          <DialogHeader>
-            <DialogTitle>この日時で手動予約を入れる</DialogTitle>
-            <DialogDescription>電話や店頭で受けた予約を、店舗側手動予約フォームから登録します。新しいタブで開きます。</DialogDescription>
-          </DialogHeader>
-          {manualSlot && (
-            <div className="space-y-4 text-sm">
-              <div className="grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-3">
-                <span className="text-muted-foreground">日付</span>
-                <span className="font-medium">
-                  {shortDate(manualSlot.date)}({WEEKDAY_LABELS[weekdayOf(manualSlot.date)]})
-                </span>
-                {manualStaffColumn(manualSlot.staffKey) && (
-                  <>
-                    <span className="text-muted-foreground">担当</span>
-                    <span className="font-medium">
-                      {manualStaffColumn(manualSlot.staffKey)?.name}
-                      {!resolveStaffIdForForm(manualStaffColumn(manualSlot.staffKey), staffByForm.get(manualSlot.formId)) && <span className="ml-2 text-xs font-normal text-amber-700">（このフォームには登録されていないため、フォームの中で選んでください）</span>}
-                    </span>
-                  </>
-                )}
-                <label htmlFor="calendar-manual-time" className="text-muted-foreground">
-                  時刻
-                </label>
-                <input
-                  id="calendar-manual-time"
-                  type="time"
-                  step={300}
-                  value={manualSlot.time}
-                  onChange={(e) => setManualSlot((cur) => (cur ? { ...cur, time: e.target.value } : cur))}
-                  className="h-10 w-36 rounded-md border bg-background px-2 text-base md:text-sm"
-                />
-                {manualForms.length > 1 && (
-                  <>
-                    <label htmlFor="calendar-manual-form" className="text-muted-foreground">
-                      フォーム
-                    </label>
-                    <select
-                      id="calendar-manual-form"
-                      value={manualSlot.formId}
-                      onChange={(e) => setManualSlot((cur) => (cur ? { ...cur, formId: e.target.value } : cur))}
-                      className="h-10 min-w-0 rounded-md border bg-background px-2 text-base md:text-sm"
-                    >
-                      {manualForms.map((f) => (
-                        <option key={f.id} value={f.id}>
-                          {f.name}
-                        </option>
-                      ))}
-                    </select>
-                  </>
-                )}
-              </div>
-              <p className="text-xs text-muted-foreground">
-                フォームで受け付けていない時間（営業時間外・埋まっている時間など）のときは、フォームの中で日時を選び直します。登録が終わってこの画面に戻ると、カレンダーに反映されます。
-              </p>
-            </div>
-          )}
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setManualSlot(null)}>
-              やめる
-            </Button>
-            <Button type="button" onClick={openManualForm}>
-              手動予約フォームを開く
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {/* 空いている所から予約を入れる（カレンダーの中で登録する。くわしく入れるときは店舗側手動予約フォームを開く） */}
+      <QuickBookingDialog
+        storeId={storeId}
+        draft={quickDraft}
+        forms={manualForms}
+        onClose={() => setQuickDraft(null)}
+        onSaved={(reservation) => {
+          onReservationChanged?.(reservation);
+          setReloadCount((n) => n + 1);
+        }}
+        onOpenManualForm={openManualForm}
+      />
     </div>
   );
 }
@@ -931,8 +991,21 @@ interface SharedViewProps {
 }
 
 /** ドラッグ中・保存中の帯の見た目 */
+/** 帯の下の端のつまみ（つかんで動かすと長さが変わる。パソコンのマウスだけ） */
+function ResizeHandle({ onPointerDown }: { onPointerDown: (e: React.PointerEvent<HTMLElement>) => void }) {
+  return (
+    <span
+      aria-hidden="true"
+      onPointerDown={onPointerDown}
+      onClick={(e) => e.stopPropagation()}
+      className="absolute inset-x-0 bottom-0 hidden h-1.5 cursor-ns-resize hover:bg-foreground/20 lg:block"
+      data-slot="reservation-calendar-resize"
+    />
+  );
+}
+
 function eventStateClass(ev: CalendarEvent, draggingId: string | null, savingId: string | null): string {
-  return cn(isDraggableEvent(ev) && 'lg:cursor-grab', draggingId === ev.id && 'opacity-40', savingId === ev.id && 'animate-pulse opacity-70');
+  return cn(isDraggableEvent(ev) && 'select-none lg:cursor-grab [-webkit-touch-callout:none]', draggingId === ev.id && 'opacity-40', savingId === ev.id && 'animate-pulse opacity-70');
 }
 
 // ---------------------------------------------------------------------------
@@ -1188,12 +1261,12 @@ function TimeGridView({
                     key={`${b.event.id}-${b.startMin}-${i}`}
                     type="button"
                     onClick={() => onOpenBusy(b.event!)}
-                    onPointerDown={(e) => onBusyPointerDown(e, b.event!)}
+                    onPointerDown={(e) => onBusyPointerDown(e, b.event!, 'grid')}
                     title={`${busyEventLabel(b.event)} ${minutesToTime(b.startMin)}〜${minutesToTime(b.endMin)}`}
                     className={cn(
                       'absolute inset-x-0 flex flex-col items-stretch justify-start overflow-hidden px-1 text-left text-[10px] leading-4 focus-visible:z-30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
                       busyColor(b.event),
-                      isDraggableBusyEvent(b.event) && 'lg:cursor-grab',
+                      isDraggableBusyEvent(b.event) && 'select-none lg:cursor-grab [-webkit-touch-callout:none]',
                       draggingId === `${BUSY_DRAG_PREFIX}${b.event.id}` && 'opacity-40',
                       savingId === `${BUSY_DRAG_PREFIX}${b.event.id}` && 'animate-pulse opacity-70'
                     )}
@@ -1201,6 +1274,7 @@ function TimeGridView({
                     data-slot="reservation-calendar-busy-event"
                   >
                     <span className="block truncate font-medium">{busyEventLabel(b.event)}</span>
+                    {isDraggableBusyEvent(b.event) && b.endMin - b.startMin >= 20 && <ResizeHandle onPointerDown={(e) => onBusyPointerDown(e, b.event!, 'resize')} />}
                   </button>
                 ) : (
                   <div
@@ -1244,6 +1318,7 @@ function TimeGridView({
                     </span>
                     {height >= 34 && ev.subtitle && <span className="block truncate opacity-80">{ev.subtitle}</span>}
                     {!staff && height >= 50 && ev.staffName && <span className="block truncate opacity-80">担当: {ev.staffName}</span>}
+                    {isDraggableEvent(ev) && height >= 24 && <ResizeHandle onPointerDown={(e) => onEventPointerDown(e, ev, 'resize')} />}
                   </button>
                 );
               })}
