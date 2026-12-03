@@ -218,3 +218,83 @@ describe('ドラッグで動かす・新しく入れる', () => {
     expect(defaultEventInput('2026-12-10', null)).toMatchObject({ all_day: true, start_date: '2026-12-10', end_date: '2026-12-10' });
   });
 });
+
+// ---------------------------------------------------------------------------
+// くり返しの予定
+// ---------------------------------------------------------------------------
+import { buildRecurrenceRule, buildSeriesUpdateBody, describeEventRepeat, parseEventScope, validateEventRepeat } from '@/lib/calendar-events';
+
+describe('くり返しの予定', () => {
+  // 2026-12-07 は月曜日
+  const timed = { all_day: false, start_date: '2026-12-07', start_time: '12:00', end_date: '2026-12-07', end_time: '13:00' };
+  const allDay = { all_day: true, start_date: '2026-12-07', end_date: '2026-12-07' };
+
+  it('くり返しなし', () => {
+    expect(validateEventRepeat(undefined, timed)).toEqual({ ok: true, value: null });
+    const v = validateCalendarEventInput({ ...timed });
+    expect(v.ok && v.value.repeat).toBeUndefined();
+  });
+
+  it('毎週: 開始日の曜日は必ず入る。おかしな曜日は捨てる', () => {
+    const r = validateEventRepeat({ freq: 'weekly', weekdays: [4, 9, 'x', 4] }, timed);
+    expect(r).toEqual({ ok: true, value: { freq: 'weekly', weekdays: [1, 4] } });
+    expect(validateEventRepeat({ freq: 'weekly' }, timed)).toEqual({ ok: true, value: { freq: 'weekly', weekdays: [1] } });
+  });
+
+  it('種類・終わりの日を確かめる', () => {
+    expect(validateEventRepeat({ freq: 'yearly' }, timed).ok).toBe(false);
+    expect(validateEventRepeat({ freq: 'daily', until: '2026-12-01' }, timed).ok).toBe(false);
+    expect(validateEventRepeat({ freq: 'daily', until: '2031-01-01' }, timed).ok).toBe(false);
+    expect(validateEventRepeat({ freq: 'daily', until: 'abc' }, timed).ok).toBe(false);
+    expect(validateEventRepeat({ freq: 'daily', until: '2027-03-31' }, timed)).toEqual({ ok: true, value: { freq: 'daily', until: '2027-03-31' } });
+  });
+
+  it('2 日以上にまたがる予定は、くり返しにできない', () => {
+    expect(validateEventRepeat({ freq: 'daily' }, { all_day: true, start_date: '2026-12-07', end_date: '2026-12-08' }).ok).toBe(false);
+    expect(validateEventRepeat({ freq: 'daily' }, { all_day: false, start_date: '2026-12-07', end_date: '2026-12-08' }).ok).toBe(true);
+    expect(validateEventRepeat({ freq: 'daily' }, { all_day: false, start_date: '2026-12-07', end_date: '2026-12-09' }).ok).toBe(false);
+  });
+
+  it('Google に送る決まり（RRULE）', () => {
+    expect(buildRecurrenceRule({ freq: 'daily' }, timed)).toBe('RRULE:FREQ=DAILY');
+    expect(buildRecurrenceRule({ freq: 'weekly', weekdays: [1, 4] }, timed)).toBe('RRULE:FREQ=WEEKLY;BYDAY=MO,TH');
+    expect(buildRecurrenceRule({ freq: 'monthly', until: '2027-03-31' }, timed)).toBe('RRULE:FREQ=MONTHLY;UNTIL=20270331T145959Z');
+    expect(buildRecurrenceRule({ freq: 'weekly', until: '2027-03-31' }, allDay)).toBe('RRULE:FREQ=WEEKLY;BYDAY=MO;UNTIL=20270331');
+  });
+
+  it('入れるときだけ、くり返しを付ける', () => {
+    const v = validateCalendarEventInput({ ...timed, title: '昼休み', repeat: { freq: 'weekly', weekdays: [2] } });
+    if (!v.ok) throw new Error(v.error);
+    expect(buildGoogleEventBody(v.value, 'create').recurrence).toEqual(['RRULE:FREQ=WEEKLY;BYDAY=MO,TU']);
+    expect(buildGoogleEventBody(v.value, 'update').recurrence).toBeUndefined();
+  });
+
+  it('画面に出す文', () => {
+    expect(describeEventRepeat({ freq: 'weekly', weekdays: [1, 4] }, '2026-12-07')).toBe('毎週 月・木');
+    expect(describeEventRepeat({ freq: 'monthly', until: '2027-03-31' }, '2026-12-07')).toBe('毎月 7 日（2027/3/31 まで）');
+    expect(describeEventRepeat({ freq: 'daily' }, '2026-12-07')).toBe('毎日');
+  });
+
+  it('範囲の指定: all のほかは「この日だけ」', () => {
+    expect(parseEventScope('all')).toBe('all');
+    expect(parseEventScope('following')).toBe('one');
+    expect(parseEventScope(undefined)).toBe('one');
+  });
+
+  it('くり返しのすべてを変える: 日付は元の予定のまま、時刻・タイトルだけ変える', () => {
+    const master = { id: 'm1', start: { dateTime: '2026-11-02T12:00:00+09:00' }, end: { dateTime: '2026-11-02T13:00:00+09:00' } };
+    const r = buildSeriesUpdateBody(master, { ...timed, start_time: '12:30', end_time: '13:30', title: '昼休み' });
+    if (!r.ok) throw new Error(r.error);
+    expect(r.body.start?.dateTime).toBe('2026-11-02T12:30:00+09:00');
+    expect(r.body.end?.dateTime).toBe('2026-11-02T13:30:00+09:00');
+    expect(r.body.summary).toBe('昼休み');
+    expect('description' in r.body).toBe(false);
+  });
+
+  it('くり返しのすべてを変える: 終日は日付を送らない。終日 ↔ 時間あり は切り替えられない', () => {
+    const master = { id: 'm1', start: { date: '2026-11-02' }, end: { date: '2026-11-03' } };
+    const r = buildSeriesUpdateBody(master, { ...allDay, memo: '定休日' });
+    expect(r).toEqual({ ok: true, body: { description: '定休日' } });
+    expect(buildSeriesUpdateBody(master, timed).ok).toBe(false);
+  });
+});

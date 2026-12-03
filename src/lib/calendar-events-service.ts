@@ -17,6 +17,8 @@ import { deleteCalendarEvent, getCalendarEvent, insertCalendarEvent, patchCalend
 import {
   buildEventCalendars,
   buildGoogleEventBody,
+  buildSeriesUpdateBody,
+  parseEventScope,
   eventEditBlocker,
   resolveEventCalendar,
   validateCalendarEventInput,
@@ -172,7 +174,7 @@ async function loadEditableEvent(storeId: string, calendar: EventCalendar, event
   return { event: event as GoogleEventDetail };
 }
 
-/** 予定を変更する（届かなかったタイトル・メモはそのまま） */
+/** 予定を変更する（届かなかったタイトル・メモはそのまま）。scope: 'all' = くり返しのすべて（タイトル・メモ・時刻だけ。日付は変えない） */
 export async function updateCalendarEvent(request: Request, storeId: string, eventId: string, raw: unknown): Promise<CalendarEventResult> {
   const input = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const checked = validateCalendarEventInput(input);
@@ -182,20 +184,40 @@ export async function updateCalendarEvent(request: Request, storeId: string, eve
   try {
     const loaded = await loadEditableEvent(storeId, prepared.calendar, eventId);
     if ('error' in loaded) return loaded.error;
-    await patchCalendarEvent(prepared.calendar.calendarId, eventId, buildGoogleEventBody(checked.value, 'update'), storeId);
+    const masterId = parseEventScope(input.scope) === 'all' ? loaded.event.recurringEventId : null;
+    if (masterId) {
+      // くり返しのすべて: 元の予定（くり返しの親）を書き換える
+      const master = await loadEditableEvent(storeId, prepared.calendar, masterId);
+      if ('error' in master) return master.error;
+      const series = buildSeriesUpdateBody(master.event, checked.value);
+      if (!series.ok) return fail(400, series.error);
+      await patchCalendarEvent(prepared.calendar.calendarId, masterId, series.body, storeId);
+      return { status: 200, body: { id: eventId, ref: prepared.calendar.ref, scope: 'all' } };
+    }
+    // 変更では、くり返しの決まりは変えない
+    const single = { ...checked.value };
+    delete single.repeat;
+    await patchCalendarEvent(prepared.calendar.calendarId, eventId, buildGoogleEventBody(single, 'update'), storeId);
     return { status: 200, body: { id: eventId, ref: prepared.calendar.ref } };
   } catch (e) {
     return describeGoogleError(e);
   }
 }
 
-/** 予定を消す */
-export async function removeCalendarEvent(request: Request, storeId: string, eventId: string, ref: unknown): Promise<CalendarEventResult> {
+/** 予定を消す。scope: 'all' = くり返しのすべて（元の予定ごと消す） */
+export async function removeCalendarEvent(request: Request, storeId: string, eventId: string, ref: unknown, scope?: unknown): Promise<CalendarEventResult> {
   const prepared = await prepare(request, storeId, ref);
   if ('error' in prepared) return prepared.error;
   try {
     const loaded = await loadEditableEvent(storeId, prepared.calendar, eventId);
     if ('error' in loaded) return loaded.error;
+    const masterId = parseEventScope(scope) === 'all' ? loaded.event.recurringEventId : null;
+    if (masterId) {
+      const master = await loadEditableEvent(storeId, prepared.calendar, masterId);
+      if ('error' in master) return master.error;
+      await deleteCalendarEvent(prepared.calendar.calendarId, masterId, storeId);
+      return { status: 200, body: { ok: true, scope: 'all' } };
+    }
     await deleteCalendarEvent(prepared.calendar.calendarId, eventId, storeId);
     return { status: 200, body: { ok: true } };
   } catch (e) {

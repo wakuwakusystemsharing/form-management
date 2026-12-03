@@ -18,12 +18,17 @@ import { fetchWithAuth } from '@/lib/client-auth';
 import {
   CALENDAR_EVENT_MEMO_MAX,
   CALENDAR_EVENT_TITLE_MAX,
+  EVENT_REPEAT_OPTIONS,
   busyEventLabel,
+  describeEventRepeat,
   externalSourceLabel,
   validateCalendarEventInput,
   type BusyEventInfo,
   type CalendarEventInput,
   type EventCalendarKind,
+  type EventRepeat,
+  type EventRepeatFreq,
+  type EventScope,
 } from '@/lib/calendar-events';
 import { WEEKDAY_LABELS, parseYmd, weekdayOf } from '@/lib/reservation-calendar';
 
@@ -83,6 +88,11 @@ function EventDialogBody({ storeId, draft, targets, onClose, onSaved }: Props & 
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  // くり返し（入れるときだけ）と、くり返しの予定を変える範囲
+  const [repeatFreq, setRepeatFreq] = useState<EventRepeatFreq | ''>('');
+  const [repeatDays, setRepeatDays] = useState<number[]>([]);
+  const [repeatUntil, setRepeatUntil] = useState('');
+  const [scope, setScope] = useState<EventScope>('one');
   // 連打しても 1 回だけ送る（画面の状態が変わる前の 2 回目を止める）
   const lock = useRef(false);
 
@@ -93,6 +103,16 @@ function EventDialogBody({ storeId, draft, targets, onClose, onSaved }: Props & 
   const targetLabel = targets.find((t) => t.ref === (info?.ref || ref))?.label;
 
   const patch = (next: Partial<CalendarEventInput>) => setForm((cur) => ({ ...cur, ...next }));
+
+  // 開始日の曜日は、毎週のくり返しに必ず入る
+  const startWeekday = /^\d{4}-\d{2}-\d{2}$/.test(form.start_date) ? weekdayOf(form.start_date) : null;
+  const repeat: EventRepeat | null = repeatFreq
+    ? {
+        freq: repeatFreq,
+        ...(repeatFreq === 'weekly' ? { weekdays: [...new Set([...(startWeekday === null ? [] : [startWeekday]), ...repeatDays])].sort((a, b) => a - b) } : {}),
+        ...(repeatUntil ? { until: repeatUntil } : {}),
+      }
+    : null;
 
   const send = async (run: () => Promise<Response>, done: string, failed: string) => {
     if (lock.current) return;
@@ -120,6 +140,8 @@ function EventDialogBody({ storeId, draft, targets, onClose, onSaved }: Props & 
   const save = () => {
     // 中身が届いていない予定は、入力したときだけタイトル・メモを書き換える
     const body: Record<string, unknown> = { ...form, ref: info?.ref || ref };
+    if (!info && repeat) body.repeat = repeat;
+    if (info?.recurring) body.scope = scope;
     if (hidden) {
       if (!String(form.title || '').trim()) delete body.title;
       if (!String(form.memo || '').trim()) delete body.memo;
@@ -132,16 +154,16 @@ function EventDialogBody({ storeId, draft, targets, onClose, onSaved }: Props & 
     const url = info ? `/api/stores/${storeId}/calendar-events/${encodeURIComponent(info.id)}` : `/api/stores/${storeId}/calendar-events`;
     void send(
       () => fetchWithAuth(url, { method: info ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
-      info ? '予定を変更しました' : '予定を入れました',
+      info ? (info.recurring && scope === 'all' ? 'くり返しの予定をすべて変更しました' : '予定を変更しました') : repeat ? 'くり返しの予定を入れました' : '予定を入れました',
       '予定を保存できませんでした'
     );
   };
 
-  const remove = () => {
+  const remove = (target: EventScope = 'one') => {
     if (!info) return;
     void send(
-      () => fetchWithAuth(`/api/stores/${storeId}/calendar-events/${encodeURIComponent(info.id)}?ref=${encodeURIComponent(info.ref)}`, { method: 'DELETE' }),
-      '予定を削除しました',
+      () => fetchWithAuth(`/api/stores/${storeId}/calendar-events/${encodeURIComponent(info.id)}?ref=${encodeURIComponent(info.ref)}${target === 'all' ? '&scope=all' : ''}`, { method: 'DELETE' }),
+      target === 'all' ? 'くり返しの予定をすべて削除しました' : '予定を削除しました',
       '予定を削除できませんでした'
     );
   };
@@ -288,7 +310,75 @@ function EventDialogBody({ storeId, draft, targets, onClose, onSaved }: Props & 
               <Textarea id="calendar-event-memo" rows={3} value={form.memo || ''} maxLength={CALENDAR_EVENT_MEMO_MAX} onChange={(e) => patch({ memo: e.target.value })} />
             </div>
 
-            {info?.recurring && <p className="rounded-md border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900">くり返しの予定です。変わるのは、この日のぶんだけです。</p>}
+            {!info && (
+              <div className="space-y-2" data-slot="calendar-event-repeat">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Label htmlFor="calendar-event-repeat" className="text-muted-foreground">
+                    くり返し
+                  </Label>
+                  <select id="calendar-event-repeat" value={repeatFreq} onChange={(e) => setRepeatFreq(e.target.value as EventRepeatFreq | '')} className={fieldClass}>
+                    <option value="">しない</option>
+                    {EVENT_REPEAT_OPTIONS.map((o) => (
+                      <option key={o.id} value={o.id}>
+                        {o.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                {repeatFreq === 'weekly' && (
+                  <div className="flex flex-wrap gap-1.5" role="group" aria-label="くり返す曜日">
+                    {WEEKDAY_LABELS.map((label, day) => {
+                      const fixed = day === startWeekday;
+                      const on = fixed || repeatDays.includes(day);
+                      return (
+                        <button
+                          key={label}
+                          type="button"
+                          aria-pressed={on}
+                          disabled={fixed}
+                          onClick={() => setRepeatDays((cur) => (cur.includes(day) ? cur.filter((d) => d !== day) : [...cur, day]))}
+                          className={`h-9 w-9 rounded-full border text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${on ? 'border-foreground bg-foreground text-background' : 'text-muted-foreground hover:bg-accent'}`}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+                {repeatFreq && (
+                  <>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Label htmlFor="calendar-event-repeat-until" className="text-muted-foreground">
+                        いつまで
+                      </Label>
+                      <input id="calendar-event-repeat-until" type="date" value={repeatUntil} min={form.start_date} onChange={(e) => setRepeatUntil(e.target.value)} className={fieldClass} />
+                      <span className="text-xs text-muted-foreground">空なら、期限なし</span>
+                    </div>
+                    {repeat && startWeekday !== null && (
+                      <p className="text-xs text-muted-foreground" data-slot="calendar-event-repeat-summary">
+                        {describeEventRepeat(repeat, form.start_date)} にくり返します。
+                        {repeatFreq === 'weekly' && '開始日の曜日は、必ず入ります。'}
+                        {repeatFreq === 'monthly' && Number(form.start_date.slice(8)) > 28 && 'その日が無い月には入りません。'}
+                      </p>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+            {info?.recurring && (
+              <fieldset className="space-y-1.5 rounded-md border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900" data-slot="calendar-event-scope">
+                <legend className="sr-only">変える範囲</legend>
+                <p className="font-medium">くり返しの予定です。どこまで変えますか？</p>
+                <label className="flex cursor-pointer items-center gap-2">
+                  <input type="radio" name="calendar-event-scope" checked={scope === 'one'} onChange={() => setScope('one')} />
+                  この日だけ
+                </label>
+                <label className="flex cursor-pointer items-center gap-2">
+                  <input type="radio" name="calendar-event-scope" checked={scope === 'all'} onChange={() => setScope('all')} />
+                  くり返しのすべて（タイトル・メモ・時刻が変わります。日付は変わりません）
+                </label>
+              </fieldset>
+            )}
             {!info && targets.find((t) => t.ref === ref)?.kind === 'store' && targets.some((t) => t.kind === 'staff') && (
               <p className="text-xs text-muted-foreground">スタッフ選択を使っている予約フォームは、スタッフごとのカレンダーで空きを見ます。スタッフの予約を止めるときは、「カレンダー」でそのスタッフを選んでください。</p>
             )}
@@ -304,10 +394,15 @@ function EventDialogBody({ storeId, draft, targets, onClose, onSaved }: Props & 
         <DialogFooter className="gap-2 sm:justify-between">
           {!readOnly && info ? (
             confirmDelete ? (
-              <div className="flex items-center gap-2">
-                <Button type="button" className="bg-red-600 text-white hover:bg-red-700" disabled={busy} onClick={remove} data-slot="calendar-event-delete-confirm">
-                  削除する
+              <div className="flex flex-wrap items-center gap-2">
+                <Button type="button" className="bg-red-600 text-white hover:bg-red-700" disabled={busy} onClick={() => remove('one')} data-slot="calendar-event-delete-confirm">
+                  {info.recurring ? 'この日だけ削除' : '削除する'}
                 </Button>
+                {info.recurring && (
+                  <Button type="button" className="bg-red-600 text-white hover:bg-red-700" disabled={busy} onClick={() => remove('all')} data-slot="calendar-event-delete-all">
+                    すべて削除
+                  </Button>
+                )}
                 <Button type="button" variant="outline" disabled={busy} onClick={() => setConfirmDelete(false)}>
                   やめる
                 </Button>
