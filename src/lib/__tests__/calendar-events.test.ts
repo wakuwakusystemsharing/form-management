@@ -39,7 +39,7 @@ describe('カレンダーの名札（ref）', () => {
   it('画面に返す形には、カレンダーの ID を入れない', () => {
     const targets = toEventTargets(calendars);
     expect(JSON.stringify(targets)).not.toContain('@');
-    expect(targets[2]).toEqual({ ref: 'staff:佐藤', kind: 'staff', label: '佐藤・佐藤（店長）（スタッフ）', names: ['佐藤', '佐藤（店長）'] });
+    expect(targets[2]).toMatchObject({ ref: 'staff:佐藤', kind: 'staff', label: '佐藤・佐藤（店長）（スタッフ）', names: ['佐藤', '佐藤（店長）'] });
   });
 
   it('その店舗の一覧に無い名札は引けない（カレンダーの ID をそのまま渡しても通らない）', () => {

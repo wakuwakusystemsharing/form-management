@@ -75,7 +75,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ stor
 
     if (getAppEnvironment() === 'local') {
       const reservations = sortRows(readLocalReservations().filter((r) => r.store_id === storeId && reservationOverlapsRange(r, from, to)));
-      return NextResponse.json({ from, to, reservations, busy: [], google: 'none', staff_busy: {}, staff_google: 'none', events: { can_edit: false, titles: false, targets: [] } }, { headers });
+      return NextResponse.json({ from, to, reservations, busy: [], google: 'none', staff_busy: {}, staff_google: 'none', events: { can_edit: false, titles: false, targets: [], manage_calendars: false } }, { headers });
     }
 
     const adminClient = createAdminClient();
@@ -105,6 +105,8 @@ export async function GET(request: Request, { params }: { params: Promise<{ stor
     });
     const canEdit = ctx?.canEdit === true;
     const showTitles = ctx?.showTitles === true;
+    // 表示するマイカレンダーを選べる店舗では、どのカレンダーの予定かを帯に付ける（色・表示の切り替えのため。中身は設定どおり）
+    const canManageExtra = ctx?.canManageExtra === true;
     const busyCalendars = (ctx?.calendars || []).filter((c) => c.kind !== 'staff');
     const staffCalendars = (ctx?.calendars || []).filter((c) => c.kind === 'staff');
     // このシステムの予約から作った予定は、予約として別に描くので除く（期間に掛からない予約のぶんも除くため、読んだ行すべてを見る）
@@ -114,7 +116,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ stor
     // 予定の中身を帯に付ける。予定を入れる機能も中身の表示も使わない店舗では、外部予約だけに付ける（ほかは今までどおり「予定あり」）
     const describeFor = (ref: string) => (ev: GoogleEventDetail) => {
       const external = ev.id ? externalMap.get(ev.id) || null : null;
-      if (!canEdit && !showTitles && !external) return null;
+      if (!canEdit && !showTitles && !canManageExtra && !external) return null;
       return describeGoogleEvent(ev, { ref, showTitles, canEdit, external });
     };
     const timeMin = `${from}T00:00:00+09:00`;
@@ -151,7 +153,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ stor
     }
 
     // 予定を入れる先（カレンダーの ID は返さない）。使えない店舗では空
-    const events = { can_edit: canEdit && (ctx?.calendars.length || 0) > 0, titles: showTitles, targets: canEdit || showTitles ? toEventTargets(ctx?.calendars || []) : [] };
+    const events = { can_edit: canEdit && (ctx?.calendars.length || 0) > 0, titles: showTitles, targets: canEdit || showTitles || canManageExtra ? toEventTargets(ctx?.calendars || []) : [], manage_calendars: canManageExtra };
 
     return NextResponse.json({ from, to, reservations, busy, google, staff_busy: staffBusy, staff_google: staffGoogle, events }, { headers });
   } catch (error) {

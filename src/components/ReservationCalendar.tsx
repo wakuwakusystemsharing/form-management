@@ -17,6 +17,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CalendarPlus, ChevronLeft, ChevronRight, Plus, Printer, Search } from 'lucide-react';
 import CalendarPrintSheet from '@/components/calendar/CalendarPrintSheet';
 import CalendarSearchDialog from '@/components/calendar/CalendarSearchDialog';
+import CalendarViewDialog from '@/components/calendar/CalendarViewDialog';
+import { hiddenCalendarsStorageKey, parseHiddenCalendarRefs, toggleHiddenCalendarRef } from '@/lib/extra-calendars';
 import { buildCalendarPrintDays } from '@/lib/calendar-print';
 import { Button } from '@/components/ui/button';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
@@ -85,6 +87,8 @@ interface CalendarData {
   /** 予定（予約以外の予定）を入れられるか・入れる先のカレンダー */
   canEditEvents: boolean;
   eventTargets: CalendarEventTarget[];
+  /** 表示するマイカレンダーを選べるか */
+  manageCalendars: boolean;
 }
 
 /** カレンダーが使うフォームの情報 */
@@ -219,6 +223,7 @@ export default function ReservationCalendar({ storeId, onSelectReservation, onRe
   const quietReloadRef = useRef(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [printing, setPrinting] = useState(false);
+  const [viewDialogOpen, setViewDialogOpen] = useState(false);
   const uiBusyRef = useRef(false);
   const savingRef = useRef(false);
 
@@ -259,6 +264,7 @@ export default function ReservationCalendar({ storeId, onSelectReservation, onRe
           staffGoogle: json.staff_google === 'ok' || json.staff_google === 'error' ? json.staff_google : 'none',
           canEditEvents: json.events?.can_edit === true,
           eventTargets: Array.isArray(json.events?.targets) ? json.events.targets : [],
+          manageCalendars: json.events?.manage_calendars === true,
         });
         setError(null);
         lastLoadedRef.current = Date.now();
@@ -319,15 +325,44 @@ export default function ReservationCalendar({ storeId, onSelectReservation, onRe
         : ev
     );
   }, [baseEvents, saving]);
-  const busy = useMemo(() => data?.busy || [], [data]);
+  // 表示を切っているカレンダー（名札）。端末ごと・店舗ごとに覚える
+  const [hiddenRefs, setHiddenRefs] = useState<string[]>([]);
+  const targetRefsKey = (data?.eventTargets || []).map((t) => t.ref).join('|');
+  useEffect(() => {
+    if (!targetRefsKey) return;
+    try {
+      const saved = parseHiddenCalendarRefs(window.localStorage.getItem(hiddenCalendarsStorageKey(storeId)), targetRefsKey.split('|'));
+      setHiddenRefs((cur) => (cur.join('|') === saved.join('|') ? cur : saved)); // eslint-disable-line react-hooks/set-state-in-effect
+    } catch {}
+  }, [storeId, targetRefsKey]);
+  const toggleCalendar = useCallback(
+    (ref: string) => {
+      setHiddenRefs((cur) => {
+        const next = toggleHiddenCalendarRef(cur, ref);
+        try {
+          window.localStorage.setItem(hiddenCalendarsStorageKey(storeId), JSON.stringify(next));
+        } catch {}
+        return next;
+      });
+    },
+    [storeId]
+  );
+  const isVisibleBlock = useCallback((b: BusyBlock) => !b.event || !hiddenRefs.includes(b.event.ref), [hiddenRefs]);
+  const busy = useMemo(() => (data?.busy || []).filter(isVisibleBlock), [data, isVisibleBlock]);
+  // スタッフ名 → そのスタッフの予定（表示を切っているカレンダーを除く）
+  const visibleStaffBusy = useMemo(() => {
+    const out: Record<string, BusyBlock[]> = {};
+    for (const [name, blocks] of Object.entries(data?.staffBusy || {})) out[name] = (blocks || []).filter(isVisibleBlock);
+    return out;
+  }, [data, isVisibleBlock]);
   const rowsById = useMemo(() => new Map((data?.reservations || []).map((r) => [r.id, r])), [data]);
   const cancelledCount = useMemo(() => (data?.reservations || []).filter((r) => r.status === 'cancelled').length, [data]);
   // 列のキー → そのスタッフの Google カレンダーの予定
   const staffBusyByKey = useMemo(() => {
     const out: Record<string, BusyBlock[]> = {};
-    for (const c of staffColumns) out[c.key] = data?.staffBusy?.[c.name] || [];
+    for (const c of staffColumns) out[c.key] = visibleStaffBusy[c.name] || [];
     return out;
-  }, [data, staffColumns]);
+  }, [visibleStaffBusy, staffColumns]);
 
   const openEvent = (ev: CalendarEvent) => {
     if (suppressClickRef.current) return;
@@ -722,7 +757,7 @@ export default function ReservationCalendar({ storeId, onSelectReservation, onRe
     : undefined;
   // 操作の途中か（自動の読み込み直しを止める）
   useEffect(() => {
-    uiBusyRef.current = !!(drag || draggingId || saving || confirmMove || confirmResize || confirmBusyMove || quickDraft || eventDraft || slotChoice || searchOpen || printing);
+    uiBusyRef.current = !!(drag || draggingId || saving || confirmMove || confirmResize || confirmBusyMove || quickDraft || eventDraft || slotChoice || searchOpen || printing || viewDialogOpen);
   });
 
   // 予定の色（予定ごとの色 → カレンダーごとの色 → 灰色）。外部予約は紫のまま
@@ -740,8 +775,8 @@ export default function ReservationCalendar({ storeId, onSelectReservation, onRe
     if (!printing) return [];
     const p = parseYmd(anchor);
     const dates = view === 'day' ? [anchor] : view === 'week' ? weekDates(anchor) : buildMonthGrid(p.year, p.month).flat().map((d) => d.date);
-    return buildCalendarPrintDays(dates, events, busy, staffMode ? data?.staffBusy || {} : {});
-  }, [printing, view, anchor, events, busy, staffMode, data]);
+    return buildCalendarPrintDays(dates, events, busy, staffMode ? visibleStaffBusy : {});
+  }, [printing, view, anchor, events, busy, staffMode, visibleStaffBusy]);
   const endPrint = useCallback(() => setPrinting(false), []);
 
   const shared = { events, busy, busyStyle, onOpenEvent: openEvent, onEventPointerDown, onOpenBusy: openBusyEvent, onBusyPointerDown, drag, draggingId, savingId: saving?.id ?? null };
@@ -831,18 +866,42 @@ export default function ReservationCalendar({ storeId, onSelectReservation, onRe
         {data?.google === 'ok' && (
           <span className="inline-flex items-center gap-1"><span className="h-3 w-3 rounded-sm bg-slate-300" aria-hidden="true" />予約以外の予定（Google カレンダー）</span>
         )}
-        {/* カレンダーごとの色（色の付くカレンダー = フォームごとのマイカレンダー・スタッフ があるときだけ） */}
-        {data?.google === 'ok' &&
-          eventTargets.map((t) => {
-            const c = calendarColors[t.ref];
-            return c ? (
-              <span key={t.ref} className="inline-flex items-center gap-1" data-slot="reservation-calendar-color-legend">
-                <span className="h-3 w-3 rounded-sm border" style={{ backgroundColor: c.bg, borderColor: c.border }} aria-hidden="true" />
-                {t.label}
-              </span>
-            ) : null;
-          })}
       </div>
+
+      {/* 表示するカレンダー: カレンダーごとの色・チェックでの出し入れ・どの予約フォームと連携しているか */}
+      {eventTargets.length > 0 && (eventTargets.length > 1 || data?.manageCalendars) && (
+        <div className="rounded-lg border bg-card p-3" data-slot="reservation-calendar-calendars">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold">表示するカレンダー</h3>
+            {data?.manageCalendars && (
+              <Button type="button" variant="outline" size="sm" onClick={() => setViewDialogOpen(true)} data-slot="reservation-calendar-manage-calendars">
+                カレンダーを選ぶ
+              </Button>
+            )}
+          </div>
+          <ul className="mt-2 grid gap-x-4 gap-y-2 sm:grid-cols-2">
+            {eventTargets.map((t) => {
+              const c = calendarColors[t.ref];
+              return (
+                <li key={t.ref}>
+                  <label className="flex cursor-pointer items-start gap-2 text-sm" data-slot="reservation-calendar-color-legend">
+                    <input type="checkbox" className="mt-0.5 h-4 w-4 accent-[rgb(244,144,49)]" checked={!hiddenRefs.includes(t.ref)} onChange={() => toggleCalendar(t.ref)} />
+                    <span className="mt-1 h-3 w-3 shrink-0 rounded-sm border" style={c ? { backgroundColor: c.bg, borderColor: c.border } : { backgroundColor: '#cbd5e1', borderColor: '#94a3b8' }} aria-hidden="true" />
+                    <span className="min-w-0">
+                      <span className="font-medium">{t.label}</span>
+                      {t.note && <span className="block text-xs text-muted-foreground" data-slot="reservation-calendar-calendar-note">{t.note}</span>}
+                    </span>
+                  </label>
+                </li>
+              );
+            })}
+          </ul>
+          <p className="mt-2 text-[11px] text-muted-foreground">
+            チェックを外すと、そのカレンダーの予定を画面から隠します（この端末だけ。予約フォームの空きは変わりません）。予約はいつも表示します。
+            {eventTargets.some((t) => t.kind === 'staff') && 'スタッフのカレンダーの予定は、日表示の「スタッフごとに表示」のときに出ます。'}
+          </p>
+        </div>
+      )}
       <p className="hidden text-xs text-muted-foreground lg:block" data-slot="reservation-calendar-hint">
         予約の帯はドラッグで別の日時に動かせます。下の端をつかむと、長さを変えられます。{staffMode ? '別のスタッフの列に落とすと、担当も変わります。' : ''}{canEvents ? '灰色の予定も、押して変更・ドラッグで移動できます。' : ''}{canSlot && view !== 'month' ? slotHint : ''}
       </p>
@@ -1027,6 +1086,7 @@ export default function ReservationCalendar({ storeId, onSelectReservation, onRe
         </DialogContent>
       </Dialog>
 
+      <CalendarViewDialog storeId={storeId} open={viewDialogOpen} onClose={() => setViewDialogOpen(false)} onSaved={() => setReloadCount((n) => n + 1)} />
       <CalendarSearchDialog
         storeId={storeId}
         open={searchOpen}
