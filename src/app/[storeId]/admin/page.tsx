@@ -39,6 +39,7 @@ import { resolveCustomersView } from '@/lib/customer-list-view';
 import SurveysTab from '@/components/surveys/SurveysTab';
 import { resolveSurveysView } from '@/lib/survey-response-list';
 import CustomerDetail from '@/components/CustomerDetail';
+import MobileSheet from '@/components/customers/MobileSheet';
 import CustomerAnalytics from '@/components/CustomerAnalytics';
 import SurveyAnalytics from '@/components/SurveyAnalytics';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -47,7 +48,6 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useToast } from '@/components/ui/use-toast';
 import ManualFormSettingsDialog from '@/components/ManualFormSettingsDialog';
 import { ToastAction } from '@/components/ui/toast';
@@ -1482,16 +1482,18 @@ export default function StoreAdminPage() {
       )}
 
       {/* 予約詳細モーダル */}
-      <Dialog open={showReservationDetail} onOpenChange={(open) => { setShowReservationDetail(open); if (!open) setIsEditingReservation(false); }}>
-        <DialogContent className="store-admin-bg max-w-2xl max-h-[90vh] overflow-y-auto bg-gray-50">
-          <DialogHeader>
-            <DialogTitle>{isEditingReservation ? '予約内容を編集' : '予約詳細'}</DialogTitle>
-            <DialogDescription className="sr-only">予約の内容の確認・変更・キャンセルができます</DialogDescription>
-          </DialogHeader>
-          {/* 閉じるときの動きのあいだも中身を出しておく（閉じたあとは Dialog が中身ごと外す） */}
-          {selectedReservation && renderReservationDetail(selectedReservation)}
-        </DialogContent>
-      </Dialog>
+      {/* 予約詳細（重ねて開くとき）。スマホ: 見るときは下からのシート、編集するときは全画面 */}
+      <MobileSheet
+        open={showReservationDetail}
+        onOpenChange={(open) => { setShowReservationDetail(open); if (!open) setIsEditingReservation(false); }}
+        title={isEditingReservation ? '予約内容を編集' : '予約詳細'}
+        description="予約の内容の確認・変更・キャンセルができます"
+        presentation={isEditingReservation ? 'full' : 'sheet'}
+        desktopClassName="md:max-w-2xl"
+      >
+        {/* 閉じるときの動きのあいだも中身を出しておく（閉じたあとは Dialog が中身ごと外す） */}
+        <div className="p-4 md:p-6" data-slot="reservation-detail-sheet">{selectedReservation && renderReservationDetail(selectedReservation)}</div>
+      </MobileSheet>
 
       {/* 顧客詳細（重ねて開くとき。広い画面の顧客管理では、一覧の右の欄に同じものを出す） */}
       {renderCustomerDetail(false)}
