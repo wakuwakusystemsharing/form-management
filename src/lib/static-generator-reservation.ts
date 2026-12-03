@@ -17,6 +17,7 @@ import { STAFF_SCHEDULE_RUNTIME_JS } from './staff-schedule';
 import { formatNominationFee } from './nomination-fee';
 import { ADVANCE_RULES_RUNTIME_JS } from './advance-rules';
 import { SLOT_MARK_RUNTIME_JS, resolveFewLeftMark, usesStaffCalendars } from './slot-mark';
+import { SLOT_CONCURRENCY_RUNTIME_JS } from './slot-concurrency';
 import { STAY_CSS, STAY_RUNTIME_JS, renderStayFieldHtml } from './stay-runtime-js';
 import { isWaitlistActive, resolveWaitlistSettings } from './waitlist';
 import { WAITLIST_CSS, WAITLIST_RUNTIME_JS, renderWaitlistBarHtml, renderWaitlistHintHtml, renderWaitlistModalHtml } from './waitlist-runtime-js';
@@ -333,6 +334,7 @@ ${SEARCHABLE_SELECT_RUNTIME_JS}
 ${STAFF_SCHEDULE_RUNTIME_JS}
 ${ADVANCE_RULES_RUNTIME_JS}
 ${SLOT_MARK_RUNTIME_JS}
+${SLOT_CONCURRENCY_RUNTIME_JS}
 ${STAY_RUNTIME_JS}
 ${EXTRA_MESSAGE_RUNTIME_JS}
 ${SUB_OPTIONS_RUNTIME_JS}
@@ -2666,15 +2668,14 @@ class BookingForm {
                 return slotStart < event.end && event.start < overlapEnd;
             });
 
-            // 予約済みイベントの数をカウント（営業日イベントは除外）
-            const count = this.availabilityData.reduce((acc, slot) => {
-                const eventStart = new Date(slot.startTime);
-                const eventEnd = new Date(slot.endTime);
-                if (eventStart < overlapEnd && slotStart < eventEnd && slot.title !== "営業日" && slot.summary !== "営業日") {
-                    return acc + 1;
-                }
-                return acc;
-            }, 0);
+            // この枠の中で、同時に重なっている予定の数の最大値（営業日イベントは除外）。
+            // 時間がずれている予定（18:30〜18:50 と 19:00〜19:20）は別々に数えない。サーバーの再確認と同じ数え方
+            const eventRanges = [];
+            this.availabilityData.forEach(slot => {
+                if (slot.title === "営業日" || slot.summary === "営業日") return;
+                eventRanges.push([new Date(slot.startTime).getTime(), new Date(slot.endTime).getTime()]);
+            });
+            const count = scPeak(eventRanges, slotStart.getTime(), overlapEnd.getTime());
             slotEventCount = ignoreTotal ? 0 : count;
 
             // 同時刻に何件イベントがあれば予約不可にするかの閾値（1以上、デフォルト1）
