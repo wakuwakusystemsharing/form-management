@@ -11,7 +11,7 @@
  * - 予定の中身（タイトル・メモ）を画面に返すかどうかは店舗ごとの設定（admin_visible_options.calendar_event_titles）。
  *   このシステムから入れた予定（NAS_EVENT_MARK の印つき）は、設定に関係なく中身を返す
  */
-import { addDays, isValidYmd, timeToMinutes, type GoogleEventInput } from '@/lib/reservation-calendar';
+import { WEEKDAY_LABELS, addDays, diffDays, isValidYmd, parseYmd, timeToMinutes, weekdayOf, type GoogleEventInput } from '@/lib/reservation-calendar';
 
 export const CALENDAR_EVENT_TITLE_MAX = 100;
 export const CALENDAR_EVENT_MEMO_MAX = 1000;
@@ -95,6 +95,8 @@ export interface CalendarEventInput {
   start_time?: string;
   end_date: string;
   end_time?: string;
+  /** くり返し（入れるときだけ。変更では使わない） */
+  repeat?: EventRepeat;
 }
 
 export type CalendarEventValidation = { ok: true; value: CalendarEventInput } | { ok: false; error: string };
@@ -137,7 +139,114 @@ export function validateCalendarEventInput(raw: unknown): CalendarEventValidatio
   if (title !== undefined) value.title = title;
   const memo = cleanText(r.memo, CALENDAR_EVENT_MEMO_MAX);
   if (memo !== undefined) value.memo = memo;
+  const repeat = validateEventRepeat(r.repeat, value);
+  if (!repeat.ok) return { ok: false, error: repeat.error };
+  if (repeat.value) value.repeat = repeat.value;
   return { ok: true, value };
+}
+
+// ---------------------------------------------------------------------------
+// くり返しの予定（毎週の定休・昼休みなど）
+// ---------------------------------------------------------------------------
+
+export type EventRepeatFreq = 'daily' | 'weekly' | 'monthly';
+
+export interface EventRepeat {
+  freq: EventRepeatFreq;
+  /** 毎週のときの曜日（0 = 日 〜 6 = 土）。開始日の曜日は必ず入る */
+  weekdays?: number[];
+  /** この日まで（その日を含む）。無ければ、期限なし */
+  until?: string;
+}
+
+export const EVENT_REPEAT_OPTIONS: Array<{ id: EventRepeatFreq; label: string }> = [
+  { id: 'daily', label: '毎日' },
+  { id: 'weekly', label: '毎週' },
+  { id: 'monthly', label: '毎月' },
+];
+/** 「いつまで」に選べるのは、開始日からこの日数まで（約 3 年） */
+export const EVENT_REPEAT_MAX_DAYS = 1100;
+
+/**
+ * くり返しの入力を確かめて整える（無ければ value = null）。
+ * - くり返せるのは、1 日の中に収まる予定だけ（時間ありは、次の日にまたがるものまで）
+ * - 毎週: 開始日の曜日は必ず入れる（入れないと、最初の 1 回の曜日が合わなくなる）
+ * - 毎月: 29〜31 日に始まる予定は、その日が無い月には入らない
+ */
+export function validateEventRepeat(raw: unknown, event: Pick<CalendarEventInput, 'all_day' | 'start_date' | 'end_date'>): { ok: true; value: EventRepeat | null } | { ok: false; error: string } {
+  if (raw === undefined || raw === null || raw === '') return { ok: true, value: null };
+  const r = (typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const freq = r.freq;
+  if (freq !== 'daily' && freq !== 'weekly' && freq !== 'monthly') return { ok: false, error: 'くり返しの種類を選んでください' };
+  if (event.end_date > (event.all_day ? event.start_date : addDays(event.start_date, 1))) return { ok: false, error: '2 日以上にまたがる予定は、くり返しにできません' };
+  const value: EventRepeat = { freq };
+  if (freq === 'weekly') {
+    const days = new Set<number>([weekdayOf(event.start_date)]);
+    if (Array.isArray(r.weekdays)) for (const d of r.weekdays) if (Number.isInteger(d) && (d as number) >= 0 && (d as number) <= 6) days.add(d as number);
+    value.weekdays = [...days].sort((a, b) => a - b);
+  }
+  if (r.until !== undefined && r.until !== null && r.until !== '') {
+    if (!isValidYmd(r.until)) return { ok: false, error: 'くり返しの終わりの日付を正しく入力してください' };
+    if (r.until < event.start_date) return { ok: false, error: 'くり返しの終わりは、開始日より後にしてください' };
+    if (r.until > addDays(event.start_date, EVENT_REPEAT_MAX_DAYS)) return { ok: false, error: 'くり返しの終わりは、3 年以内にしてください' };
+    value.until = r.until;
+  }
+  return { ok: true, value };
+}
+
+const RRULE_DAYS = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
+
+/** Google カレンダーに送るくり返しの決まり（RRULE）。「いつまで」は、その日の終わり（日本時間）まで */
+export function buildRecurrenceRule(repeat: EventRepeat, event: Pick<CalendarEventInput, 'all_day' | 'start_date'>): string {
+  const parts = [`FREQ=${repeat.freq.toUpperCase()}`];
+  if (repeat.freq === 'weekly') {
+    const days = repeat.weekdays && repeat.weekdays.length > 0 ? repeat.weekdays : [weekdayOf(event.start_date)];
+    parts.push(`BYDAY=${days.map((d) => RRULE_DAYS[d]).join(',')}`);
+  }
+  if (repeat.until) {
+    const ymd = repeat.until.replace(/-/g, '');
+    // 終日の予定は日付だけ。時間ありは UTC で書く決まりなので、日本時間 23:59:59 = UTC 14:59:59
+    parts.push(event.all_day ? `UNTIL=${ymd}` : `UNTIL=${ymd}T145959Z`);
+  }
+  return `RRULE:${parts.join(';')}`;
+}
+
+/** 画面に出す文（例: 「毎週 月・木（3/31 まで）」） */
+export function describeEventRepeat(repeat: EventRepeat, startDate: string): string {
+  let text = '毎日';
+  if (repeat.freq === 'weekly') text = `毎週 ${(repeat.weekdays && repeat.weekdays.length > 0 ? repeat.weekdays : [weekdayOf(startDate)]).map((d) => WEEKDAY_LABELS[d]).join('・')}`;
+  if (repeat.freq === 'monthly') text = `毎月 ${parseYmd(startDate).day} 日`;
+  if (!repeat.until) return text;
+  const u = parseYmd(repeat.until);
+  return `${text}（${u.year}/${u.month}/${u.day} まで）`;
+}
+
+/** くり返しの予定を変える・消す範囲（one = この日だけ / all = くり返しのすべて） */
+export type EventScope = 'one' | 'all';
+
+export function parseEventScope(raw: unknown): EventScope {
+  return raw === 'all' ? 'all' : 'one';
+}
+
+/**
+ * くり返しのすべてを変えるときに、元の予定（くり返しの親）へ送る内容。
+ * - 変えられるのは タイトル・メモ・時刻。日付は変えない（親の最初の日のまま）
+ * - 終日 ↔ 時間あり の切り替えはできない（「この日だけ」で行う）
+ */
+export function buildSeriesUpdateBody(master: GoogleEventDetail, value: CalendarEventInput): { ok: true; body: Partial<GoogleEventBody> } | { ok: false; error: string } {
+  const masterAllDay = !!master.start?.date;
+  if (masterAllDay !== value.all_day) return { ok: false, error: '終日と時間ありの切り替えは、「この日だけ」を選んで行ってください' };
+  const body: Partial<GoogleEventBody> = {};
+  if (!value.all_day) {
+    const first = master.start?.dateTime ? jstDateTime(master.start.dateTime) : null;
+    if (!first) return { ok: false, error: 'くり返しの元の予定を読めませんでした' };
+    const span = Math.max(0, Math.min(1, diffDays(value.start_date, value.end_date)));
+    body.start = { dateTime: `${first.date}T${value.start_time}:00+09:00`, timeZone: 'Asia/Tokyo', date: null };
+    body.end = { dateTime: `${addDays(first.date, span)}T${value.end_time}:00+09:00`, timeZone: 'Asia/Tokyo', date: null };
+  }
+  if (value.title !== undefined) body.summary = value.title || CALENDAR_EVENT_DEFAULT_TITLE;
+  if (value.memo !== undefined) body.description = value.memo;
+  return { ok: true, body };
 }
 
 // ---------------------------------------------------------------------------
@@ -150,6 +259,7 @@ export interface GoogleEventBody {
   start: { date?: string | null; dateTime?: string | null; timeZone?: string | null };
   end: { date?: string | null; dateTime?: string | null; timeZone?: string | null };
   extendedProperties?: { private: Record<string, string> };
+  recurrence?: string[];
 }
 
 /**
@@ -170,6 +280,7 @@ export function buildGoogleEventBody(value: CalendarEventInput, mode: 'create' |
     body.summary = value.title || CALENDAR_EVENT_DEFAULT_TITLE;
     body.description = value.memo || '';
     body.extendedProperties = { private: { [NAS_EVENT_MARK]: '1' } };
+    if (value.repeat) body.recurrence = [buildRecurrenceRule(value.repeat, value)];
     return body;
   }
   if (value.title !== undefined) body.summary = value.title || CALENDAR_EVENT_DEFAULT_TITLE;
