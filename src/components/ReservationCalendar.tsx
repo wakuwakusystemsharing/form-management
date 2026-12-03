@@ -8,17 +8,21 @@
  * - 予約を押すと onSelectReservation で予約の行を渡す（詳細の表示は呼び出し側）
  * - 予約の帯はマウスでつかんで別の日時に落とせる（パソコンのみ。保存は PATCH /api/reservations/{id}）
  * - 空いている所を押すと、その日時で店舗側手動予約フォームを開く（forms に手動予約できるフォームがあるとき）
- * - 予約以外の予定（Google カレンダー）は灰色で「予定あり」とだけ出す
+ * - 予約以外の予定（Google カレンダー）は灰色で出す。ふつうは「予定あり」とだけ。予定を入れる機能・中身の表示を使う店舗では、
+ *   タイトルを出し、押すと内容（CalendarEventDialog）が開き、ドラッグで動かせる。空いている所からは予定も入れられる
+ *   （純粋ロジック src/lib/calendar-events.ts。保存先は Google カレンダー）
  * - 日表示は、スタッフ選択を使っている店舗ではスタッフごとの列にできる（列をまたいで落とすと担当を変更）
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { CalendarPlus, ChevronLeft, ChevronRight } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useToast } from '@/components/ui/use-toast';
 import { fetchWithAuth } from '@/lib/client-auth';
 import { cn } from '@/lib/utils';
+import CalendarEventDialog, { type CalendarEventDraft, type CalendarEventTarget } from '@/components/calendar/CalendarEventDialog';
+import { busyEventLabel, defaultEventInput, isDraggableBusyEvent, movedEventInput, type BusyEventInfo } from '@/lib/calendar-events';
 import {
   CALENDAR_VIEWS,
   DRAG_THRESHOLD_PX,
@@ -72,6 +76,9 @@ interface CalendarData {
   /** スタッフ名 → そのスタッフの Google カレンダーの予定（スタッフごとの列のときだけ読む） */
   staffBusy: Record<string, BusyBlock[]>;
   staffGoogle: 'ok' | 'none' | 'error';
+  /** 予定（予約以外の予定）を入れられるか・入れる先のカレンダー */
+  canEditEvents: boolean;
+  eventTargets: CalendarEventTarget[];
 }
 
 /** カレンダーが使うフォームの情報 */
@@ -116,6 +123,10 @@ interface StaffChange {
 }
 
 type PointerDownHandler = (e: React.PointerEvent<HTMLElement>, ev: CalendarEvent, mode: 'grid' | 'month') => void;
+type BusyPointerDownHandler = (e: React.PointerEvent<HTMLElement>, info: BusyEventInfo) => void;
+
+/** ドラッグ中の予定（予約以外の予定）の ID に付ける印。予約の ID と混ざらないようにする */
+const BUSY_DRAG_PREFIX = 'busy:';
 
 function initialStaffView(): boolean {
   if (typeof window === 'undefined') return true;
@@ -154,6 +165,11 @@ function eventAriaLabel(ev: CalendarEvent): string {
   return [eventTimeLabel(ev), ev.title, ev.subtitle, ev.staffName ? `担当 ${ev.staffName}` : '', ev.cancelled ? 'キャンセル済み' : ''].filter(Boolean).join(' ');
 }
 
+/** 予定（予約以外の予定）の色。外部の予約サイトから入った予約は紫 */
+function busyColor(info: BusyEventInfo): string {
+  return info.external ? 'border border-purple-200 bg-purple-50 text-purple-800 hover:bg-purple-100' : 'bg-slate-200/80 text-slate-700 hover:bg-slate-300/80';
+}
+
 function shortDate(ymd: string): string {
   const p = parseYmd(ymd);
   return `${p.month}/${p.day}`;
@@ -178,6 +194,10 @@ export default function ReservationCalendar({ storeId, onSelectReservation, onRe
   const [staffView, setStaffView] = useState<boolean>(initialStaffView);
   // 空いている所から手動予約
   const [manualSlot, setManualSlot] = useState<{ date: string; time: string; formId: string; staffKey?: string } | null>(null);
+  // 予定（予約以外の予定）
+  const [eventDraft, setEventDraft] = useState<CalendarEventDraft | null>(null);
+  const [slotChoice, setSlotChoice] = useState<{ date: string; startMin: number; staffKey?: string } | null>(null);
+  const [confirmBusyMove, setConfirmBusyMove] = useState<{ info: BusyEventInfo; date: string; startMin: number } | null>(null);
 
   const suppressClickRef = useRef(false);
   const lastLoadedRef = useRef(0);
@@ -216,6 +236,8 @@ export default function ReservationCalendar({ storeId, onSelectReservation, onRe
           google: json.google === 'ok' || json.google === 'error' ? json.google : 'none',
           staffBusy: json.staff_busy && typeof json.staff_busy === 'object' ? json.staff_busy : {},
           staffGoogle: json.staff_google === 'ok' || json.staff_google === 'error' ? json.staff_google : 'none',
+          canEditEvents: json.events?.can_edit === true,
+          eventTargets: Array.isArray(json.events?.targets) ? json.events.targets : [],
         });
         setError(null);
         lastLoadedRef.current = Date.now();
@@ -418,7 +440,7 @@ export default function ReservationCalendar({ storeId, onSelectReservation, onRe
   // ---- 空いている所から手動予約
   const manualStaffColumn = (staffKey?: string) => (staffKey && staffKey !== STAFF_NONE_KEY ? staffColumns.find((c) => c.key === staffKey) || null : null);
   const openManualSlot = (date: string, startMin: number, staffKey?: string) => {
-    if (suppressClickRef.current || manualForms.length === 0) return;
+    if (manualForms.length === 0) return;
     // そのスタッフが登録されているフォームを先に選ぶ
     const column = manualStaffColumn(staffKey);
     const preferred = column ? manualForms.find((f) => resolveStaffIdForForm(column, f.staff)) : undefined;
@@ -432,6 +454,142 @@ export default function ReservationCalendar({ storeId, onSelectReservation, onRe
     window.open(`/api/stores/${storeId}/forms/${manualSlot.formId}/manual-form${query}`, '_blank', 'noopener');
     setManualSlot(null);
   };
+
+  // ---- 予定（予約以外の予定）を入れる・開く・動かす
+  const eventTargets = useMemo(() => data?.eventTargets || [], [data]);
+  const canEvents = !!data?.canEditEvents && eventTargets.length > 0;
+  const openNewEvent = (date: string, startMin: number | null, staffKey?: string) => {
+    if (!canEvents) return;
+    // スタッフごとの列から入れるときは、そのスタッフのカレンダーを先に選ぶ
+    const column = manualStaffColumn(staffKey);
+    const target = (column && eventTargets.find((t) => t.kind === 'staff' && (t.names || []).includes(column.name))) || eventTargets[0];
+    setEventDraft({ input: defaultEventInput(date, startMin), ref: target.ref });
+  };
+  const openBusyEvent = (info: BusyEventInfo) => {
+    if (suppressClickRef.current) return;
+    setEventDraft({
+      input: { title: info.title ?? '', memo: info.memo ?? '', all_day: info.allDay, start_date: info.startDate, end_date: info.endDate, ...(info.allDay ? {} : { start_time: info.startTime || '', end_time: info.endTime || '' }) },
+      ref: info.ref,
+      info,
+    });
+  };
+  // 空いている所を押したとき: 予約も予定も入れられる店舗では、どちらを入れるかを選ぶ
+  const onSlotClick = (date: string, startMin: number, staffKey?: string) => {
+    if (suppressClickRef.current) return;
+    if (canEvents && manualForms.length > 0) setSlotChoice({ date, startMin, staffKey });
+    else if (canEvents) openNewEvent(date, startMin, staffKey);
+    else openManualSlot(date, startMin, staffKey);
+  };
+  // 予定の帯をつかんで動かす（マウスだけ。1 日の中に収まる、時間の決まった予定）
+  const onBusyPointerDown: BusyPointerDownHandler = (e, info) => {
+    if (e.pointerType !== 'mouse' || e.button !== 0 || !isDraggableBusyEvent(info) || savingRef.current) return;
+    const s = timeToMinutes(info.startTime);
+    const en = timeToMinutes(info.endTime);
+    if (s === null || en === null) return;
+    const id = `${BUSY_DRAG_PREFIX}${info.id}`;
+    const durationMinutes = en - s;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const grabOffsetMin = ((e.clientY - rect.top) / HOUR_HEIGHT) * 60;
+    const snapMinutes = dragSnapMinutes(null);
+    let active = false;
+    let target: DragTarget | null = null;
+    const locate = (x: number, y: number): DragTarget | null => {
+      for (const el of document.elementsFromPoint(x, y)) {
+        if (!(el instanceof HTMLElement) || !el.dataset.date || el.dataset.calCol === undefined) continue;
+        const colRect = el.getBoundingClientRect();
+        const pointerMin = Number(el.dataset.gridStart || 0) + ((y - colRect.top) / HOUR_HEIGHT) * 60;
+        const startMin = Math.max(0, Math.min(1440 - durationMinutes, moveTarget({ pointerMin, grabOffsetMin, snapMinutes })));
+        return { id, date: el.dataset.date, startMin, durationMinutes, staffKey: el.dataset.staffKey };
+      }
+      return null;
+    };
+    const cleanup = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', cleanup);
+      window.removeEventListener('keydown', onKey);
+      document.body.style.userSelect = '';
+      document.body.style.cursor = '';
+      setDrag(null);
+      setDraggingId(null);
+    };
+    const onMove = (me: PointerEvent) => {
+      if (!active) {
+        if (Math.hypot(me.clientX - startX, me.clientY - startY) < DRAG_THRESHOLD_PX) return;
+        active = true;
+        document.body.style.userSelect = 'none';
+        document.body.style.cursor = 'grabbing';
+        setDraggingId(id);
+      }
+      target = locate(me.clientX, me.clientY);
+      setDrag(target);
+    };
+    const onUp = () => {
+      const dropped = active ? target : null;
+      if (active) {
+        suppressClickRef.current = true;
+        window.setTimeout(() => {
+          suppressClickRef.current = false;
+        }, 80);
+      }
+      cleanup();
+      if (!dropped || (dropped.date === info.startDate && dropped.startMin === s)) return;
+      setConfirmBusyMove({ info, date: dropped.date, startMin: dropped.startMin });
+    };
+    const onKey = (ke: KeyboardEvent) => {
+      if (ke.key === 'Escape') {
+        active = false;
+        target = null;
+        cleanup();
+      }
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', cleanup);
+    window.addEventListener('keydown', onKey);
+  };
+  const saveBusyMove = async () => {
+    const move = confirmBusyMove;
+    if (!move || savingRef.current) return;
+    const input = movedEventInput(move.info, move.date, move.startMin);
+    setConfirmBusyMove(null);
+    if (!input) return;
+    savingRef.current = true;
+    setSaving({ id: `${BUSY_DRAG_PREFIX}${move.info.id}`, date: move.date, startMin: move.startMin, staff: null });
+    try {
+      const res = await fetchWithAuth(`/api/stores/${storeId}/calendar-events/${encodeURIComponent(move.info.id)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...input, ref: move.info.ref }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok) {
+        toast({ title: '予定を動かせませんでした', description: json?.error || `エラーコード: ${res.status}`, variant: 'destructive' });
+      } else {
+        toast({ title: '予定を動かしました', description: `${busyEventLabel(move.info)}: ${describeSlot(move.date, timeToMinutes(input.start_time) ?? move.startMin, (timeToMinutes(move.info.endTime) ?? 0) - (timeToMinutes(move.info.startTime) ?? 0))}` });
+      }
+      setReloadCount((n) => n + 1);
+    } catch {
+      toast({ title: '予定を動かせませんでした', description: '通信に失敗しました。もう一度お試しください', variant: 'destructive' });
+    } finally {
+      savingRef.current = false;
+      setSaving(null);
+    }
+  };
+  const busyMoveInfo = confirmBusyMove
+    ? (() => {
+        const input = movedEventInput(confirmBusyMove.info, confirmBusyMove.date, confirmBusyMove.startMin);
+        const s = timeToMinutes(confirmBusyMove.info.startTime) ?? 0;
+        const duration = (timeToMinutes(confirmBusyMove.info.endTime) ?? s) - s;
+        return {
+          from: describeSlot(confirmBusyMove.info.startDate, s, duration),
+          to: describeSlot(confirmBusyMove.date, confirmBusyMove.startMin, duration),
+          conflicts: input ? countOverlappingEvents(baseEvents, { excludeId: '', date: confirmBusyMove.date, startMin: confirmBusyMove.startMin, endMin: confirmBusyMove.startMin + duration }) : 0,
+        };
+      })()
+    : null;
 
   const moveInfo = confirmMove
     ? (() => {
@@ -459,7 +617,9 @@ export default function ReservationCalendar({ storeId, onSelectReservation, onRe
         busyByKey: staffBusyByKey,
       }
     : undefined;
-  const shared = { events, busy, onOpenEvent: openEvent, onEventPointerDown, drag, draggingId, savingId: saving?.id ?? null };
+  const shared = { events, busy, onOpenEvent: openEvent, onEventPointerDown, onOpenBusy: openBusyEvent, onBusyPointerDown, drag, draggingId, savingId: saving?.id ?? null };
+  const canSlot = canManual || canEvents;
+  const slotHint = canManual && canEvents ? '空いている所を押すと、その日時に予約や予定を入れられます。' : canEvents ? '空いている所を押すと、その日時に予定（休み・私用など）を入れられます。' : '空いている所を押すと、その日時で手動予約フォームを開けます。';
 
   return (
     <div className={cn('space-y-3', className)} data-slot="reservation-calendar">
@@ -495,6 +655,12 @@ export default function ReservationCalendar({ storeId, onSelectReservation, onRe
             </button>
           ))}
         </div>
+        {canEvents && (
+          <Button type="button" variant="outline" size="sm" onClick={() => openNewEvent(view === 'month' && anchor.slice(0, 7) === today.slice(0, 7) ? today : anchor, view === 'month' ? null : 10 * 60)} data-slot="reservation-calendar-add-event">
+            <CalendarPlus className="mr-1 h-4 w-4" aria-hidden="true" />
+            予定を入れる
+          </Button>
+        )}
       </div>
 
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
@@ -526,9 +692,9 @@ export default function ReservationCalendar({ storeId, onSelectReservation, onRe
         )}
       </div>
       <p className="hidden text-xs text-muted-foreground lg:block" data-slot="reservation-calendar-hint">
-        予約の帯はドラッグで別の日時に動かせます。{staffMode ? '別のスタッフの列に落とすと、担当も変わります。' : ''}{canManual && view !== 'month' ? '空いている所を押すと、その日時で手動予約フォームを開けます。' : ''}
+        予約の帯はドラッグで別の日時に動かせます。{staffMode ? '別のスタッフの列に落とすと、担当も変わります。' : ''}{canEvents ? '灰色の予定も、押して変更・ドラッグで移動できます。' : ''}{canSlot && view !== 'month' ? slotHint : ''}
       </p>
-      {canManual && view !== 'month' && <p className="text-xs text-muted-foreground lg:hidden">空いている所を押すと、その日時で手動予約フォームを開けます。</p>}
+      {canSlot && view !== 'month' && <p className="text-xs text-muted-foreground lg:hidden">{slotHint}</p>}
 
       {data?.google === 'error' && (
         <p className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900" role="status">
@@ -555,7 +721,7 @@ export default function ReservationCalendar({ storeId, onSelectReservation, onRe
             today={today}
             nowMinutes={nowMinutes}
             onOpenDay={view === 'week' ? openDay : undefined}
-            onSlotClick={canManual ? openManualSlot : undefined}
+            onSlotClick={canSlot ? onSlotClick : undefined}
             staff={gridStaff}
             {...shared}
           />
@@ -605,6 +771,78 @@ export default function ReservationCalendar({ storeId, onSelectReservation, onRe
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      {/* 予定（予約以外の予定）をドラッグで動かしたときの確認 */}
+      <AlertDialog open={!!confirmBusyMove} onOpenChange={(open) => !open && setConfirmBusyMove(null)}>
+        <AlertDialogContent data-slot="reservation-calendar-busy-move-confirm">
+          <AlertDialogHeader>
+            <AlertDialogTitle>予定の日時を変更しますか？</AlertDialogTitle>
+            <AlertDialogDescription asChild>
+              <div className="space-y-3 text-sm text-muted-foreground">
+                {confirmBusyMove && busyMoveInfo && (
+                  <>
+                    <p className="font-medium text-foreground">{busyEventLabel(confirmBusyMove.info)}</p>
+                    <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 rounded-md border bg-muted/40 p-3">
+                      <dt>変更前</dt>
+                      <dd className="tabular-nums">{busyMoveInfo.from}</dd>
+                      <dt className="font-medium text-foreground">変更後</dt>
+                      <dd className="font-medium tabular-nums text-foreground">{busyMoveInfo.to}</dd>
+                    </dl>
+                    {busyMoveInfo.conflicts > 0 && <p className="rounded-md border border-amber-200 bg-amber-50 p-2 text-amber-900">この時間には、予約が {busyMoveInfo.conflicts} 件あります（予約はそのまま残ります）。</p>}
+                    {confirmBusyMove.info.recurring && <p className="rounded-md border border-amber-200 bg-amber-50 p-2 text-amber-900">くり返しの予定です。変わるのは、この日のぶんだけです。</p>}
+                    <p>Google カレンダーの予定が変わり、予約フォームで ✕ になる時間も変わります。</p>
+                  </>
+                )}
+              </div>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>やめる</AlertDialogCancel>
+            <AlertDialogAction onClick={() => void saveBusyMove()}>変更する</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* 空いている所を押したとき: 予約を入れるか、予定を入れるか */}
+      <Dialog open={!!slotChoice} onOpenChange={(open) => !open && setSlotChoice(null)}>
+        <DialogContent className="max-w-sm" data-slot="reservation-calendar-slot-choice">
+          <DialogHeader>
+            <DialogTitle>
+              {slotChoice ? `${shortDate(slotChoice.date)}(${WEEKDAY_LABELS[weekdayOf(slotChoice.date)]}) ${minutesToTime(slotChoice.startMin)}` : ''}
+            </DialogTitle>
+            <DialogDescription>この日時に入れるものを選んでください。</DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-2">
+            <button
+              type="button"
+              className="rounded-lg border p-3 text-left hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              onClick={() => {
+                const c = slotChoice;
+                setSlotChoice(null);
+                if (c) openManualSlot(c.date, c.startMin, c.staffKey);
+              }}
+            >
+              <span className="block text-sm font-medium">予約を入れる</span>
+              <span className="block text-xs text-muted-foreground">電話や店頭で受けた予約を、手動予約フォームから登録します</span>
+            </button>
+            <button
+              type="button"
+              className="rounded-lg border p-3 text-left hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              onClick={() => {
+                const c = slotChoice;
+                setSlotChoice(null);
+                if (c) openNewEvent(c.date, c.startMin, c.staffKey);
+              }}
+              data-slot="reservation-calendar-slot-choice-event"
+            >
+              <span className="block text-sm font-medium">予定を入れる</span>
+              <span className="block text-xs text-muted-foreground">休み・私用・外出など。この時間は予約フォームで ✕ になります</span>
+            </button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <CalendarEventDialog storeId={storeId} draft={eventDraft} targets={eventTargets} onClose={() => setEventDraft(null)} onSaved={() => setReloadCount((n) => n + 1)} />
 
       {/* 空いている所から手動予約 */}
       <Dialog open={!!manualSlot} onOpenChange={(open) => !open && setManualSlot(null)}>
@@ -684,6 +922,9 @@ interface SharedViewProps {
   busy: BusyBlock[];
   onOpenEvent: (ev: CalendarEvent) => void;
   onEventPointerDown: PointerDownHandler;
+  /** 予定（予約以外の予定）を押したとき・つかんだとき */
+  onOpenBusy: (info: BusyEventInfo) => void;
+  onBusyPointerDown: BusyPointerDownHandler;
   drag: DragTarget | null;
   draggingId: string | null;
   savingId: string | null;
@@ -698,7 +939,7 @@ function eventStateClass(ev: CalendarEvent, draggingId: string | null, savingId:
 // 月表示
 // ---------------------------------------------------------------------------
 
-function MonthView({ anchor, today, events, busy, onOpenEvent, onOpenDay, onEventPointerDown, drag, draggingId, savingId }: SharedViewProps & { anchor: string; today: string; onOpenDay: (date: string) => void }) {
+function MonthView({ anchor, today, events, busy, onOpenEvent, onOpenDay, onEventPointerDown, drag, draggingId, savingId }: Omit<SharedViewProps, 'onOpenBusy' | 'onBusyPointerDown'> & { anchor: string; today: string; onOpenDay: (date: string) => void }) {
   const { year, month } = parseYmd(anchor);
   const weeks = useMemo(() => buildMonthGrid(year, month), [year, month]);
   const busyDates = useMemo(() => new Set(busy.map((b) => b.date)), [busy]);
@@ -795,6 +1036,8 @@ function TimeGridView({
   onOpenDay,
   onSlotClick,
   onEventPointerDown,
+  onOpenBusy,
+  onBusyPointerDown,
   drag,
   draggingId,
   savingId,
@@ -824,7 +1067,11 @@ function TimeGridView({
     const mine = (ev: CalendarEvent) => !staff || staff.keyOf(ev) === col.staffKey;
     // 店舗のカレンダーの予定は全員に関わるので、どのスタッフの列にも出す
     const colBusy = [...busy.filter((b) => b.date === col.date), ...(staff && col.staffKey ? (staff.busyByKey[col.staffKey] || []).filter((b) => b.date === col.date) : [])];
-    return { col, allDay: day.allDay.filter(mine), positioned: layoutDayEvents(day.timed.filter(mine)), busyAllDay: colBusy.some((b) => b.allDay), busyTimed: colBusy.filter((b) => !b.allDay) };
+    const allDayBusy = colBusy.filter((b) => b.allDay);
+    // 終日の予定: 中身のある予定は 1 件ずつ、中身の無い予定はまとめて「予定あり」
+    const seen = new Set<string>();
+    const busyAllDayEvents = allDayBusy.flatMap((b) => (b.event && !seen.has(b.event.id) ? [(seen.add(b.event.id), b.event)] : []));
+    return { col, allDay: day.allDay.filter(mine), positioned: layoutDayEvents(day.timed.filter(mine)), busyAllDay: allDayBusy.length > 0, busyAllDayPlain: allDayBusy.some((b) => !b.event), busyAllDayEvents, busyTimed: colBusy.filter((b) => !b.allDay) };
   });
   const hasAllDayRow = perCol.some((d) => d.allDay.length > 0 || d.busyAllDay);
   const columns = { gridTemplateColumns: `3rem repeat(${cols.length}, minmax(0, 1fr))` };
@@ -882,7 +1129,19 @@ function TimeGridView({
             <div className="px-1 py-1 text-right text-[10px] leading-4 text-muted-foreground">終日</div>
             {perCol.map((d) => (
               <div key={d.col.id} className="min-w-0 space-y-0.5 border-l p-1">
-                {d.busyAllDay && <div className="truncate rounded bg-slate-300 px-1 py-0.5 text-[11px] leading-4 text-slate-700">予定あり</div>}
+                {d.busyAllDayPlain && <div className="truncate rounded bg-slate-300 px-1 py-0.5 text-[11px] leading-4 text-slate-700">予定あり</div>}
+                {d.busyAllDayEvents.map((info) => (
+                  <button
+                    key={info.id}
+                    type="button"
+                    onClick={() => onOpenBusy(info)}
+                    title={busyEventLabel(info)}
+                    className={cn('block w-full truncate rounded px-1 py-0.5 text-left text-[11px] leading-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring', busyColor(info))}
+                    data-slot="reservation-calendar-busy-event"
+                  >
+                    {busyEventLabel(info)}
+                  </button>
+                ))}
                 {d.allDay.map((ev) => (
                   <button
                     key={ev.id}
@@ -923,16 +1182,37 @@ function TimeGridView({
                 <div key={h} className="pointer-events-none absolute inset-x-0 border-t border-border/60" style={{ top: i * HOUR_HEIGHT }} aria-hidden="true" />
               ))}
               {/* 予約以外の予定（灰色） */}
-              {d.busyTimed.map((b, i) => (
-                <div
-                  key={`${b.startMin}-${b.endMin}-${i}`}
-                  className="absolute inset-x-0 overflow-hidden bg-slate-200/80 px-1 text-[10px] leading-4 text-slate-600"
-                  style={{ top: top(b.startMin), height: Math.max(2, top(b.endMin) - top(b.startMin)) }}
-                  title={`予定あり ${minutesToTime(b.startMin)}〜${minutesToTime(b.endMin)}`}
-                >
-                  予定あり
-                </div>
-              ))}
+              {d.busyTimed.map((b, i) =>
+                b.event ? (
+                  <button
+                    key={`${b.event.id}-${b.startMin}-${i}`}
+                    type="button"
+                    onClick={() => onOpenBusy(b.event!)}
+                    onPointerDown={(e) => onBusyPointerDown(e, b.event!)}
+                    title={`${busyEventLabel(b.event)} ${minutesToTime(b.startMin)}〜${minutesToTime(b.endMin)}`}
+                    className={cn(
+                      'absolute inset-x-0 flex flex-col items-stretch justify-start overflow-hidden px-1 text-left text-[10px] leading-4 focus-visible:z-30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                      busyColor(b.event),
+                      isDraggableBusyEvent(b.event) && 'lg:cursor-grab',
+                      draggingId === `${BUSY_DRAG_PREFIX}${b.event.id}` && 'opacity-40',
+                      savingId === `${BUSY_DRAG_PREFIX}${b.event.id}` && 'animate-pulse opacity-70'
+                    )}
+                    style={{ top: top(b.startMin), height: Math.max(16, top(b.endMin) - top(b.startMin)) }}
+                    data-slot="reservation-calendar-busy-event"
+                  >
+                    <span className="block truncate font-medium">{busyEventLabel(b.event)}</span>
+                  </button>
+                ) : (
+                  <div
+                    key={`${b.startMin}-${b.endMin}-${i}`}
+                    className="absolute inset-x-0 overflow-hidden bg-slate-200/80 px-1 text-[10px] leading-4 text-slate-600"
+                    style={{ top: top(b.startMin), height: Math.max(2, top(b.endMin) - top(b.startMin)) }}
+                    title={`予定あり ${minutesToTime(b.startMin)}〜${minutesToTime(b.endMin)}`}
+                  >
+                    予定あり
+                  </div>
+                )
+              )}
               {d.busyAllDay && <div className="pointer-events-none absolute inset-0 bg-slate-200/50" aria-hidden="true" />}
               {/* いまの線 */}
               {d.col.date === today && nowMinutes >= gridStart && nowMinutes <= gridEnd && (
