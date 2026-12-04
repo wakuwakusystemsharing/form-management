@@ -14,9 +14,9 @@ import { fetchWithAuth } from '@/lib/client-auth';
 import { hearingPendingLabel, hearingStatusLabel } from '@/lib/hearing-sheet';
 import type { HearingSheet, HearingStatus } from '@/types/hearing';
 
-type Row = Omit<HearingSheet, 'data' | 'change' | 'survey' | 'internal_note'>;
+type Row = Omit<HearingSheet, 'data' | 'change' | 'survey' | 'lottery' | 'internal_note'>;
 
-const KIND_BADGE: Record<HearingSheet['kind'], string> = { reservation: '予約', survey: 'アンケート', change: '変更' };
+const KIND_BADGE: Record<HearingSheet['kind'], string> = { reservation: '予約', survey: 'アンケート', lottery: '抽選', change: '変更' };
 
 const FILTERS: Array<{ id: HearingStatus | 'all'; label: string }> = [
   { id: 'all', label: 'すべて' },
@@ -68,6 +68,9 @@ export default function HearingListPage() {
           <h1 className="text-sm font-semibold">ヒアリングシート</h1>
           <Button size="sm" variant="outline" className="ml-auto" onClick={() => router.push(`/tenant/${tenantSlug}/admin/hearing/new-change`)} data-slot="hearing-new-change">
             <Plus className="mr-1 h-4 w-4" />変更の依頼
+          </Button>
+          <Button size="sm" variant="outline" onClick={() => router.push(`/tenant/${tenantSlug}/admin/hearing/new-lottery`)} data-slot="hearing-new-lottery">
+            <Plus className="mr-1 h-4 w-4" />抽選
           </Button>
           <Button size="sm" variant="outline" onClick={() => router.push(`/tenant/${tenantSlug}/admin/hearing/new-survey`)} data-slot="hearing-new-survey">
             <Plus className="mr-1 h-4 w-4" />アンケート
