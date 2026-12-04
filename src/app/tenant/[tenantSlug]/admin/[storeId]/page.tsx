@@ -71,6 +71,7 @@ import Link from 'next/link';
 import { getReservationFormName } from '@/lib/form-display-name';
 import { fetchWithAuth } from '@/lib/client-auth';
 import ManualFormSettingsDialog from '@/components/ManualFormSettingsDialog';
+import HearingImportDialog from '@/components/hearing/HearingImportDialog';
 function InfoTooltip({ text }: { text: string }) {
   return (
     <span className="relative group inline-flex items-center">
@@ -672,6 +673,7 @@ export default function StoreDetailPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [showCreateForm, setShowCreateForm] = useState(false);
+  const [showHearingImport, setShowHearingImport] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [editingForm, setEditingForm] = useState<EditableForm | null>(null);
   const [lotteryForms, setLotteryForms] = useState<LotteryFormWithStats[]>([]);
@@ -1864,7 +1866,12 @@ export default function StoreDetailPage() {
           {showCreateForm && (
                   <Card className="border-primary/50">
                     <CardHeader>
-                      <CardTitle className="text-lg">新しいフォームを作成</CardTitle>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <CardTitle className="text-lg">新しいフォームを作成</CardTitle>
+                        <Button type="button" variant="outline" size="sm" onClick={() => setShowHearingImport(true)} data-slot="hearing-import-button">
+                          未反映の新規フォーム一覧
+                        </Button>
+                      </div>
                     </CardHeader>
                     <CardContent className="space-y-4">
                       <div className="space-y-2">
@@ -3071,6 +3078,21 @@ export default function StoreDetailPage() {
         formId={manualSettingsTarget?.id ?? null}
         formName={manualSettingsTarget?.name}
         onSaved={(saved) => setForms((prev) => prev.map((f) => (f.id === saved.id ? saved : f)))}
+      />
+
+      {/* ヒアリングシートから予約フォームを作る */}
+      <HearingImportDialog
+        open={showHearingImport}
+        onOpenChange={setShowHearingImport}
+        storeId={storeId}
+        storeName={store?.name || ''}
+        tenantSlug={tenantSlug}
+        onImported={(created) => {
+          setForms((prev) => [...prev.filter((f) => f.id !== created.id), created]);
+          setShowCreateForm(false);
+          // LIFF ID などを続けて設定できるよう、編集画面を開く
+          handleEditForm(created as EditableForm);
+        }}
       />
 
       {/* フォーム編集モーダル */}

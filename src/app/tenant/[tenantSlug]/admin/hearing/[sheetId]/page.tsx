@@ -1,0 +1,148 @@
+'use client';
+
+/**
+ * ヒアリングシート 1 枚（入力の画面）。sheetId = "new" は新しいシート。
+ * 画面共有で映ってよい画面: 出すのは、このシートの内容だけ（上の帯にも、店舗の一覧・メールアドレスなどを出さない）
+ */
+import { useCallback, useEffect, useState } from 'react';
+import { useParams, useRouter } from 'next/navigation';
+import { ArrowLeft, ClipboardList, Trash2 } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { useToast } from '@/components/ui/use-toast';
+import { fetchWithAuth } from '@/lib/client-auth';
+import HearingSheetEditor, { type HearingEditorValue } from '@/components/hearing/HearingSheetEditor';
+import { defaultReservationHearing, HEARING_STATUS_LABELS } from '@/lib/hearing-sheet';
+import type { HearingStatus } from '@/types/hearing';
+
+/** 今日（端末の日付）を YYYY-MM-DD で */
+function today(): string {
+  const d = new Date();
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+export default function HearingSheetPage() {
+  const router = useRouter();
+  const params = useParams();
+  const { toast } = useToast();
+  const tenantSlug = params.tenantSlug as string;
+  const sheetId = params.sheetId as string;
+  const isNew = sheetId === 'new';
+  const listUrl = `/tenant/${tenantSlug}/admin/hearing`;
+
+  const [value, setValue] = useState<HearingEditorValue | null>(isNew ? { store_name: '', meeting_date: today(), staff_name: '', data: defaultReservationHearing(), pending: [] } : null);
+  const [status, setStatus] = useState<HearingStatus>('draft');
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  useEffect(() => {
+    if (isNew) return;
+    let alive = true;
+    (async () => {
+      try {
+        const res = await fetchWithAuth(`/api/hearing-sheets/${sheetId}`, { credentials: 'include' });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(json.error || 'ヒアリングシートの取得に失敗しました');
+        if (!alive) return;
+        const s = json.sheet;
+        setValue({ store_name: s.store_name, meeting_date: s.meeting_date || '', staff_name: s.staff_name, data: s.data, pending: s.pending });
+        setStatus(s.status);
+      } catch (e) {
+        if (alive) setError(e instanceof Error ? e.message : 'ヒアリングシートの取得に失敗しました');
+      }
+    })();
+    return () => { alive = false; };
+  }, [isNew, sheetId]);
+
+  // 入力の途中でページを閉じようとしたら、確かめる
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
+
+  const save = useCallback(async (next: HearingStatus) => {
+    if (!value || saving) return;
+    setSaving(true);
+    try {
+      const res = await fetchWithAuth(isNew ? '/api/hearing-sheets' : `/api/hearing-sheets/${sheetId}`, {
+        method: isNew ? 'POST' : 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ tenant: tenantSlug, status: next, ...value }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || 'ヒアリングシートを保存できませんでした');
+      setDirty(false);
+      setStatus(json.sheet.status);
+      toast({ title: next === 'ready' ? '保存して、構築に渡しました' : '途中まで保存しました', description: next === 'ready' ? '「未反映」の一覧に入りました。' : undefined });
+      if (next === 'ready') router.push(listUrl);
+      else if (isNew) router.replace(`${listUrl}/${json.sheet.id}`);
+    } catch (e) {
+      toast({ title: 'エラー', description: e instanceof Error ? e.message : 'ヒアリングシートを保存できませんでした', variant: 'destructive' });
+    } finally {
+      setSaving(false);
+    }
+  }, [value, saving, isNew, sheetId, tenantSlug, toast, router, listUrl]);
+
+  const remove = async () => {
+    try {
+      const res = await fetchWithAuth(`/api/hearing-sheets/${sheetId}`, { method: 'DELETE', credentials: 'include' });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'ヒアリングシートを削除できませんでした');
+      setDirty(false);
+      router.push(listUrl);
+    } catch (e) {
+      toast({ title: 'エラー', description: e instanceof Error ? e.message : 'ヒアリングシートを削除できませんでした', variant: 'destructive' });
+    }
+  };
+
+  const readOnly = status === 'imported';
+
+  return (
+    <div className="store-admin-bg min-h-screen bg-background">
+      <header className="sticky top-0 z-10 border-b bg-background/95 backdrop-blur">
+        <div className="flex h-14 w-full items-center gap-2 px-4 sm:px-6 lg:px-8">
+          <Button variant="ghost" size="sm" className="h-8 px-2" onClick={() => {
+            if (dirty && !window.confirm('保存していない内容があります。一覧に戻りますか？')) return;
+            setDirty(false);
+            router.push(listUrl);
+          }}>
+            <ArrowLeft className="h-4 w-4" />
+            <span className="ml-1 hidden sm:inline">一覧</span>
+          </Button>
+          <ClipboardList className="h-4 w-4 text-muted-foreground" />
+          <h1 className="text-sm font-semibold">ヒアリングシート（予約フォーム）</h1>
+          {!isNew && <span className="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">{HEARING_STATUS_LABELS[status]}</span>}
+          {!isNew && !readOnly && (
+            confirmDelete ? (
+              <span className="ml-auto flex items-center gap-2 text-xs">
+                このシートを削除しますか？
+                <Button size="sm" variant="destructive" onClick={remove} data-slot="hearing-delete-yes">削除する</Button>
+                <Button size="sm" variant="outline" onClick={() => setConfirmDelete(false)}>やめる</Button>
+              </span>
+            ) : (
+              <Button variant="ghost" size="sm" className="ml-auto h-8 text-muted-foreground" onClick={() => setConfirmDelete(true)} aria-label="このシートを削除">
+                <Trash2 className="h-4 w-4" />
+              </Button>
+            )
+          )}
+        </div>
+      </header>
+      <main className="w-full px-4 py-5 sm:px-6 lg:px-8">
+        {error ? (
+          <p className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</p>
+        ) : !value ? (
+          <p className="py-10 text-center text-sm text-muted-foreground">読み込み中…</p>
+        ) : (
+          <>
+            {readOnly && <p className="mb-4 rounded-md border bg-card p-3 text-sm text-muted-foreground">このシートは反映済みです（内容は変えられません）。</p>}
+            <HearingSheetEditor value={value} onChange={(v) => { setValue(v); setDirty(true); }} onSave={save} saving={saving} readOnly={readOnly} />
+          </>
+        )}
+      </main>
+    </div>
+  );
+}

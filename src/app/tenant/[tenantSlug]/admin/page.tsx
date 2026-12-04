@@ -13,7 +13,7 @@ import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { useToast } from '@/components/ui/use-toast';
 import Image from 'next/image';
-import { Search, Plus, LogOut, Store as StoreIcon, ExternalLink, Lock, Settings, Calendar, HelpCircle, BookOpen } from 'lucide-react';
+import { Search, Plus, LogOut, Store as StoreIcon, ExternalLink, Lock, Settings, Calendar, HelpCircle, BookOpen, ClipboardList } from 'lucide-react';
 import { fetchWithAuth } from '@/lib/client-auth';
 
 // ロールチェック用ヘルパー
@@ -719,6 +719,17 @@ export default function TenantAdminPage() {
             >
               <BookOpen className="h-3.5 w-3.5" />
               <span className="ml-1 hidden md:inline">機能ガイド</span>
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => router.push(`/tenant/${tenantSlug}/admin/hearing`)}
+              className="text-muted-foreground hover:text-foreground text-xs h-8"
+              title="ヒアリングシート（ミーティングで聞いた内容を入力する）"
+              data-slot="hearing-entry"
+            >
+              <ClipboardList className="h-3.5 w-3.5" />
+              <span className="ml-1 hidden md:inline">ヒアリングシート</span>
             </Button>
             <Button
               variant="ghost"

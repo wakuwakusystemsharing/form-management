@@ -677,6 +677,19 @@ EMAIL_FROM_ADDRESS=                     # 例: 予約通知 <noreply@send.your-d
 - **まだ無いもの**: 「ほかの機能も紹介する」（まだ表示していない機能も店舗に見せるチェック）・リッチメニューや配信などの画像
 - Vitest `feature-guide.test.ts`: **画像を付けたカードが実在し、画像のファイルが置いてあること・使っていない画像が残っていないこと**、**店舗管理者ページのタブ（`STORE_ADMIN_TAB_IDS`）と項目（`STORE_ADMIN_OPTION_KEYS`）のすべてに、対応するカードがあること**（タブ・項目を足すと、カードを足すまでテストが落ちる）、すべてのカードに「くわしく」があること、逆引き・早見表が指すカードが実在すること、金額が載っていないこと、読み手ごとの出し分け。`feature-guide-view.test.ts`（jsdom で画面を描き、開閉・読み手の切り替え・検索・逆引き・早見表からの移動・印刷・店舗ごとの絞り込みを確かめる。testing-library は入れていないので `react-dom/client` + `act` で描く）。`feature-guide-phase3.test.ts`（**クローザー向け・店舗管理者向けの `GuideViewData` に、見せない欄の文が入っていないこと**、店舗ごとの絞り込み、合言葉、リンクの API がマスター管理者だけ・店舗の API が 401 / 403 になること）
 
+**ヒアリングシート（ミーティングで聞いた内容を入力 → あとでフォームとして取り込む。第 1 弾 = 土台 + 予約フォームの新規作成 まで実装済み）:**
+- 目的: ミーティング担当者が店舗から聞いた内容を、スプレッドシートではなくこのシステムに入力し、構築する人がそのまま予約フォームとして取り込む（二度手間・書き方のばらつき・聞きもれを減らす）。**保存してもすぐには反映しない**（「未反映」の一覧に入り、構築する人が店舗ページで選んで取り込む）
+- **入力の画面は、店舗の担当者に画面共有で見せてよい作りにする**: `/tenant/{slug}/admin/hearing/{sheetId}`（`new` = 新しいシート。`src/components/hearing/HearingSheetEditor.tsx`）には、そのシートの内容だけを出す。**ほかの店舗の名前・LIFF ID・構築する人のメモ（`internal_note`）を出さない**（メモは API が `?internal=1` のときだけ返す。入力の画面は付けずに呼ぶ）。店舗は選ばせず、店舗名を文字で入れる（店舗の一覧を出さないため・まだ登録していない店舗でも入力できるように）。一覧 `/tenant/{slug}/admin/hearing`（テナント側のトップの右上「ヒアリングシート」）には、ほかの店舗の名前が出るので、その旨を画面に書いている
+- 入力の形 `ReservationHearingData`（`src/types/hearing.ts`）= 「最低限」（フォーム名・LINE / Web・メニュー（名前・料金・所要時間・オプション）・日時の選び方・時間の刻み・営業時間）+ 各欄の「詳細」ボタンで開く項目（カテゴリー分け・複数選択・祝日・受付の期間・同時に受ける件数・性別 / ご来店回数 / クーポン・スタッフの指名・キャンセルの期限と案内・注意書き・色）+ 「そのほかの要望」。**その場で決まらない欄は「あとで確認」**（`pending`。キーは `RESERVATION_PENDING_ITEMS`）を付けると、足りなくても渡せる
+- **入力の画面は横幅いっぱいの 3 列**（パソコンの幅 = lg 以上。狭い幅では入力の列だけ）: 左 = 進み具合（`data-slot="hearing-progress"`。`hearingSectionStatuses` = 入力済み / まだ / あとで確認 / 任意。押すとその欄へ移る）/ 真ん中 = 入力 / 右 = 「ヒアリングのポイント」（`hearing-guide`。**いまさわっている欄**の「聞くこと」「決めるときの注意点」= `HEARING_SECTION_GUIDES`。**店舗の担当者にも見えるので、社内向けの言い方・ほかの店舗の話は書かない**。欄・項目を足したらここも足す）
+- 状態 `draft`（入力中 =「途中で保存」。店舗名だけ必須）/ `ready`（未反映 =「保存して構築に渡す」。`validateHearingInput` = ミーティングの日 + `validateReservationHearing`）/ `imported`（反映済み。内容は変えられない。画面からは付けられず、取り込みの API だけが付ける）
+- **取り込み**: テナント側 店舗ページ → 予約フォーム → 「新規フォーム作成」→「未反映の新規フォーム一覧」（`HearingImportDialog.tsx`。その店舗の名前に合うシートを先に並べる = `matchesStoreName`。店舗名が違うシートを選ぶと注意を出す）→ 内容の確認（`summarizeReservationHearing`）と「作ったあとにやること」（`hearingImportTodos`）→「このフォームを作成」。**フォームを作るのは既存の API だけ**: `POST /api/stores/{storeId}/forms` → `GET /api/forms/{id}` → `buildReservationConfigFromHearing(data, config, idFor)` → `PUT /api/forms/{id}` → `POST /api/hearing-sheets/{id}/import`（記録だけ）。できたフォームの編集画面を開く（LIFF ID を入れて「更新」で完成）
+  - `buildReservationConfigFromHearing` は base の設定を残して上書きする（LIFF ID・通知先などはそのまま）。名前の無いメニュー・オプションの行は入れない。カテゴリーが 1 つで名前が無ければ「メニュー」。**スタッフの指名は名前だけを入れて OFF のまま**（スタッフごとの Google カレンダーを設定してから ON にする）。第三希望日時のときは `multiple_dates_settings.weekday_hours` にも営業時間を入れる
+- API（**運営だけ** = `src/lib/hearing-access.ts` の `authorizeHearing`。店舗管理者は 403・未ログインは 401。システム管理者は自分のテナント（`org_slug`）のシートだけ、マスター管理者はすべて。ほかのテナントのシートは 404）: `GET/POST /api/hearing-sheets`（一覧は内容を返さない）、`GET/PUT/DELETE /api/hearing-sheets/{id}`（`{ internal_note }` だけの PUT = メモの保存）、`POST /api/hearing-sheets/{id}/import`（`{ store_id, form_id }` = 反映済みにする。取り込み先の店舗は `authorizeUpperAdminStoreAccess` / `{ undo: true }` = 未反映に戻す。**画面はまだ無い**）
+- 純粋ロジック `src/lib/hearing-sheet.ts`、保存 `src/lib/hearing-repository.ts`（local は `data/hearing_sheets.json`）。マイグレーション `20261204000000_add_hearing_sheets.sql`（`hearing_sheets`。RLS ポリシー無し = service_role のみ。**staging / production へは Dashboard の SQL Editor で手動適用**。未適用でも既存の機能は動き、一覧が空・保存すると「マイグレーションがまだ適用されていません」と出る）
+- **まだ無いもの（順に足す）**: アンケート・抽選・寄せ書き・リッチメニューのシート / 既存のフォームの「変更の依頼」（選択式 + メモで残すだけ。自動では反映しない）/ ミーティング中のプレビュー。種類を足すときは `HearingKind`・`HEARING_KINDS`・種類ごとの入力の形と変換を足す（いまは `kind = 'reservation'` に決め打ちの所がある = `normalizeHearingInput` / `toSheet`）
+- Vitest: `hearing-sheet.test.ts` / `hearing-sheets-api.test.ts` / `hearing-editor-view.test.ts`（jsdom）
+
 **店舗セットアップヘルプ:**
 - `/tenant/{slug}/admin/help` - 店舗セットアップガイドページ
 - `src/lib/store-setup-status.ts` - `getStoreSetupStatus()` で店舗の設定完了状態を判定
@@ -1044,6 +1057,7 @@ export async function GET(req, { params }) {
 - `20261128000000_add_chat_notifications.sql` - 1 対 1 トークの通知と自動削除: chat_settings の notify_* 列、DB 関数 `chat_claim_notification` / `chat_purge_expired`
 - `20261129000000_add_chat_media.sql` - 1 対 1 トークの画像と定型文: chat_settings.reply_templates、公開しない Storage バケツ `chat-media`
 - `20261203000000_add_store_calendar_view.sql` - stores.calendar_view_calendars（カレンダーのタブに出すマイカレンダー）
+- `20261204000000_add_hearing_sheets.sql` - ヒアリングシート: hearing_sheets
 - `20261201000000_add_customer_address.sql` - customers.address（顧客の住所。アンケートの回答を顧客情報に入れる機能で使う）
 - `20261130000000_add_chat_events_usage.sql` - 1 対 1 トークの自動の記録と利用量: chat_usage_monthly、DB 関数 `chat_add_usage` / `chat_record_system_events`、`chat_record_inbound` の差し替え
 - `20261009000000_add_wall.sql` - 寄せ書きウォールの 5 テーブル・RLS・DB 関数 `wall_insert_post_checked` / `wall_add_report`
