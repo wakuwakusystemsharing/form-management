@@ -9,7 +9,12 @@
  */
 import type { FormConfig, MenuCategory, MenuItem, MenuOption } from '@/types/form';
 import type {
+  ChangeAction,
+  ChangeRequestData,
+  ChangeTargetKind,
   HearingCategory,
+  HearingCustomField,
+  HearingCustomFieldType,
   HearingDayHours,
   HearingKind,
   HearingMenu,
@@ -22,6 +27,7 @@ import type {
 
 export const HEARING_KINDS: Array<{ id: HearingKind; label: string; description: string }> = [
   { id: 'reservation', label: '予約フォーム', description: '新しい予約フォームの内容（メニュー・営業時間・日時の選び方など）' },
+  { id: 'change', label: '変更の依頼', description: 'いま使っているフォームなどの、変えたい所' },
 ];
 
 export const HEARING_STATUS_LABELS: Record<HearingStatus, string> = {
@@ -47,6 +53,9 @@ export const HEARING_LIMITS = {
   menus: 50,
   options: 20,
   staff: 30,
+  customFields: 20,
+  fieldOptions: 30,
+  changeItems: 30,
   name: 60,
   text: 1000,
   memo: 3000,
@@ -106,8 +115,7 @@ export function defaultReservationHearing(): ReservationHearingData {
     max_concurrent: 1,
     ask_gender: false,
     ask_visit_count: false,
-    ask_coupon: false,
-    coupon_name: '',
+    custom_fields: [],
     ask_phone: true,
     ask_email: false,
     ask_message: true,
@@ -136,6 +144,47 @@ function normalizeMenu(raw: unknown): HearingMenu {
     description: text(r.description, HEARING_LIMITS.text),
     options: (Array.isArray(r.options) ? r.options : []).slice(0, HEARING_LIMITS.options).map(normalizeOption),
   };
+}
+
+export const HEARING_FIELD_TYPES: Array<{ id: HearingCustomFieldType; label: string; choice?: boolean }> = [
+  { id: 'text', label: '1 行で書く' },
+  { id: 'textarea', label: '文章で書く' },
+  { id: 'radio', label: '1 つ選ぶ', choice: true },
+  { id: 'checkbox', label: 'いくつでも選ぶ', choice: true },
+  { id: 'select', label: 'プルダウンから選ぶ', choice: true },
+  { id: 'date', label: '日付' },
+  { id: 'birthday', label: '誕生日' },
+  { id: 'address', label: '住所' },
+];
+
+export const isChoiceFieldType = (type: HearingCustomFieldType) => HEARING_FIELD_TYPES.some((t) => t.id === type && t.choice);
+
+export function emptyHearingCustomField(): HearingCustomField {
+  return { label: '', type: 'text', required: false, options: [] };
+}
+
+function normalizeCustomField(raw: unknown): HearingCustomField {
+  const r = obj(raw);
+  const type = HEARING_FIELD_TYPES.some((t) => t.id === r.type) ? (r.type as HearingCustomFieldType) : 'text';
+  return {
+    label: str(r.label, HEARING_LIMITS.name),
+    type,
+    required: r.required === true,
+    options: isChoiceFieldType(type) ? (Array.isArray(r.options) ? r.options : []).slice(0, HEARING_LIMITS.fieldOptions).map((o) => str(o, HEARING_LIMITS.name)) : [],
+  };
+}
+
+/** 名前の入っている追加の質問だけ（選択肢も、空の行は除く） */
+export function filledCustomFields(data: ReservationHearingData): HearingCustomField[] {
+  return data.custom_fields.filter((f) => f.label).map((f) => ({ ...f, options: f.options.filter(Boolean) }));
+}
+
+/**
+ * 「第一〜第三希望を出す」のフォームでは使わない欄（画面に出さない・取り込みでも入れない）。
+ * 予約がその場で決まらないので、同時に受ける件数・スタッフごとの空き・LINE からのキャンセルの期限は関係しない
+ */
+export function hearingHiddenSections(data: Pick<ReservationHearingData, 'booking_mode'>): HearingSectionId[] {
+  return data.booking_mode === 'multiple_dates' ? ['rules', 'staff', 'cancel'] : [];
 }
 
 function normalizeCategory(raw: unknown): HearingCategory {
@@ -177,8 +226,7 @@ export function normalizeReservationHearing(raw: unknown): ReservationHearingDat
     max_concurrent: int(r.max_concurrent, d.max_concurrent, 1, 99),
     ask_gender: flag(r.ask_gender, d.ask_gender),
     ask_visit_count: flag(r.ask_visit_count, d.ask_visit_count),
-    ask_coupon: flag(r.ask_coupon, d.ask_coupon),
-    coupon_name: str(r.coupon_name, HEARING_LIMITS.name),
+    custom_fields: (Array.isArray(r.custom_fields) ? r.custom_fields : []).slice(0, HEARING_LIMITS.customFields).map(normalizeCustomField),
     ask_phone: flag(r.ask_phone, d.ask_phone),
     ask_email: flag(r.ask_email, d.ask_email),
     ask_message: flag(r.ask_message, d.ask_message),
@@ -219,14 +267,98 @@ export function validateReservationHearing(data: ReservationHearingData, pending
       if (h.close <= h.open) errors.push(`${d.label}曜日の営業時間を確認してください（終了は開始より後の時刻にしてください）`);
     }
   }
-  if (data.staff_enabled && data.staff_names.filter(Boolean).length === 0 && !later('staff')) errors.push('指名できるスタッフの名前を 1 人以上入れてください');
-  if (data.ask_coupon && !data.coupon_name && !later('customer_items')) errors.push('クーポンの名前を入れてください');
+  const hidden = hearingHiddenSections(data);
+  if (!hidden.includes('staff') && data.staff_enabled && data.staff_names.filter(Boolean).length === 0 && !later('staff')) errors.push('指名できるスタッフの名前を 1 人以上入れてください');
+  if (!later('customer_items')) {
+    for (const f of filledCustomFields(data)) {
+      if (isChoiceFieldType(f.type) && f.options.length === 0) errors.push(`追加の質問「${f.label}」の選択肢を 1 つ以上入れてください`);
+    }
+  }
   return errors;
 }
 
 // ---------------------------------------------------------------------------
 // シート全体（店舗名・ミーティングの日など）
 // ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// 変更の依頼（いま使っているフォームなどの、変えたい所。自動では反映しない = 構築する人が読んで手で直す）
+// ---------------------------------------------------------------------------
+
+export const CHANGE_TARGETS: Array<{ id: ChangeTargetKind; label: string; areas: string[] }> = [
+  { id: 'reservation', label: '予約フォーム', areas: ['メニュー・料金・所要時間', 'オプション', '営業時間・定休日', '受付のルール（期間・件数）', 'お客様に聞く項目', 'スタッフ', 'キャンセルの決まり', '見た目・注意書き', '確認メッセージ・リマインダー'] },
+  { id: 'survey', label: 'アンケートフォーム', areas: ['質問', '選択肢', '質問の順番', '見た目・説明文', '送信後のメッセージ'] },
+  { id: 'lottery', label: '抽選フォーム', areas: ['賞品', '当選の確率', '在庫', '参加できる回数', '受付の期間', '演出・見た目', 'メッセージ'] },
+  { id: 'wall', label: '寄せ書き', areas: ['見出し・説明', '見た目', '公開の方法', '投稿のルール', 'お題'] },
+  { id: 'richmenu', label: 'リッチメニュー', areas: ['画像', 'ボタンの数・配置', 'ボタンを押したときの動き', '出す相手'] },
+  { id: 'line', label: 'LINE のメッセージ・配信', areas: ['自動で返すメッセージ', 'リマインダー', 'フォローメッセージ', '配信'] },
+  { id: 'other', label: 'そのほか', areas: [] },
+];
+
+export const CHANGE_ACTIONS: Array<{ id: ChangeAction; label: string }> = [
+  { id: 'change', label: '変える' },
+  { id: 'add', label: '足す' },
+  { id: 'remove', label: 'なくす' },
+];
+
+export const CHANGE_AREA_OTHER = 'そのほか';
+
+export const changeTargetLabel = (kind: ChangeTargetKind) => CHANGE_TARGETS.find((t) => t.id === kind)?.label || 'そのほか';
+
+export function defaultChangeRequest(): ChangeRequestData {
+  return { target_kind: 'reservation', target_name: '', items: [{ area: '', action: 'change', detail: '' }], due: '', memo: '' };
+}
+
+export function normalizeChangeRequest(raw: unknown): ChangeRequestData {
+  const r = obj(raw);
+  const kind = CHANGE_TARGETS.some((t) => t.id === r.target_kind) ? (r.target_kind as ChangeTargetKind) : 'reservation';
+  const items = (Array.isArray(r.items) ? r.items : []).slice(0, HEARING_LIMITS.changeItems).map((it) => {
+    const i = obj(it);
+    return {
+      area: str(i.area, HEARING_LIMITS.name),
+      action: (CHANGE_ACTIONS.some((a) => a.id === i.action) ? i.action : 'change') as ChangeAction,
+      detail: text(i.detail, HEARING_LIMITS.text),
+    };
+  });
+  return {
+    target_kind: kind,
+    target_name: str(r.target_name, HEARING_LIMITS.name),
+    items: items.length > 0 ? items : defaultChangeRequest().items,
+    due: str(r.due, HEARING_LIMITS.name),
+    memo: text(r.memo, HEARING_LIMITS.memo),
+  };
+}
+
+/** 内容の入っている依頼だけ */
+export const filledChangeItems = (data: ChangeRequestData) => data.items.filter((i) => i.detail.trim());
+
+/** 構築する人へ渡すのに足りない所（無ければ空） */
+export function validateChangeRequest(data: ChangeRequestData): string[] {
+  const errors: string[] = [];
+  if (!data.target_name && data.target_kind !== 'other' && data.target_kind !== 'wall' && data.target_kind !== 'line') errors.push('変更するフォームなどの名前を入れてください');
+  if (filledChangeItems(data).length === 0) errors.push('変えたい内容を 1 つ以上入れてください');
+  return errors;
+}
+
+/** 一覧・確認の画面に出す内容 */
+export function summarizeChangeRequest(data: ChangeRequestData): Array<{ label: string; lines: string[] }> {
+  const out: Array<{ label: string; lines: string[] }> = [
+    { label: '変更するもの', lines: [`${changeTargetLabel(data.target_kind)}${data.target_name ? `「${data.target_name}」` : ''}`] },
+  ];
+  filledChangeItems(data).forEach((it, i) => {
+    const action = CHANGE_ACTIONS.find((a) => a.id === it.action)?.label || '変える';
+    out.push({ label: `依頼 ${i + 1}: ${it.area || 'そのほか'}（${action}）`, lines: [it.detail] });
+  });
+  if (data.due) out.push({ label: 'いつまでに', lines: [data.due] });
+  if (data.memo) out.push({ label: 'メモ', lines: [data.memo] });
+  return out;
+}
+
+/** 状態の名前（変更の依頼は「未対応 / 対応済み」） */
+export function hearingStatusLabel(kind: HearingKind, status: HearingStatus): string {
+  if (kind === 'change') return status === 'ready' ? '未対応' : status === 'imported' ? '対応済み' : '入力中';
+  return HEARING_STATUS_LABELS[status];
+}
 
 export interface HearingSheetInput {
   kind: HearingKind;
@@ -237,23 +369,27 @@ export interface HearingSheetInput {
   meeting_date: string | null;
   staff_name: string;
   data: ReservationHearingData;
+  change: ChangeRequestData | null;
   pending: string[];
 }
 
 /** 画面から届いた内容 → 保存する形。status は draft / ready だけ（反映済みは取り込みの操作でだけ付く） */
 export function normalizeHearingInput(raw: unknown): HearingSheetInput {
   const r = obj(raw);
-  const data = normalizeReservationHearing(r.data);
-  const pending = (Array.isArray(r.pending) ? r.pending : []).filter((k): k is string => typeof k === 'string' && k in RESERVATION_PENDING_ITEMS);
+  const kind: HearingKind = r.kind === 'change' ? 'change' : 'reservation';
+  const change = kind === 'change' ? normalizeChangeRequest(r.change) : null;
+  const data = kind === 'change' ? defaultReservationHearing() : normalizeReservationHearing(r.data);
+  const pending = kind === 'change' ? [] : (Array.isArray(r.pending) ? r.pending : []).filter((k): k is string => typeof k === 'string' && k in RESERVATION_PENDING_ITEMS);
   return {
-    kind: 'reservation',
+    kind,
     status: r.status === 'ready' ? 'ready' : 'draft',
-    title: data.form_name || str(r.title, HEARING_LIMITS.name),
+    title: change ? `${changeTargetLabel(change.target_kind)}の変更${change.target_name ? `: ${change.target_name}` : ''}`.slice(0, 120) : data.form_name || str(r.title, HEARING_LIMITS.name),
     store_id: typeof r.store_id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(r.store_id) ? r.store_id : null,
     store_name: str(r.store_name, HEARING_LIMITS.name),
     meeting_date: typeof r.meeting_date === 'string' && YMD.test(r.meeting_date) ? r.meeting_date : null,
     staff_name: str(r.staff_name, HEARING_LIMITS.name),
     data,
+    change,
     pending: [...new Set(pending)],
   };
 }
@@ -264,7 +400,7 @@ export function validateHearingInput(input: HearingSheetInput): string[] {
   if (!input.store_name) errors.push('店舗名を入れてください');
   if (input.status === 'ready') {
     if (!input.meeting_date) errors.push('ミーティングの日を入れてください');
-    errors.push(...validateReservationHearing(input.data, input.pending));
+    errors.push(...(input.change ? validateChangeRequest(input.change) : validateReservationHearing(input.data, input.pending)));
   }
   return errors;
 }
@@ -311,6 +447,7 @@ export function buildReservationConfigFromHearing(data: ReservationHearingData, 
   DAY_INDEX.forEach((key, i) => { weekdayHours[String(i)] = { ...data.business_hours[key] }; });
 
   const staffNames = data.staff_names.filter(Boolean);
+  const hidden = hearingHiddenSections(data);
   const config: FormConfig = {
     ...base,
     form_type: data.form_type,
@@ -332,15 +469,13 @@ export function buildReservationConfigFromHearing(data: ReservationHearingData, 
       enabled: data.ask_visit_count,
       options: base.visit_count_selection?.options?.length ? base.visit_count_selection.options : VISIT_OPTIONS,
     },
-    coupon_selection: { ...base.coupon_selection, enabled: data.ask_coupon, coupon_name: data.ask_coupon ? data.coupon_name : base.coupon_selection?.coupon_name },
     calendar_settings: {
       ...cs,
       booking_mode: data.booking_mode,
       time_interval: data.time_interval,
       business_hours,
-      advance_booking_days: data.advance_booking_days,
-      min_advance_days: data.min_advance_days,
-      max_concurrent_events: data.max_concurrent,
+      // 第一〜第三希望のフォームでは、受付のルールの欄を出さない = 元の設定のまま
+      ...(hidden.includes('rules') ? {} : { advance_booking_days: data.advance_booking_days, min_advance_days: data.min_advance_days, max_concurrent_events: data.max_concurrent }),
       holidays_as_closed: data.holidays_closed,
       show_customer_phone: data.ask_phone,
       show_customer_email: data.ask_email,
@@ -349,13 +484,30 @@ export function buildReservationConfigFromHearing(data: ReservationHearingData, 
         ? { multiple_dates_settings: { ...(cs.multiple_dates_settings || {}), time_interval: data.time_interval, weekday_hours: weekdayHours } as FormConfig['calendar_settings']['multiple_dates_settings'] }
         : {}),
     },
-    cancel_rules: {
-      ...(base.cancel_rules || {}),
-      deadline_hours: data.cancel_deadline_hours,
-      ...(data.cancel_policy_text ? { policy_text: data.cancel_policy_text, show_policy_on_form: true } : {}),
-    },
+    ...(hidden.includes('cancel')
+      ? {}
+      : {
+          cancel_rules: {
+            ...(base.cancel_rules || {}),
+            deadline_hours: data.cancel_deadline_hours,
+            ...(data.cancel_policy_text ? { policy_text: data.cancel_policy_text, show_policy_on_form: true } : {}),
+          },
+        }),
   };
-  if (data.staff_enabled && staffNames.length > 0) {
+  const fields = filledCustomFields(data);
+  if (fields.length > 0) {
+    config.custom_fields = [
+      ...(base.custom_fields || []),
+      ...fields.map((f) => ({
+        id: idFor('field'),
+        type: f.type,
+        title: f.label,
+        required: f.required,
+        ...(isChoiceFieldType(f.type) ? { options: f.options.map((o) => ({ label: o, value: o })) } : {}),
+      })),
+    ] as FormConfig['custom_fields'];
+  }
+  if (!hidden.includes('staff') && data.staff_enabled && staffNames.length > 0) {
     config.staff_selection = {
       ...(base.staff_selection || {}),
       enabled: false,
@@ -371,7 +523,7 @@ export function hearingImportTodos(sheet: Pick<HearingSheet, 'data' | 'pending'>
   const d = sheet.data;
   const todos: string[] = [];
   if (d.form_type === 'line') todos.push('LIFF ID を入れてから「更新」する');
-  if (d.staff_enabled && d.staff_names.filter(Boolean).length > 0) todos.push('スタッフごとの Google カレンダーを設定してから、スタッフ選択を ON にする（取り込みでは OFF のまま名前だけ入ります）');
+  if (!hearingHiddenSections(d).includes('staff') && d.staff_enabled && d.staff_names.filter(Boolean).length > 0) todos.push('スタッフごとの Google カレンダーを設定してから、スタッフ選択を ON にする（取り込みでは OFF のまま名前だけ入ります）');
   if (d.memo) todos.push('「そのほかの要望」を読んで、必要な設定を足す');
   for (const key of sheet.pending) todos.push(`あとで確認: ${RESERVATION_PENDING_ITEMS[key] || key}`);
   return todos;
@@ -405,20 +557,29 @@ export function summarizeReservationHearing(data: ReservationHearingData): Array
       ...(data.holidays_closed ? ['祝日は休み'] : []),
     ],
   });
-  out.push({
-    label: '受付のルール',
-    lines: [
-      `${data.min_advance_days === 0 ? '当日' : `${data.min_advance_days}日後`}から ${data.advance_booking_days}日先まで`,
-      `同じ時間に ${data.max_concurrent}件まで`,
-    ],
+  const hidden = hearingHiddenSections(data);
+  if (!hidden.includes('rules')) {
+    out.push({
+      label: '受付のルール',
+      lines: [
+        `${data.min_advance_days === 0 ? '当日' : `${data.min_advance_days}日後`}から ${data.advance_booking_days}日先まで`,
+        `同じ時間に ${data.max_concurrent}件まで`,
+      ],
+    });
+  }
+  const ask = ['お名前', ...(data.ask_phone ? ['電話番号'] : []), ...(data.ask_email ? ['メールアドレス'] : []), ...(data.ask_gender ? ['性別'] : []), ...(data.ask_visit_count ? ['ご来店回数'] : []), ...(data.ask_message ? ['メッセージ'] : [])];
+  const fieldLines = filledCustomFields(data).map((f) => {
+    const type = HEARING_FIELD_TYPES.find((t) => t.id === f.type)?.label || '';
+    return `追加の質問: ${f.label}（${type}${f.required ? '・必須' : ''}）${f.options.length > 0 ? ` ${f.options.join(' / ')}` : ''}`;
   });
-  const ask = ['お名前', ...(data.ask_phone ? ['電話番号'] : []), ...(data.ask_email ? ['メールアドレス'] : []), ...(data.ask_gender ? ['性別'] : []), ...(data.ask_visit_count ? ['ご来店回数'] : []), ...(data.ask_coupon ? [`クーポン（${data.coupon_name || '名前なし'}）`] : []), ...(data.ask_message ? ['メッセージ'] : [])];
-  out.push({ label: 'お客様に聞く項目', lines: [ask.join('・')] });
-  if (data.staff_enabled) out.push({ label: 'スタッフの指名', lines: [data.staff_names.filter(Boolean).join('・') || '（名前なし）', data.staff_allow_no_preference ? '「指名なし」も選べる' : '必ず指名する'] });
-  out.push({
-    label: 'キャンセル',
-    lines: [data.cancel_deadline_hours === 0 ? 'LINE からいつでもキャンセルできる' : `LINE からのキャンセルは ${data.cancel_deadline_hours}時間前まで`, ...(data.cancel_policy_text ? [data.cancel_policy_text] : [])],
-  });
+  out.push({ label: 'お客様に聞く項目', lines: [ask.join('・'), ...fieldLines] });
+  if (!hidden.includes('staff') && data.staff_enabled) out.push({ label: 'スタッフの指名', lines: [data.staff_names.filter(Boolean).join('・') || '（名前なし）', data.staff_allow_no_preference ? '「指名なし」も選べる' : '必ず指名する'] });
+  if (!hidden.includes('cancel')) {
+    out.push({
+      label: 'キャンセル',
+      lines: [data.cancel_deadline_hours === 0 ? 'LINE からいつでもキャンセルできる' : `LINE からのキャンセルは ${data.cancel_deadline_hours}時間前まで`, ...(data.cancel_policy_text ? [data.cancel_policy_text] : [])],
+    });
+  }
   if (data.notice) out.push({ label: '注意書き', lines: [data.notice] });
   if (data.memo) out.push({ label: 'そのほかの要望', lines: [data.memo] });
   return out;
@@ -449,7 +610,7 @@ export const HEARING_SECTION_GUIDES: HearingSectionGuide[] = [
     notes: ['店舗名は、お客様に見える表記と同じにします（予約の確認メッセージなどに出ます）'],
   },
   {
-    id: 'form', title: '① フォーム', pendingKey: 'form_name',
+    id: 'form', title: 'フォーム', pendingKey: 'form_name',
     ask: ['フォームの名前（例: ご予約フォーム / カウンセリング予約）', 'お客様は、公式 LINE から予約しますか？ それともホームページや Instagram から予約しますか？'],
     notes: [
       'LINE で予約 = 公式 LINE のトークから開きます。予約の確認・リマインダーが LINE で届きます',
@@ -458,7 +619,7 @@ export const HEARING_SECTION_GUIDES: HearingSectionGuide[] = [
     ],
   },
   {
-    id: 'menus', title: '② メニュー', pendingKey: 'menus',
+    id: 'menus', title: 'メニュー', pendingKey: 'menus',
     ask: ['メニューの名前・料金（税込か税抜か）・所要時間', 'メニューに足せるオプションはありますか？（例: トリートメント +1,100 円 / +10 分）', 'メニューを 2 つ以上まとめて予約することはありますか？'],
     notes: [
       '所要時間は、次の予約を入れられるまでの時間で入れます（片付け・準備の時間を含める）',
@@ -468,7 +629,7 @@ export const HEARING_SECTION_GUIDES: HearingSectionGuide[] = [
     ],
   },
   {
-    id: 'datetime', title: '③ 日時の選び方', pendingKey: 'booking_mode',
+    id: 'datetime', title: '日時の選び方', pendingKey: 'booking_mode',
     ask: ['その場で予約を確定させますか？ それとも、希望を聞いてから店舗で日時を決めますか？', '予約の開始時刻は、何分ごとに選べるようにしますか？'],
     notes: [
       '空いている時間を選ぶ = Google カレンダーの予定を見て 〇✕ を出します。店舗の Google カレンダーとの連携が必要です',
@@ -477,7 +638,7 @@ export const HEARING_SECTION_GUIDES: HearingSectionGuide[] = [
     ],
   },
   {
-    id: 'hours', title: '④ 営業時間', pendingKey: 'business_hours',
+    id: 'hours', title: '営業時間', pendingKey: 'business_hours',
     ask: ['曜日ごとの、予約を受け付ける時間', '定休日はありますか？', '祝日は営業しますか？', '最後の予約は、何時開始まで受けますか？'],
     notes: [
       '終了の時刻は「最後の予約が終わる時刻」です。18:00 までで 60 分のメニューなら、最後の開始は 17:00 です',
@@ -486,7 +647,7 @@ export const HEARING_SECTION_GUIDES: HearingSectionGuide[] = [
     ],
   },
   {
-    id: 'rules', title: '⑤ 受付のルール', pendingKey: 'booking_rules',
+    id: 'rules', title: '受付のルール', pendingKey: 'booking_rules',
     ask: ['同じ時間に、何件まで予約を受けられますか？（席・ベッド・スタッフの数）', '当日の予約は受けますか？ 何日前までに予約が必要ですか？', '何日先まで予約を受けますか？'],
     notes: [
       '1 人で対応する店舗は「1 件」です。2 件以上にすると、同じ時間に予約が重なって入ります',
@@ -494,16 +655,17 @@ export const HEARING_SECTION_GUIDES: HearingSectionGuide[] = [
     ],
   },
   {
-    id: 'customer', title: '⑥ お客様に聞く項目', pendingKey: 'customer_items',
-    ask: ['予約のときに、お客様から聞いておきたいことは何ですか？', '電話番号は必要ですか？', 'クーポンや、初回の方向けの割引はありますか？'],
+    id: 'customer', title: 'お客様に聞く項目', pendingKey: 'customer_items',
+    ask: ['予約のときに、お客様から聞いておきたいことは何ですか？', '電話番号は必要ですか？', 'ほかに、予約の前に知っておきたいことはありますか？（例: 来店のきっかけ・気になっている所）'],
     notes: [
       '項目が多いほど、予約の途中でやめる方が増えます。当日に聞けば足りることは入れないのがおすすめです',
-      'ここに無い質問（例: 来店のきっかけ・アレルギー）は、「そのほかの要望」に書くと、あとから項目として足せます',
+      'ここに無い質問は、「詳細」→「質問を足す」で自由に作れます（1 行で書く / 1 つ選ぶ / いくつでも選ぶ など）',
+      '選んでもらう質問は、選択肢も一緒に聞いておきます',
       'Web で予約のフォームは、確認メールを送るためにメールアドレスが必要です',
     ],
   },
   {
-    id: 'staff', title: '⑦ スタッフの指名', pendingKey: 'staff',
+    id: 'staff', title: 'スタッフの指名', pendingKey: 'staff',
     ask: ['お客様がスタッフを指名できるようにしますか？', '指名できるスタッフの名前（お客様に見える表記）', '指名しないお客様の予約は、どなたが担当しますか？', '指名料はありますか？'],
     notes: [
       'スタッフごとに Google カレンダーが必要です（スタッフごとの予定で空きを出すため）。用意できるかを確かめます',
@@ -511,7 +673,7 @@ export const HEARING_SECTION_GUIDES: HearingSectionGuide[] = [
     ],
   },
   {
-    id: 'cancel', title: '⑧ キャンセルの決まり', pendingKey: 'cancel',
+    id: 'cancel', title: 'キャンセルの決まり', pendingKey: 'cancel',
     ask: ['お客様が自分でキャンセルできるのは、いつまでにしますか？', '期限を過ぎたあとは、電話で連絡してもらいますか？', 'キャンセル料はありますか？'],
     notes: [
       '期限を過ぎると、LINE からはキャンセルできず「店舗へご連絡ください」と案内が出ます',
@@ -520,7 +682,7 @@ export const HEARING_SECTION_GUIDES: HearingSectionGuide[] = [
     ],
   },
   {
-    id: 'design', title: '⑨ 見た目・注意書き', pendingKey: 'design',
+    id: 'design', title: '見た目・注意書き', pendingKey: 'design',
     ask: ['お店のイメージカラーはありますか？（ロゴやホームページの色）', '予約の前に、お客様に必ず読んでほしいことはありますか？'],
     notes: ['注意書きは、フォームのいちばん上に出ます。長いと読まれにくいので、3 行くらいまでがおすすめです', 'ロゴの画像・デザインの種類は、構築のときに設定します'],
   },
@@ -530,6 +692,18 @@ export const HEARING_SECTION_GUIDES: HearingSectionGuide[] = [
     notes: ['「できるかどうか分からない」ことも、そのまま書いておきます（構築のときに確かめて、お返事します）'],
   },
 ];
+
+const CIRCLED = ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨'];
+
+/** いま出している欄と、番号つきの見出し（出していない欄は入れない。番号は詰める） */
+export function visibleHearingSections(data: Pick<ReservationHearingData, 'booking_mode'>): Array<HearingSectionGuide & { heading: string }> {
+  const hidden = hearingHiddenSections(data);
+  let n = 0;
+  return HEARING_SECTION_GUIDES.filter((g) => !hidden.includes(g.id)).map((g) => ({
+    ...g,
+    heading: g.id === 'meeting' || g.id === 'memo' ? g.title : `${CIRCLED[n++]} ${g.title}`,
+  }));
+}
 
 /** done = 入力済み / todo = まだ（必要な項目が足りない）/ later = あとで確認 / optional = 任意（初期値のままでも渡せる） */
 export type HearingSectionStatus = 'done' | 'todo' | 'later' | 'optional';

@@ -102,6 +102,27 @@ describe('HearingSheetEditor', () => {
     expect(status()[2]).toBe('later');
   });
 
+  it('「第一〜第三希望を出す」を選ぶと、受付のルール・スタッフの指名・キャンセルの決まりが消え、番号が詰まる', () => {
+    render(filled());
+    expect(q('[data-slot="hearing-section-rules"]')).not.toBeNull();
+    const modes = q('[data-slot="hearing-booking-mode"]')!.querySelectorAll('button');
+    click(modes[1]);
+    for (const id of ['rules', 'staff', 'cancel']) expect(q(`[data-slot="hearing-section-${id}"]`)).toBeNull();
+    expect(q('[data-slot="hearing-section-customer"] h2')?.textContent).toBe('⑤ お客様に聞く項目');
+    expect(container.querySelectorAll('[data-slot="hearing-progress-item"]')).toHaveLength(8);
+    click(modes[0]);
+    expect(q('[data-slot="hearing-section-customer"] h2')?.textContent).toBe('⑥ お客様に聞く項目');
+  });
+
+  it('お客様に聞く項目の「詳細」に、クーポンは無く、質問を自由に足せる', () => {
+    render(filled());
+    click(q('[data-slot="hearing-detail-customer"]'));
+    expect(q('[data-slot="hearing-section-customer"]')?.textContent).not.toContain('クーポン');
+    click(q('[data-slot="hearing-add-custom-field"]'));
+    expect(latest().data.custom_fields).toEqual([{ label: '', type: 'text', required: false, options: [] }]);
+    expect(container.querySelectorAll('[data-slot="hearing-custom-field"]')).toHaveLength(1);
+  });
+
   it('運営向けの項目（LIFF ID・構築のメモ）は画面に無い', () => {
     render(filled());
     expect(container.textContent).not.toMatch(/LIFF|構築のメモ/);

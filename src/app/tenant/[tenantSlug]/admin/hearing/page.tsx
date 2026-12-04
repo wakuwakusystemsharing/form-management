@@ -11,16 +11,16 @@ import { ArrowLeft, ClipboardList, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { fetchWithAuth } from '@/lib/client-auth';
-import { HEARING_STATUS_LABELS, RESERVATION_PENDING_ITEMS } from '@/lib/hearing-sheet';
+import { hearingStatusLabel, RESERVATION_PENDING_ITEMS } from '@/lib/hearing-sheet';
 import type { HearingSheet, HearingStatus } from '@/types/hearing';
 
-type Row = Omit<HearingSheet, 'data' | 'internal_note'>;
+type Row = Omit<HearingSheet, 'data' | 'change' | 'internal_note'>;
 
 const FILTERS: Array<{ id: HearingStatus | 'all'; label: string }> = [
   { id: 'all', label: 'すべて' },
   { id: 'draft', label: '入力中' },
-  { id: 'ready', label: '未反映' },
-  { id: 'imported', label: '反映済み' },
+  { id: 'ready', label: '未反映・未対応' },
+  { id: 'imported', label: '反映済み・対応済み' },
 ];
 
 const BADGE: Record<HearingStatus, string> = {
@@ -64,14 +64,17 @@ export default function HearingListPage() {
           </Button>
           <ClipboardList className="h-4 w-4 text-muted-foreground" />
           <h1 className="text-sm font-semibold">ヒアリングシート</h1>
-          <Button size="sm" className="ml-auto" onClick={() => router.push(`/tenant/${tenantSlug}/admin/hearing/new`)} data-slot="hearing-new">
+          <Button size="sm" variant="outline" className="ml-auto" onClick={() => router.push(`/tenant/${tenantSlug}/admin/hearing/new-change`)} data-slot="hearing-new-change">
+            <Plus className="mr-1 h-4 w-4" />変更の依頼
+          </Button>
+          <Button size="sm" onClick={() => router.push(`/tenant/${tenantSlug}/admin/hearing/new`)} data-slot="hearing-new">
             <Plus className="mr-1 h-4 w-4" />新しいシート（予約フォーム）
           </Button>
         </div>
       </header>
       <main className="mx-auto w-full max-w-4xl px-4 py-6 sm:px-6">
         <p className="mb-4 text-sm text-muted-foreground">
-          ミーティングで聞いた内容を入力するシートです。「保存して構築に渡す」を押すと「未反映」になり、店舗ページの「未反映の新規フォーム一覧」から取り込めます。
+          ミーティングで聞いた内容を入力するシートです。「保存して構築に渡す」を押すと、店舗ページの「未反映の新規フォーム一覧」に出ます（新しいフォーム = 取り込める / 変更の依頼 = 読んで手で変更する）。
           <span className="mt-1 block text-xs">この一覧には、ほかの店舗の名前が出ます。画面共有は、シートを開いてから始めてください。</span>
         </p>
         <div className="mb-3 flex flex-wrap gap-2" role="radiogroup" aria-label="状態で絞り込む">
@@ -94,9 +97,10 @@ export default function HearingListPage() {
               <li key={r.id}>
                 <button type="button" onClick={() => router.push(`/tenant/${tenantSlug}/admin/hearing/${r.id}`)} data-slot="hearing-row"
                   className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border bg-card p-3 text-left hover:bg-muted/50">
-                  <Badge className={`border-0 ${BADGE[r.status]}`}>{HEARING_STATUS_LABELS[r.status]}</Badge>
+                  <Badge className={`border-0 ${BADGE[r.status]}`}>{hearingStatusLabel(r.kind, r.status)}</Badge>
+                  {r.kind === 'change' && <span className="rounded-full border px-2 py-0.5 text-xs">変更</span>}
                   <span className="font-medium">{r.store_name || '（店舗名なし）'}</span>
-                  <span className="text-sm text-muted-foreground">{r.title || '（フォーム名なし）'}</span>
+                  <span className="text-sm text-muted-foreground">{r.title || (r.kind === 'change' ? '（内容なし）' : '（フォーム名なし）')}</span>
                   {r.pending.length > 0 && <span className="text-xs text-amber-700">あとで確認 {r.pending.map((k) => RESERVATION_PENDING_ITEMS[k] || k).join('・')}</span>}
                   <span className="ml-auto text-xs text-muted-foreground">{r.meeting_date || ''}{r.staff_name ? `　${r.staff_name}` : ''}</span>
                 </button>

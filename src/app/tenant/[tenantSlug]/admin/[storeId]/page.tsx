@@ -674,6 +674,7 @@ export default function StoreDetailPage() {
   const [error, setError] = useState<string | null>(null);
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [showHearingImport, setShowHearingImport] = useState(false);
+  const [hearingImportTab, setHearingImportTab] = useState<'reservation' | 'change'>('reservation');
   const [submitting, setSubmitting] = useState(false);
   const [editingForm, setEditingForm] = useState<EditableForm | null>(null);
   const [lotteryForms, setLotteryForms] = useState<LotteryFormWithStats[]>([]);
@@ -1852,6 +1853,15 @@ export default function StoreDetailPage() {
               <CardHeader>
                 <div className="flex items-center justify-between">
                   <CardTitle>予約フォーム</CardTitle>
+                  <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => { setHearingImportTab('change'); setShowHearingImport(true); }}
+                    data-slot="hearing-change-button"
+                  >
+                    変更の依頼
+                  </Button>
                   <Button
               onClick={() => setShowCreateForm(!showCreateForm)}
                     className="w-full sm:w-auto"
@@ -1859,6 +1869,7 @@ export default function StoreDetailPage() {
                     <Plus className="mr-2 h-4 w-4" />
               {showCreateForm ? 'キャンセル' : '新規フォーム作成'}
                   </Button>
+                  </div>
           </div>
               </CardHeader>
               <CardContent className="space-y-6">
@@ -1868,7 +1879,7 @@ export default function StoreDetailPage() {
                     <CardHeader>
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <CardTitle className="text-lg">新しいフォームを作成</CardTitle>
-                        <Button type="button" variant="outline" size="sm" onClick={() => setShowHearingImport(true)} data-slot="hearing-import-button">
+                        <Button type="button" variant="outline" size="sm" onClick={() => { setHearingImportTab('reservation'); setShowHearingImport(true); }} data-slot="hearing-import-button">
                           未反映の新規フォーム一覧
                         </Button>
                       </div>
@@ -3087,6 +3098,7 @@ export default function StoreDetailPage() {
         storeId={storeId}
         storeName={store?.name || ''}
         tenantSlug={tenantSlug}
+        initialTab={hearingImportTab}
         onImported={(created) => {
           setForms((prev) => [...prev.filter((f) => f.id !== created.id), created]);
           setShowCreateForm(false);

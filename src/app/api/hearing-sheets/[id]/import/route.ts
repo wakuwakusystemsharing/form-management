@@ -9,7 +9,8 @@ export const dynamic = 'force-dynamic';
  * POST /api/hearing-sheets/{id}/import
  * - { store_id, form_id }: そのシートから作ったフォームを記録して「反映済み」にする
  *   （フォームを作るのは画面側 = 既存のフォーム作成・更新の API。ここは記録だけ）
- * - { undo: true }: 「未反映」に戻す（作ったフォームは消さない）
+ * - { done: true }: 変更の依頼を「対応済み」にする（kind = change だけ。{ store_id } を付けると、対応した店舗を記録する）
+ * - { undo: true }: 「未反映」/「未対応」に戻す（作ったフォームは消さない）
  */
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -25,6 +26,18 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       return NextResponse.json({ sheet: updated });
     }
 
+    if (sheet.kind === 'change') {
+      if (!body || body.done !== true) return NextResponse.json({ error: '変更の依頼は、「対応済みにする」で完了にしてください' }, { status: 400 });
+      if (sheet.status !== 'ready') return NextResponse.json({ error: sheet.status === 'imported' ? 'この依頼は、すでに対応済みです' : 'この依頼は、まだ入力中です' }, { status: 409 });
+      const doneStore = typeof body.store_id === 'string' ? body.store_id : '';
+      if (doneStore) {
+        const auth = await authorizeUpperAdminStoreAccess(request, doneStore);
+        if (auth.response) return auth.response;
+      }
+      const updated = await updateHearingSheet(id, { status: 'imported', imported_store_id: doneStore || null, imported_at: new Date().toISOString() });
+      return NextResponse.json({ sheet: updated });
+    }
+
     const storeId = body && typeof body.store_id === 'string' ? body.store_id : '';
     const formId = body && typeof body.form_id === 'string' ? body.form_id : '';
     if (!storeId || !formId) return NextResponse.json({ error: '店舗とフォームを指定してください' }, { status: 400 });
@@ -32,6 +45,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     const auth = await authorizeUpperAdminStoreAccess(request, storeId);
     if (auth.response) return auth.response;
     if (sheet.status === 'imported') return NextResponse.json({ error: 'このシートは、すでに反映済みです' }, { status: 409 });
+    if (sheet.status !== 'ready') return NextResponse.json({ error: 'このシートは、まだ入力中です' }, { status: 409 });
     const updated = await updateHearingSheet(id, {
       status: 'imported',
       imported_store_id: storeId,
