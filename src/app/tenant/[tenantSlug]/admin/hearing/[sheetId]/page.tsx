@@ -1,7 +1,7 @@
 'use client';
 
 /**
- * ヒアリングシート 1 枚（入力の画面）。sheetId = "new" は新しいシート（予約フォーム）、"new-change" は新しい変更の依頼。
+ * ヒアリングシート 1 枚（入力の画面）。sheetId = "new" は新しいシート（予約フォーム）、"new-survey" は新しいシート（アンケート）、"new-change" は新しい変更の依頼。
  * 画面共有で映ってよい画面: 出すのは、このシートの内容だけ（上の帯にも、店舗の一覧・メールアドレスなどを出さない）
  */
 import { useCallback, useEffect, useState } from 'react';
@@ -12,10 +12,16 @@ import { useToast } from '@/components/ui/use-toast';
 import { fetchWithAuth } from '@/lib/client-auth';
 import HearingSheetEditor, { type HearingEditorValue } from '@/components/hearing/HearingSheetEditor';
 import ChangeRequestEditor from '@/components/hearing/ChangeRequestEditor';
+import SurveySheetEditor from '@/components/hearing/SurveySheetEditor';
+import { defaultSurveyHearing } from '@/lib/hearing-survey';
 import { defaultChangeRequest, defaultReservationHearing, hearingStatusLabel } from '@/lib/hearing-sheet';
-import type { ChangeRequestData, HearingKind, HearingStatus } from '@/types/hearing';
+import type { ChangeRequestData, HearingKind, HearingStatus, SurveyHearingData } from '@/types/hearing';
 
-type PageValue = HearingEditorValue & { change: ChangeRequestData };
+type PageValue = HearingEditorValue & { change: ChangeRequestData; survey: SurveyHearingData };
+
+/** 新しいシートの URL → 種類 */
+const NEW_KINDS: Record<string, HearingKind> = { new: 'reservation', 'new-survey': 'survey', 'new-change': 'change' };
+const PAGE_TITLES: Record<HearingKind, string> = { reservation: 'ヒアリングシート（予約フォーム）', survey: 'ヒアリングシート（アンケート）', change: '変更の依頼' };
 
 /** 今日（端末の日付）を YYYY-MM-DD で */
 function today(): string {
@@ -30,11 +36,11 @@ export default function HearingSheetPage() {
   const { toast } = useToast();
   const tenantSlug = params.tenantSlug as string;
   const sheetId = params.sheetId as string;
-  const isNew = sheetId === 'new' || sheetId === 'new-change';
+  const isNew = sheetId in NEW_KINDS;
   const listUrl = `/tenant/${tenantSlug}/admin/hearing`;
 
-  const [kind, setKind] = useState<HearingKind>(sheetId === 'new-change' ? 'change' : 'reservation');
-  const [value, setValue] = useState<PageValue | null>(isNew ? { store_name: '', meeting_date: today(), staff_name: '', data: defaultReservationHearing(), pending: [], change: defaultChangeRequest() } : null);
+  const [kind, setKind] = useState<HearingKind>(NEW_KINDS[sheetId] || 'reservation');
+  const [value, setValue] = useState<PageValue | null>(isNew ? { store_name: '', meeting_date: today(), staff_name: '', data: defaultReservationHearing(), pending: [], change: defaultChangeRequest(), survey: defaultSurveyHearing() } : null);
   const [status, setStatus] = useState<HearingStatus>('draft');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -51,8 +57,8 @@ export default function HearingSheetPage() {
         if (!res.ok) throw new Error(json.error || 'ヒアリングシートの取得に失敗しました');
         if (!alive) return;
         const s = json.sheet;
-        setKind(s.kind === 'change' ? 'change' : 'reservation');
-        setValue({ store_name: s.store_name, meeting_date: s.meeting_date || '', staff_name: s.staff_name, data: s.data, pending: s.pending, change: s.change || defaultChangeRequest() });
+        setKind(s.kind === 'change' || s.kind === 'survey' ? s.kind : 'reservation');
+        setValue({ store_name: s.store_name, meeting_date: s.meeting_date || '', staff_name: s.staff_name, data: s.data, pending: s.pending, change: s.change || defaultChangeRequest(), survey: s.survey || defaultSurveyHearing() });
         setStatus(s.status);
       } catch (e) {
         if (alive) setError(e instanceof Error ? e.message : 'ヒアリングシートの取得に失敗しました');
@@ -119,7 +125,7 @@ export default function HearingSheetPage() {
             <span className="ml-1 hidden sm:inline">一覧</span>
           </Button>
           <ClipboardList className="h-4 w-4 text-muted-foreground" />
-          <h1 className="text-sm font-semibold">{kind === 'change' ? '変更の依頼' : 'ヒアリングシート（予約フォーム）'}</h1>
+          <h1 className="text-sm font-semibold">{PAGE_TITLES[kind]}</h1>
           {!isNew && <span className="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">{hearingStatusLabel(kind, status)}</span>}
           {!isNew && !readOnly && (
             confirmDelete ? (
@@ -146,6 +152,8 @@ export default function HearingSheetPage() {
             {readOnly && <p className="mb-4 rounded-md border bg-card p-3 text-sm text-muted-foreground">{kind === 'change' ? 'この依頼は対応済みです（内容は変えられません）。' : 'このシートは反映済みです（内容は変えられません）。'}</p>}
             {kind === 'change' ? (
               <ChangeRequestEditor value={value} onChange={(v) => { setValue({ ...value, ...v }); setDirty(true); }} onSave={save} saving={saving} readOnly={readOnly} />
+            ) : kind === 'survey' ? (
+              <SurveySheetEditor value={value} onChange={(v) => { setValue({ ...value, ...v }); setDirty(true); }} onSave={save} saving={saving} readOnly={readOnly} />
             ) : (
               <HearingSheetEditor value={value} onChange={(v) => { setValue({ ...value, ...v }); setDirty(true); }} onSave={save} saving={saving} readOnly={readOnly} />
             )}

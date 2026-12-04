@@ -2,7 +2,7 @@
 
 /**
  * 未反映の新規フォーム一覧（テナント側 店舗ページ → 予約フォーム → 新規フォーム作成 の横）
- * ヒアリングシートで「保存して構築に渡す」を押したシートを選び、その内容で予約フォームを作る。
+ * ヒアリングシートで「保存して構築に渡す」を押したシートを選び、その内容で予約フォーム / アンケートフォームを作る。
  * 作る手順は既存の API だけ: フォームを作る（POST）→ 読み直す（GET）→ シートの内容を入れて保存（PUT）→ シートを「反映済み」にする。
  * LIFF ID・スタッフごとのカレンダーなどは、できたフォームを開いて設定する。
  */
@@ -13,13 +13,18 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Textarea } from '@/components/ui/textarea';
 import { useToast } from '@/components/ui/use-toast';
 import { fetchWithAuth } from '@/lib/client-auth';
-import { buildReservationConfigFromHearing, hearingImportTodos, hearingStatusLabel, matchesStoreName, pickStoreSheetRows, RESERVATION_PENDING_ITEMS, summarizeChangeRequest, summarizeReservationHearing } from '@/lib/hearing-sheet';
+import { buildReservationConfigFromHearing, hearingImportTodos, hearingStatusLabel, matchesStoreName, pickStoreSheetRows, summarizeChangeRequest, summarizeReservationHearing } from '@/lib/hearing-sheet';
 
 export { matchesStoreName };
+import { buildSurveyConfigFromHearing, summarizeSurveyHearing, surveyImportTodos } from '@/lib/hearing-survey';
+import { hearingPendingLabel } from '@/lib/hearing-sheet';
 import type { Form } from '@/types/form';
+import type { SurveyForm } from '@/types/survey';
 import type { HearingKind, HearingSheet } from '@/types/hearing';
 
-type Row = Omit<HearingSheet, 'data' | 'change'>;
+type Row = Omit<HearingSheet, 'data' | 'change' | 'survey'>;
+
+const TABS: Array<[HearingKind, string]> = [['reservation', '新しい予約フォーム'], ['survey', '新しいアンケート'], ['change', '変更の依頼']];
 
 interface Props {
   open: boolean;
@@ -27,8 +32,10 @@ interface Props {
   storeId: string;
   storeName: string;
   tenantSlug: string;
-  /** フォームができたとき（一覧の読み込み直しなど） */
+  /** 予約フォームができたとき（一覧の読み込み直しなど） */
   onImported: (form: Form) => void;
+  /** アンケートフォームができたとき */
+  onSurveyImported?: (form: SurveyForm) => void;
   /** 開いたときに出す一覧（既定は新しいフォーム） */
   initialTab?: HearingKind;
   /** 取り込んだ・対応済みにした・戻した とき（店舗ページの件数の読み込み直し） */
@@ -37,7 +44,7 @@ interface Props {
 
 const newId = (prefix: string) => `${prefix}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 
-export default function HearingImportDialog({ open, onOpenChange, storeId, storeName, tenantSlug, onImported, initialTab = 'reservation', onChanged }: Props) {
+export default function HearingImportDialog({ open, onOpenChange, storeId, storeName, tenantSlug, onImported, onSurveyImported, initialTab = 'reservation', onChanged }: Props) {
   const { toast } = useToast();
   const [rows, setRows] = useState<Row[] | null>(null);
   const [error, setError] = useState('');
@@ -142,6 +149,63 @@ export default function HearingImportDialog({ open, onOpenChange, storeId, store
     }
   };
 
+  /** アンケートフォームを作る（予約フォームと同じ手順: 作る → 読み直す → シートの内容を入れて保存 → 反映済みにする） */
+  const createSurvey = async () => {
+    if (!sheet || !sheet.survey || busy) return;
+    setBusy(true);
+    let createdId = '';
+    try {
+      const d = sheet.survey;
+      const name = d.form_name || sheet.title || '新しいアンケート';
+      const config0 = buildSurveyConfigFromHearing(d, { basic_info: { title: name, liff_id: '', theme_color: '' }, questions: [], ui_settings: { submit_button_text: '', theme_color: '' } }, newId);
+      // ① 作る（LIFF ID は入れない = あとで設定する。質問は最初からシートのものにする = 既定の質問を入れない）
+      const created = await fetchWithAuth(`/api/stores/${storeId}/surveys`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
+        body: JSON.stringify({ form_name: name, liff_id: '', template_config: { questions: config0.questions } }),
+      });
+      const createdJson = await created.json().catch(() => ({}));
+      if (!created.ok) throw new Error(createdJson.error || 'アンケート作成に失敗しました');
+      createdId = String(createdJson.id);
+      // ② 読み直す
+      const loaded = await fetchWithAuth(`/api/surveys/${createdId}`, { credentials: 'include', cache: 'no-store' });
+      if (!loaded.ok) throw new Error('作成したアンケートを読み込めませんでした');
+      const form = (await loaded.json()) as SurveyForm;
+      // ③ 注意書き・2 通目のメッセージを入れて保存（質問は ① で入れたものをそのまま使う = ID を変えない）
+      const config = { ...buildSurveyConfigFromHearing(d, form.config, newId), questions: form.config.questions };
+      const saved = await fetchWithAuth(`/api/surveys/${createdId}`, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
+        body: JSON.stringify({ ...form, config }),
+      });
+      const savedJson = await saved.json().catch(() => ({}));
+      if (!saved.ok) throw new Error(savedJson.error || 'アンケートの内容を保存できませんでした');
+      // ④ シートを「反映済み」にする（失敗してもフォームはできている）
+      const marked = await fetchWithAuth(`/api/hearing-sheets/${sheet.id}/import`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
+        body: JSON.stringify({ store_id: storeId, form_id: createdId }),
+      });
+      toast({
+        title: `アンケート「${name}」を作成しました`,
+        description: marked.ok ? 'LIFF ID を設定して「更新」を押すと完成です。' : 'アンケートはできましたが、シートを「反映済み」にできませんでした。',
+      });
+      onSurveyImported?.({ ...form, ...(savedJson as SurveyForm), config });
+      onChanged?.();
+      onOpenChange(false);
+    } catch (e) {
+      const message = e instanceof Error ? e.message : 'アンケート作成に失敗しました';
+      toast({
+        title: 'エラー',
+        description: createdId ? `${message}（アンケートは作成済みです。一覧から開いて内容を確かめてください）` : message,
+        variant: 'destructive',
+      });
+      if (createdId) {
+        onChanged?.();
+        onOpenChange(false);
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const createForm = async () => {
     if (!sheet || busy) return;
     setBusy(true);
@@ -195,8 +259,10 @@ export default function HearingImportDialog({ open, onOpenChange, storeId, store
 
   const isChange = sheet?.kind === 'change';
   const isDone = sheet?.status === 'imported';
-  const summary = !sheet ? [] : sheet.change ? summarizeChangeRequest(sheet.change) : summarizeReservationHearing(sheet.data);
-  const todos = sheet && !isChange ? hearingImportTodos(sheet) : [];
+  const isSurvey = sheet?.kind === 'survey';
+  const summary = !sheet ? [] : sheet.change ? summarizeChangeRequest(sheet.change) : sheet.survey ? summarizeSurveyHearing(sheet.survey) : summarizeReservationHearing(sheet.data);
+  const todos = !sheet || isChange ? [] : sheet.survey ? surveyImportTodos({ survey: sheet.survey, pending: sheet.pending }) : hearingImportTodos(sheet);
+  const pendingLabels = sheet ? sheet.pending.map(hearingPendingLabel) : [];
   const shownRows = (rows || []).filter((r) => r.kind === tab);
   const count = (k: HearingKind) => (rows || []).filter((r) => r.kind === k).length;
   const otherStore = sheet ? !matchesStoreName(sheet.store_name, storeName) : false;
@@ -211,8 +277,8 @@ export default function HearingImportDialog({ open, onOpenChange, storeId, store
 
         {!sheet ? (
           <div className="space-y-2">
-            <div className="flex gap-2" role="tablist">
-              {([['reservation', '新しいフォーム'], ['change', '変更の依頼']] as Array<[HearingKind, string]>).map(([k, label]) => (
+            <div className="flex flex-wrap gap-2" role="tablist">
+              {TABS.map(([k, label]) => (
                 <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)} data-slot={`hearing-import-tab-${k}`}
                   className={`rounded-full border px-3 py-1 text-sm ${tab === k ? 'border-foreground bg-foreground text-background' : 'hover:bg-muted'}`}>
                   {label}{rows ? <span className="ml-1 opacity-70">{count(k)}</span> : null}
@@ -261,7 +327,7 @@ export default function HearingImportDialog({ open, onOpenChange, storeId, store
             <dl className="space-y-3 rounded-lg border p-3 text-sm">
               {summary.map((s) => (
                 <div key={s.label}>
-                  <dt className="text-xs font-semibold text-muted-foreground">{s.label}{sheet.pending.some((k) => RESERVATION_PENDING_ITEMS[k] === s.label) ? '（あとで確認）' : ''}</dt>
+                  <dt className="text-xs font-semibold text-muted-foreground">{s.label}{pendingLabels.includes(s.label) ? '（あとで確認）' : ''}</dt>
                   <dd className="whitespace-pre-wrap">{s.lines.join('\n')}</dd>
                 </div>
               ))}
@@ -291,7 +357,7 @@ export default function HearingImportDialog({ open, onOpenChange, storeId, store
               ) : isChange ? (
                 <Button disabled={busy} onClick={markDone} data-slot="hearing-change-done">{busy ? '保存中…' : '対応済みにする'}</Button>
               ) : (
-                <Button disabled={busy} onClick={createForm} data-slot="hearing-import-create">{busy ? '作成中…' : 'このフォームを作成'}</Button>
+                <Button disabled={busy} onClick={isSurvey ? createSurvey : createForm} data-slot="hearing-import-create">{busy ? '作成中…' : isSurvey ? 'このアンケートを作成' : 'このフォームを作成'}</Button>
               )}
             </div>
           </div>
