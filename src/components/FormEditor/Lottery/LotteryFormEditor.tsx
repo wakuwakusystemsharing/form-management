@@ -204,6 +204,12 @@ export default function LotteryFormEditor({ form, onUpdate, userRole = 'service_
             locked={prizesLocked}
             storeId={form.store_id}
             stockStatus={stockStatus}
+            formId={form.id}
+            onStockReset={(list) => {
+              const map: Record<string, LotteryPrizeStockStatus> = {};
+              list.forEach((s) => { map[s.id] = s; });
+              setStockStatus(map);
+            }}
             advanced={config.advanced}
             onAdvancedChange={(advanced) => setConfig({ advanced })}
           />
@@ -386,6 +392,15 @@ export default function LotteryFormEditor({ form, onUpdate, userRole = 'service_
                 <Textarea rows={4} value={config.messages.entry_text} onChange={(e) => setMsgs({ entry_text: e.target.value })} />
               </div>
             )}
+            <div className="space-y-2 border-t pt-5" data-slot="lottery-auto-send">
+              <div className="flex items-center gap-2">
+                <Checkbox id="auto_send" checked={config.messages.auto_send === true} onCheckedChange={(c) => setMsgs({ auto_send: c === true ? true : undefined })} />
+                <Label htmlFor="auto_send" className="cursor-pointer">抽選を行ったら自動的に結果をチャットに送信する</Label>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                チェックを入れると、{isDeferred ? '応募' : '抽選'}の結果が出たときに、上のテキストを自動で LINE のトークに送ります（「LINE に結果を送る」ボタンは出しません）。チェックを入れないときは、お客様がボタンを押したときに送ります。自動で送れなかったときだけ、ボタンを出します。
+              </p>
+            </div>
             <div className="space-y-3 border-t pt-5">
               <div className="flex items-center gap-2">
                 <Checkbox id="second_message_enabled" checked={!!config.basic_info.second_message?.enabled} onCheckedChange={(c) => setBasic({ second_message: { enabled: c === true, text: config.basic_info.second_message?.text || '' } })} />

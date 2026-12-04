@@ -38,6 +38,8 @@ export interface LotteryPrize {
   rank_color?: string;        // HEX。未設定は順位で 金 / 銀 / 銅 / グレー
   probability: number;        // 0〜100（%）。即時抽選のみ使用。全賞品の合計 ≤ 100
   stock: number | null;       // null = 無制限。後日抽選では「当選数」として必須
+  /** 在庫リセット: リセットした時点までに当選した数（その後の当選だけを在庫から引く。未設定 = リセットしていない。src/lib/lottery-engine.ts） */
+  stock_reset_base?: number;
   expires_in_days?: number;   // 当選日から N 日で失効（expires_at と排他。両方あれば expires_at 優先）
   expires_at?: string;        // 固定の失効日 'YYYY-MM-DD'（その日の 23:59:59 JST まで有効）
   redeem_note?: string;       // 例: 店頭でこの画面をご提示ください
@@ -94,6 +96,8 @@ export interface LotteryConfig {
     /** 後日抽選の応募完了時に LIFF から送るテキスト。{抽選日} も使える */
     entry_text: string;
     push_flex_enabled: boolean;          // Bot からの当選カード push（店舗にチャネルアクセストークンが必要）
+    /** 抽選を行ったら自動的に結果をチャットに送信する（既定 false。ON のとき「LINE に結果を送る」ボタンは出さない） */
+    auto_send?: boolean;
     flex_footer_button?: { label: string; url: string };
   };
   ui_settings: {

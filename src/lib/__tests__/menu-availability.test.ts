@@ -11,6 +11,7 @@ import {
   toMenuAvailabilityValue,
   validateMenuAvailability,
   menuAvailabilityFieldsToSave,
+  applyBusinessHoursToAvailability,
   describeMenuAvailability,
   parseJstDateTime,
   MENU_AVAILABILITY_RUNTIME_JS,
@@ -280,5 +281,78 @@ describe('埋め込み JS は TS 版と同じ結果を返す', () => {
     }
     const categories = [{ menus: [{ id: 'm1', display_period: { enabled: true, from: '2099-01-01T00:00' }, options: [{ id: 'o1', display_period: { enabled: true, until: '2000-01-01T00:00' } }] }], options: [{ id: 'co1' }] }];
     expect(rt.maPeriodHidden(categories, Date.now())).toEqual(collectPeriodHiddenIds(categories, Date.now()));
+  });
+});
+
+describe('この予約フォームの営業時間設定を反映', () => {
+  const base = toMenuAvailabilityValue(null);
+  const hours = {
+    monday: { open: '10:00', close: '19:00', closed: false },
+    tuesday: { open: '10:00', close: '19:00', closed: true },
+    wednesday: { open: '10:00', close: '19:00', closed: false },
+    thursday: { open: '10:00', close: '19:00', closed: false },
+    friday: { open: '10:00', close: '21:00', closed: false },
+    saturday: { open: '09:00', close: '18:00', closed: false },
+    sunday: { open: '09:00', close: '17:00', closed: false },
+  };
+
+  it('カレンダー表示モード: 曜日ごとの営業時間をそのまま入れる（定休日 = 対応しない）', () => {
+    const r = applyBusinessHoursToAvailability(base, { booking_mode: 'calendar', business_hours: hours });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.value.timeWindowEnabled).toBe(true);
+    expect(r.value.timeWindowMode).toBe('weekday');
+    expect(r.value.days.monday).toEqual({ enabled: true, ranges: [{ start: '10:00', end: '19:00' }] });
+    expect(r.value.days.tuesday.enabled).toBe(false);
+    expect(r.value.days.friday.ranges).toEqual([{ start: '10:00', end: '21:00' }]);
+    expect(r.value.days.sunday.ranges).toEqual([{ start: '09:00', end: '17:00' }]);
+    // 「毎日同じ時間帯」に切り替えたときのための、いちばん広い範囲
+    expect([r.value.timeWindowStart, r.value.timeWindowEnd]).toEqual(['09:00', '21:00']);
+    expect(r.value.holidayMode).toBe('follow');
+    // そのまま保存できる
+    expect(validateMenuAvailability(r.value)).toBeNull();
+    const saved = menuAvailabilityFieldsToSave(r.value);
+    expect(saved.time_window_days?.tuesday?.enabled).toBe(false);
+    expect(saved.time_window_days?.saturday).toEqual({ enabled: true, ranges: [{ start: '09:00', end: '18:00' }] });
+  });
+
+  it('祝日の営業時間が ON なら祝日の行に入れる。表示する期間・予約できる日の期間は変えない', () => {
+    const value = { ...base, displayEnabled: true, displayFrom: '2026-12-20T09:00', holidayMode: 'off' as const };
+    const r = applyBusinessHoursToAvailability(value, { business_hours: hours, holiday_hours: { enabled: true, open: '10:00', close: '15:00' } });
+    expect(r.ok && r.value.holidayMode).toBe('custom');
+    expect(r.ok && r.value.holidayRanges).toEqual([{ start: '10:00', end: '15:00' }]);
+    expect(r.ok && r.value.displayFrom).toBe('2026-12-20T09:00');
+    // 祝日の営業時間が OFF なら、その日の曜日の設定どおり
+    const off = applyBusinessHoursToAvailability(value, { business_hours: hours, holiday_hours: { enabled: false, open: '10:00', close: '15:00' } });
+    expect(off.ok && off.value.holidayMode).toBe('follow');
+  });
+
+  it('第三希望日時モード: そのモードの曜日別の受付時間（"0" = 日曜）を使う', () => {
+    const r = applyBusinessHoursToAvailability(base, {
+      booking_mode: 'multiple_dates',
+      business_hours: hours,
+      multiple_dates_settings: {
+        weekday_hours: {
+          '0': { open: '11:00', close: '16:00', closed: false },
+          '1': { open: '12:00', close: '20:00', closed: false },
+          '2': { open: '12:00', close: '20:00', closed: true },
+        },
+      },
+    });
+    expect(r.ok && r.value.days.sunday).toEqual({ enabled: true, ranges: [{ start: '11:00', end: '16:00' }] });
+    expect(r.ok && r.value.days.monday.ranges).toEqual([{ start: '12:00', end: '20:00' }]);
+    expect(r.ok && r.value.days.tuesday.enabled).toBe(false);
+    expect(r.ok && r.value.days.saturday.enabled).toBe(false); // 設定の無い曜日
+  });
+
+  it('営業時間が無い・営業している曜日が無いときは、理由を返して何も変えない', () => {
+    expect(applyBusinessHoursToAvailability(base, null).ok).toBe(false);
+    expect(applyBusinessHoursToAvailability(base, { business_hours: null }).ok).toBe(false);
+    const allClosed = Object.fromEntries(Object.entries(hours).map(([k, v]) => [k, { ...v, closed: true }]));
+    const r = applyBusinessHoursToAvailability(base, { business_hours: allClosed });
+    expect(r).toMatchObject({ ok: false });
+    // 終了が開始より前の曜日は「対応しない」
+    const broken = applyBusinessHoursToAvailability(base, { business_hours: { ...hours, monday: { open: '19:00', close: '10:00', closed: false } } });
+    expect(broken.ok && broken.value.days.monday.enabled).toBe(false);
   });
 });

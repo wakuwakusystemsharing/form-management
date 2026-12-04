@@ -284,6 +284,62 @@ export function computeRemainingEntries(
   return Math.max(0, window.max_entries - used);
 }
 
+// ---------------------------------------------------------------------------
+// 在庫リセット
+// ---------------------------------------------------------------------------
+// 「在庫リセット」= 賞品の残りを、設定した在庫の数に戻す。**抽選の履歴は消さない**。
+// 賞品に「リセットした時点までの当選数」（stock_reset_base）を持たせ、その後の当選だけを在庫から引く。
+// - 在庫から引く数 = 当選数（取り消しを除く）− stock_reset_base
+// - DB の在庫チェック（lottery_insert_entry_checked）は「当選数の合計 < 渡した在庫」で見るので、
+//   渡す在庫を「在庫 + stock_reset_base」にする（prizeStockCap）= DB の関数は変えない
+
+/** 賞品のリセットの基準（未設定・おかしい値は 0） */
+export function prizeResetBase(prize: Pick<LotteryPrize, 'stock_reset_base'> | null | undefined): number {
+  const n = prize ? prize.stock_reset_base : 0;
+  return typeof n === 'number' && Number.isInteger(n) && n > 0 ? n : 0;
+}
+
+/** 当選数の合計（賞品 ID → 件数）→ リセットのあとの当選数 */
+export function applyStockResetBases(
+  rawCounts: Record<string, number>,
+  prizes: Array<Pick<LotteryPrize, 'id' | 'stock_reset_base'> | null | undefined>
+): Record<string, number> {
+  const out: Record<string, number> = { ...rawCounts };
+  for (const p of prizes) {
+    if (!p) continue;
+    const base = prizeResetBase(p);
+    if (base > 0) out[p.id] = Math.max(0, (rawCounts[p.id] ?? 0) - base);
+  }
+  return out;
+}
+
+/** DB の在庫チェックに渡す在庫（当選数の合計と比べる上限）。無制限は null */
+export function prizeStockCap(prize: Pick<LotteryPrize, 'stock' | 'stock_reset_base'> | null | undefined): number | null {
+  if (!prize || prize.stock === null || prize.stock === undefined) return null;
+  return prize.stock + prizeResetBase(prize);
+}
+
+/**
+ * 在庫リセットをした設定を返す（元の設定は変えない）。
+ * @param rawIssued その賞品の、いまの当選数の合計（取り消しを除く）
+ * @returns 賞品が無ければ null
+ */
+export function resetPrizeStockInConfig<T extends { prizes: LotteryPrize[]; consolation_prize?: LotteryPrize }>(config: T, prizeId: string, rawIssued: number): T | null {
+  const base = Math.max(0, Math.floor(rawIssued));
+  const withBase = (p: LotteryPrize): LotteryPrize => {
+    const { stock_reset_base: _old, ...rest } = p;
+    void _old;
+    return base > 0 ? { ...rest, stock_reset_base: base } : rest;
+  };
+  if (config.prizes.some((p) => p.id === prizeId)) {
+    return { ...config, prizes: config.prizes.map((p) => (p.id === prizeId ? withBase(p) : p)) };
+  }
+  if (config.consolation_prize && config.consolation_prize.id === prizeId) {
+    return { ...config, consolation_prize: withBase(config.consolation_prize) };
+  }
+  return null;
+}
+
 /** 賞品ごとの在庫状況（設定在庫 − 発行済み）。無制限は remaining = null */
 export function computePrizeStockStatus(
   prizes: Array<Pick<LotteryPrize, 'id' | 'stock'>>,

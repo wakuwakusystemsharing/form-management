@@ -27,6 +27,10 @@ interface LotteryPrizeEditorProps {
   onAdvancedChange?: (advanced: NonNullable<LotteryConfig['advanced']>) => void;
   /** 賞品画像のアップロード先の店舗。省略時はアップロードできず URL の入力だけ */
   storeId?: string;
+  /** 抽選フォームの ID。あるときだけ「在庫リセット」を出す（POST /api/lotteries/[id]/stock-reset） */
+  formId?: string;
+  /** 在庫リセットのあと: 新しい在庫状況を親に渡す（賞品の stock_reset_base は onChange / onConsolationChange で渡す） */
+  onStockReset?: (prizes: LotteryPrizeStockStatus[]) => void;
 }
 
 /**
@@ -145,7 +149,40 @@ export default function LotteryPrizeEditor({
   advanced,
   onAdvancedChange,
   storeId,
+  formId,
+  onStockReset,
 }: LotteryPrizeEditorProps) {
+  // 在庫リセット: 確認を出している賞品・通信中の賞品・うまくいかなかった理由
+  const [resetAsking, setResetAsking] = useState<string | null>(null);
+  const [resetBusy, setResetBusy] = useState<string | null>(null);
+  const [resetError, setResetError] = useState<{ id: string; text: string } | null>(null);
+  const [resetDone, setResetDone] = useState<string | null>(null);
+  const resetStock = async (prizeId: string, patch: (p: Partial<LotteryPrize>) => void) => {
+    if (!formId || resetBusy) return;
+    setResetBusy(prizeId);
+    setResetError(null);
+    setResetDone(null);
+    try {
+      const res = await fetchWithAuth(`/api/lotteries/${formId}/stock-reset`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ prize_id: prizeId }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json) throw new Error((json && json.error) || '在庫リセットに失敗しました');
+      // 編集中の設定にも入れておく（このあと「更新」を押しても、リセットが元に戻らないように）
+      const base = typeof json.stock_reset_base === 'number' && json.stock_reset_base > 0 ? json.stock_reset_base : undefined;
+      patch({ stock_reset_base: base });
+      if (Array.isArray(json.prizes) && onStockReset) onStockReset(json.prizes as LotteryPrizeStockStatus[]);
+      setResetDone(prizeId);
+    } catch (e) {
+      setResetError({ id: prizeId, text: e instanceof Error ? e.message : '在庫リセットに失敗しました' });
+    } finally {
+      setResetBusy(null);
+      setResetAsking(null);
+    }
+  };
   const isInstant = lotteryType === 'instant';
   const adv = { no_lose: advanced?.no_lose === true, redistribute_on_sold_out: advanced?.redistribute_on_sold_out === true };
   // 現在の当選確率（在庫状況が取れているときだけ。在庫切れの再配分 / はずれ 0% を反映）
@@ -241,14 +278,49 @@ export default function LotteryPrizeEditor({
           // 入力中の値で残りを計算（保存前でも「この在庫にすると残り N」が分かる）
           const stock = typeof prize.stock === 'number' && Number.isFinite(prize.stock) ? prize.stock : null;
           const remaining = stock === null ? null : Math.max(0, stock - st.issued);
+          // 在庫リセット: 在庫に上限があり、当選が 1 件以上あるときだけ押せる
+          const canReset = !!formId && stock !== null;
           return (
-            <p className="text-xs text-muted-foreground" data-slot="prize-stock-status">
-              現在の残り：
-              <strong className={remaining === 0 ? 'text-destructive' : 'text-foreground'}>
-                {remaining === null ? '無制限' : `${remaining}`}
-              </strong>
-              {`（当選 ${st.issued} 件）`}
-            </p>
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <p className="text-xs text-muted-foreground" data-slot="prize-stock-status">
+                  現在の残り：
+                  <strong className={remaining === 0 ? 'text-destructive' : 'text-foreground'}>
+                    {remaining === null ? '無制限' : `${remaining}`}
+                  </strong>
+                  {`（当選 ${st.issued} 件）`}
+                </p>
+                {canReset && resetAsking !== prize.id && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-7 px-2 text-xs"
+                    disabled={st.issued === 0 || resetBusy !== null}
+                    onClick={() => { setResetAsking(prize.id); setResetError(null); setResetDone(null); }}
+                    data-slot="prize-stock-reset"
+                  >
+                    在庫リセット
+                  </Button>
+                )}
+              </div>
+              {canReset && resetAsking === prize.id && (
+                <div className="rounded-md border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900" role="alertdialog" data-slot="prize-stock-reset-confirm">
+                  <p className="font-medium">本当にリセットしますか？</p>
+                  <p className="mt-0.5">「{prize.name || 'この賞品'}」の残りを {stock} に戻します（いまの残り {remaining}）。これまでの当選の履歴は消えません。「はい」を押すとすぐに反映され、元に戻せません。</p>
+                  <div className="mt-2 flex gap-2">
+                    <Button type="button" size="sm" className="h-7 px-3 text-xs" disabled={resetBusy !== null} onClick={() => resetStock(prize.id, patch)} data-slot="prize-stock-reset-yes">
+                      {resetBusy === prize.id ? 'リセット中…' : 'はい'}
+                    </Button>
+                    <Button type="button" size="sm" variant="outline" className="h-7 px-3 text-xs" disabled={resetBusy !== null} onClick={() => setResetAsking(null)} data-slot="prize-stock-reset-no">
+                      いいえ
+                    </Button>
+                  </div>
+                </div>
+              )}
+              {resetDone === prize.id && <p className="text-xs text-emerald-700" data-slot="prize-stock-reset-done">在庫をリセットしました。</p>}
+              {resetError && resetError.id === prize.id && <p className="text-xs text-destructive" role="alert">{resetError.text}</p>}
+            </div>
           );
         })()}
       </div>

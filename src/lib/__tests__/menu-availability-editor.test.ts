@@ -44,6 +44,17 @@ describe('MenuAvailabilityEditor', () => {
     expect((html.match(/data-slot="menu-time-window-day"/g) || []).length).toBe(8);
   });
 
+  it('「この予約フォームの営業時間設定を反映」ボタンは、予約フォームの設定を渡したときだけ出す（対応時間設定が OFF でも出す）', () => {
+    expect(draw(toMenuAvailabilityValue(null))).not.toContain('この予約フォームの営業時間設定を反映');
+    const html = renderToStaticMarkup(createElement(MenuAvailabilityEditor, {
+      value: toMenuAvailabilityValue(null), onChange: () => {}, kind: 'option', theme: 'light',
+      calendarSettings: { business_hours: { monday: { open: '10:00', close: '19:00', closed: false } } },
+    }));
+    expect(html).toContain('data-slot="menu-time-window-copy-button"');
+    expect(html).toContain('この予約フォームの営業時間設定を反映');
+    expect(html).toContain('このオプションの対応時間に入れます');
+  });
+
   it('期間を ON にすると入力欄を出し、保存できない理由を出す', () => {
     const html = draw({ ...toMenuAvailabilityValue(null), displayEnabled: true, displayFrom: '2026-12-20T09:00', bookingEnabled: true, bookingFrom: '2026-12-20' }, 'menu', '理由です');
     expect(html).toContain('value="2026-12-20T09:00"');

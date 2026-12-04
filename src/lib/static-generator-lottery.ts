@@ -63,6 +63,8 @@ export class StaticLotteryGenerator {
         lose_text: config.messages.lose_text,
         entry_text: config.messages.entry_text,
       },
+      // 抽選を行ったら自動的に結果をチャットに送信する（ON のとき「LINE に結果を送る」ボタンは出さない）
+      auto_send: config.messages.auto_send === true,
       second_message:
         config.basic_info.second_message?.enabled && config.basic_info.second_message.text.trim()
           ? config.basic_info.second_message.text.trim()
@@ -1094,9 +1096,12 @@ export class StaticLotteryGenerator {
             // 再度抽選できるか: 即時抽選で、サーバーが返した残り回数が 1 以上（参加回数「期間中 N 回」で N ≥ 2 など）
             var remaining = typeof result.remaining_entries === 'number' ? result.remaining_entries : null;
             var canRetry = !isEntry && FORM_CONFIG.lottery_type === 'instant' && opts.canRetry !== false && remaining !== null && remaining > 0;
-            html += '<div class="result-actions">';
-            if (!opts.existing || !result.__sent) {
-                html += '<button type="button" class="submit-button" id="sendButton" onclick="sendResult()">' + (IS_PREVIEW ? 'LINE に結果を送る（プレビュー）' : 'LINE に結果を送る') + '</button>';
+            // 自動で送る設定のとき、いま出たばかりの結果は自動でトークに送る（ボタンは出さない。送れなかったときだけ出す）
+            var autoSend = FORM_CONFIG.auto_send === true && !opts.existing;
+            if (autoSend) html += '<p class="result-auto-send" id="autoSendNote" aria-live="polite"></p>';
+            html += '<div class="result-actions" id="resultActions">';
+            if (!autoSend && (!opts.existing || !result.__sent)) {
+                html += sendButtonHtml();
             }
             if (canRetry) {
                 html += '<button type="button" class="secondary-button" onclick="retryDraw()">再度抽選する' + (remaining !== null ? '<small>あと ' + remaining + ' 回</small>' : '') + '</button>';
@@ -1118,6 +1123,7 @@ export class StaticLotteryGenerator {
             if (!opts.existing || opts.canRetry === false || opts.fromList) {
                 setTimeout(function () { if (panel.scrollIntoView) panel.scrollIntoView({ behavior: REDUCED_MOTION ? 'auto' : 'smooth', block: 'start' }); }, 100);
             }
+            if (autoSend) autoSendResult(result);
             // 抽選直後は在庫と当選一覧をサーバーの最新に合わせる
             if (!opts.existing && !IS_PREVIEW) { refreshStock(); loadMyWins(); }
         }
@@ -1196,11 +1202,54 @@ export class StaticLotteryGenerator {
                 setTimeout(function () { btn.textContent = original; }, 1200);
             }).catch(function () {});
         }
+        function sendButtonHtml() {
+            return '<button type="button" class="submit-button" id="sendButton" onclick="sendResult()">' + (IS_PREVIEW ? 'LINE に結果を送る（プレビュー）' : 'LINE に結果を送る') + '</button>';
+        }
+        function resultMessages(result) {
+            var messages = [{ type: 'text', text: result.message_text }];
+            if (result.second_message && result.second_message.text) messages.push({ type: 'text', text: result.second_message.text });
+            return messages;
+        }
+        // ---- 抽選を行ったら自動的に結果をチャットに送信する ----
+        // 結果の画面は閉じない（お客様が結果を見られるように）。同じ結果は 1 回だけ送る。
+        // 送れなかったとき（LINE の外で開いている・送信の失敗）は「LINE に結果を送る」ボタンを出して、手で送れるようにする
+        var autoSentIds = {};
+        function setAutoSendNote(text, isError) {
+            var note = $('autoSendNote');
+            if (!note) return;
+            note.textContent = text;
+            note.classList.toggle('is-error', !!isError);
+        }
+        function showSendFallback() {
+            var actions = $('resultActions');
+            if (actions && !$('sendButton')) actions.insertAdjacentHTML('afterbegin', sendButtonHtml());
+            setAutoSendNote('結果を自動で送信できませんでした。下のボタンから送信してください。', true);
+        }
+        async function autoSendResult(result) {
+            if (!result || !result.entry) return;
+            if (IS_PREVIEW) {
+                setAutoSendNote('（プレビュー）実際のフォームでは、ここで結果が自動で LINE のトークに送信されます。', false);
+                return;
+            }
+            var key = String(result.entry.id || '');
+            if (autoSentIds[key]) return;
+            autoSentIds[key] = true;
+            if (isOutsideLineClient()) { showSendFallback(); return; }
+            setAutoSendNote('結果を LINE のトークに送信しています…', false);
+            try {
+                await liff.sendMessages(resultMessages(result));
+                result.__sent = true;
+                await markMessageSent();
+                setAutoSendNote('結果を LINE のトークに送信しました。', false);
+            } catch (err) {
+                console.error('auto sendMessages failed', err);
+                showSendFallback();
+            }
+        }
         async function sendResult() {
             var result = state.result;
             if (!result) return;
-            var messages = [{ type: 'text', text: result.message_text }];
-            if (result.second_message && result.second_message.text) messages.push({ type: 'text', text: result.second_message.text });
+            var messages = resultMessages(result);
             if (IS_PREVIEW) {
                 alert('（プレビュー）LINE に送る内容:\\n\\n' + messages.map(function (m) { return m.text; }).join('\\n\\n---\\n\\n'));
                 return;
@@ -1745,6 +1794,8 @@ export class StaticLotteryGenerator {
         .confirm-yes { background: var(--primary-color); color: var(--white); }
         .confirm-yes:disabled { opacity: .6; }
         .result-actions { margin-top: 18px; }
+        .result-auto-send { margin-top: 14px; font-size: 13px; color: #2e7d32; min-height: 1.4em; }
+        .result-auto-send.is-error { color: #b3261e; }
         .result-actions .submit-button + .secondary-button, .result-actions .secondary-button + .secondary-button { margin-top: 10px; }
         .secondary-button { display: block; width: 100%; min-height: 48px; padding: 10px 14px; font-size: 15px; font-weight: 700; color: var(--primary-color); background: var(--white); border: 2px solid var(--primary-color); border-radius: 6px; }
         .secondary-button small { display: block; font-size: 11px; font-weight: 500; color: #888; margin-top: 2px; }

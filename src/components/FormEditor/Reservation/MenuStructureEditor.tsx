@@ -193,6 +193,8 @@ interface MenuOptionModalProps {
   onSave: (option: MenuOption) => void;
   option?: MenuOption;
   theme?: 'light' | 'dark';
+  /** その予約フォームの営業時間・ルール（対応時間設定の「営業時間設定を反映」ボタンに使う） */
+  calendarSettings?: Form['config']['calendar_settings'] | null;
 }
 
 interface SubMenuItemModalProps {
@@ -852,7 +854,8 @@ const MenuOptionModal: React.FC<MenuOptionModalProps> = ({
   onClose,
   onSave,
   option,
-  theme = 'dark'
+  theme = 'dark',
+  calendarSettings,
 }) => {
   const themeClasses = getThemeClasses(theme);
   const [name, setName] = useState('');
@@ -1088,6 +1091,7 @@ const MenuOptionModal: React.FC<MenuOptionModalProps> = ({
               kind="option"
               error={availabilityError}
               theme={theme}
+              calendarSettings={calendarSettings ?? null}
             />
 
             {/* このオプションの枠数設定 */}
@@ -1656,6 +1660,7 @@ const MenuItemModal: React.FC<MenuItemModalProps> = ({
               kind={asCategoryOption ? 'option' : 'menu'}
               error={availabilityError}
               theme={theme}
+              calendarSettings={form.config?.calendar_settings ?? null}
             />
 
             {/* このメニュー（カテゴリー共通オプション）の枠数設定 */}
@@ -1830,6 +1835,7 @@ const MenuItemModal: React.FC<MenuItemModalProps> = ({
         onSave={handleSaveOption}
         option={selectedOption}
         theme={theme}
+        calendarSettings={form.config?.calendar_settings ?? null}
       />
 
       <SubMenuItemModal
