@@ -13,7 +13,9 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Textarea } from '@/components/ui/textarea';
 import { useToast } from '@/components/ui/use-toast';
 import { fetchWithAuth } from '@/lib/client-auth';
-import { buildReservationConfigFromHearing, hearingImportTodos, RESERVATION_PENDING_ITEMS, summarizeChangeRequest, summarizeReservationHearing } from '@/lib/hearing-sheet';
+import { buildReservationConfigFromHearing, hearingImportTodos, hearingStatusLabel, matchesStoreName, pickStoreSheetRows, RESERVATION_PENDING_ITEMS, summarizeChangeRequest, summarizeReservationHearing } from '@/lib/hearing-sheet';
+
+export { matchesStoreName };
 import type { Form } from '@/types/form';
 import type { HearingKind, HearingSheet } from '@/types/hearing';
 
@@ -29,18 +31,13 @@ interface Props {
   onImported: (form: Form) => void;
   /** 開いたときに出す一覧（既定は新しいフォーム） */
   initialTab?: HearingKind;
-}
-
-/** 店舗名が同じ・含むシートを先に並べる */
-export function matchesStoreName(sheetStore: string, storeName: string): boolean {
-  const a = sheetStore.replace(/\s/g, '').toLowerCase();
-  const b = storeName.replace(/\s/g, '').toLowerCase();
-  return !!a && !!b && (a.includes(b) || b.includes(a));
+  /** 取り込んだ・対応済みにした・戻した とき（店舗ページの件数の読み込み直し） */
+  onChanged?: () => void;
 }
 
 const newId = (prefix: string) => `${prefix}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 
-export default function HearingImportDialog({ open, onOpenChange, storeId, storeName, tenantSlug, onImported, initialTab = 'reservation' }: Props) {
+export default function HearingImportDialog({ open, onOpenChange, storeId, storeName, tenantSlug, onImported, initialTab = 'reservation', onChanged }: Props) {
   const { toast } = useToast();
   const [rows, setRows] = useState<Row[] | null>(null);
   const [error, setError] = useState('');
@@ -48,30 +45,36 @@ export default function HearingImportDialog({ open, onOpenChange, storeId, store
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState<HearingKind>(initialTab);
+  /** 取り込んだ・対応済みにしたシートも出す（戻すため） */
+  const [showDone, setShowDone] = useState(false);
+  const [confirmUndo, setConfirmUndo] = useState(false);
 
   const load = useCallback(async () => {
     setRows(null);
     setError('');
     try {
-      const res = await fetchWithAuth(`/api/hearing-sheets?tenant=${encodeURIComponent(tenantSlug)}&status=ready&internal=1`, { credentials: 'include' });
+      const res = await fetchWithAuth(`/api/hearing-sheets?tenant=${encodeURIComponent(tenantSlug)}${showDone ? '' : '&status=ready'}&internal=1`, { credentials: 'include' });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(json.error || 'ヒアリングシートの取得に失敗しました');
-      const list: Row[] = json.sheets || [];
-      // この店舗の名前のシートを先に
-      list.sort((a, b) => Number(matchesStoreName(b.store_name, storeName)) - Number(matchesStoreName(a.store_name, storeName)));
-      setRows(list);
+      // この店舗の名前のシートを先に。戻すときは、この店舗で取り込んだ / 対応済みにしたシートも後ろに
+      setRows(pickStoreSheetRows<Row>(json.sheets || [], { id: storeId, name: storeName }, showDone));
     } catch (e) {
       setError(e instanceof Error ? e.message : 'ヒアリングシートの取得に失敗しました');
       setRows([]);
     }
-  }, [tenantSlug, storeName]);
+  }, [tenantSlug, storeName, storeId, showDone]);
 
   useEffect(() => {
     if (!open) return;
     setSheet(null);
-    setTab(initialTab);
     void load();
-  }, [open, load, initialTab]);
+  }, [open, load]);
+
+  // 開いたときだけ、最初のタブに合わせる（「対応済みも表示」は閉じたら元に戻す）
+  useEffect(() => {
+    if (open) setTab(initialTab);
+    else setShowDone(false);
+  }, [open, initialTab]);
 
   const openSheet = async (id: string) => {
     setBusy(true);
@@ -80,6 +83,7 @@ export default function HearingImportDialog({ open, onOpenChange, storeId, store
       const json = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(json.error || 'ヒアリングシートの取得に失敗しました');
       setSheet(json.sheet);
+      setConfirmUndo(false);
       setNote(json.sheet.internal_note || '');
     } catch (e) {
       toast({ title: 'エラー', description: e instanceof Error ? e.message : 'ヒアリングシートの取得に失敗しました', variant: 'destructive' });
@@ -107,9 +111,32 @@ export default function HearingImportDialog({ open, onOpenChange, storeId, store
       if (!res.ok) throw new Error(json.error || '対応済みにできませんでした');
       toast({ title: '対応済みにしました' });
       setSheet(null);
+      onChanged?.();
       void load();
     } catch (e) {
       toast({ title: 'エラー', description: e instanceof Error ? e.message : '対応済みにできませんでした', variant: 'destructive' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** 取り込み・対応済みを取り消して、未反映 / 未対応に戻す（作ったフォームは消さない） */
+  const undo = async () => {
+    if (!sheet || busy) return;
+    setBusy(true);
+    try {
+      const res = await fetchWithAuth(`/api/hearing-sheets/${sheet.id}/import`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
+        body: JSON.stringify({ undo: true }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || '元に戻せませんでした');
+      toast({ title: sheet.kind === 'change' ? '未対応に戻しました' : '未反映に戻しました', description: sheet.kind === 'change' ? undefined : '作ったフォームは残っています。要らないときは、フォームの一覧から削除してください。' });
+      setSheet(null);
+      onChanged?.();
+      void load();
+    } catch (e) {
+      toast({ title: 'エラー', description: e instanceof Error ? e.message : '元に戻せませんでした', variant: 'destructive' });
     } finally {
       setBusy(false);
     }
@@ -151,6 +178,7 @@ export default function HearingImportDialog({ open, onOpenChange, storeId, store
         description: marked.ok ? 'LIFF ID などを設定して「更新」を押すと完成です。' : 'フォームはできましたが、シートを「反映済み」にできませんでした。',
       });
       onImported(savedJson as Form);
+      onChanged?.();
       onOpenChange(false);
     } catch (e) {
       const message = e instanceof Error ? e.message : 'フォーム作成に失敗しました';
@@ -166,6 +194,7 @@ export default function HearingImportDialog({ open, onOpenChange, storeId, store
   };
 
   const isChange = sheet?.kind === 'change';
+  const isDone = sheet?.status === 'imported';
   const summary = !sheet ? [] : sheet.change ? summarizeChangeRequest(sheet.change) : summarizeReservationHearing(sheet.data);
   const todos = sheet && !isChange ? hearingImportTodos(sheet) : [];
   const shownRows = (rows || []).filter((r) => r.kind === tab);
@@ -190,6 +219,10 @@ export default function HearingImportDialog({ open, onOpenChange, storeId, store
                 </button>
               ))}
             </div>
+            <label className="flex w-fit cursor-pointer items-center gap-2 text-xs text-muted-foreground">
+              <input type="checkbox" className="h-3.5 w-3.5" checked={showDone} onChange={(e) => setShowDone(e.target.checked)} data-slot="hearing-import-show-done" />
+              この店舗で取り込んだ・対応済みにしたシートも表示（元に戻すとき）
+            </label>
             {error && <p className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</p>}
             {rows === null ? (
               <p className="py-8 text-center text-sm text-muted-foreground">読み込み中…</p>
@@ -203,7 +236,7 @@ export default function HearingImportDialog({ open, onOpenChange, storeId, store
                     className={`flex w-full flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border p-3 text-left hover:bg-muted/50 ${mine ? 'border-foreground/40' : ''}`}>
                     <span className="font-medium">{r.store_name}</span>
                     <span className="text-sm text-muted-foreground">{r.title || '（フォーム名なし）'}</span>
-                    {mine && <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs text-emerald-800">この店舗</span>}
+                    {r.status === 'imported' ? <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-700" data-slot="hearing-import-done-badge">{hearingStatusLabel(r.kind, r.status)}</span> : mine && <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs text-emerald-800">この店舗</span>}
                     {r.pending.length > 0 && <span className="text-xs text-amber-700">あとで確認 {r.pending.length} 件</span>}
                     <span className="ml-auto text-xs text-muted-foreground">{r.meeting_date || ''}{r.staff_name ? `　${r.staff_name}` : ''}</span>
                   </button>
@@ -220,7 +253,7 @@ export default function HearingImportDialog({ open, onOpenChange, storeId, store
               <span className="font-medium">{sheet.store_name}</span>
               <span className="ml-2 text-muted-foreground">{sheet.meeting_date || ''}{sheet.staff_name ? `　担当: ${sheet.staff_name}` : ''}</span>
             </p>
-            {otherStore && (
+            {otherStore && !isDone && (
               <p className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-800" data-slot="hearing-import-other-store">
                 シートの店舗名（{sheet.store_name}）が、いま開いている店舗（{storeName}）と違います。{isChange ? '変更する店舗' : '作る先の店舗'}を確かめてください。
               </p>
@@ -233,7 +266,7 @@ export default function HearingImportDialog({ open, onOpenChange, storeId, store
                 </div>
               ))}
             </dl>
-            {todos.length > 0 && (
+            {todos.length > 0 && !isDone && (
               <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm" data-slot="hearing-import-todos">
                 <p className="mb-1 font-semibold text-amber-900">作ったあとにやること</p>
                 <ul className="list-disc space-y-0.5 pl-5 text-amber-900">{todos.map((t) => <li key={t}>{t}</li>)}</ul>
@@ -245,7 +278,17 @@ export default function HearingImportDialog({ open, onOpenChange, storeId, store
             </div>
             <div className="flex justify-end gap-2">
               <Button variant="outline" disabled={busy} onClick={() => onOpenChange(false)}>閉じる</Button>
-              {isChange ? (
+              {isDone ? (
+                confirmUndo ? (
+                  <span className="flex flex-wrap items-center gap-2 text-sm" data-slot="hearing-undo-confirm">
+                    {isChange ? '未対応に戻しますか？' : '未反映に戻しますか？（作ったフォームは消えません）'}
+                    <Button variant="destructive" disabled={busy} onClick={undo} data-slot="hearing-undo-yes">{busy ? '保存中…' : 'はい'}</Button>
+                    <Button variant="outline" disabled={busy} onClick={() => setConfirmUndo(false)}>いいえ</Button>
+                  </span>
+                ) : (
+                  <Button variant="outline" disabled={busy} onClick={() => setConfirmUndo(true)} data-slot="hearing-undo">{isChange ? '未対応に戻す' : '未反映に戻す'}</Button>
+                )
+              ) : isChange ? (
                 <Button disabled={busy} onClick={markDone} data-slot="hearing-change-done">{busy ? '保存中…' : '対応済みにする'}</Button>
               ) : (
                 <Button disabled={busy} onClick={createForm} data-slot="hearing-import-create">{busy ? '作成中…' : 'このフォームを作成'}</Button>
