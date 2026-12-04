@@ -268,6 +268,48 @@ describe('抽選のシート', () => {
   });
 });
 
+describe('寄せ書きのシート', () => {
+  it('どの欄も空で渡せる（題名は「寄せ書き」）。お題は、題を入れたら期間が要る', async () => {
+    state.env = 'local';
+    const common = { kind: 'wall', status: 'ready', tenant: 'demo', store_name: '寄せ書き店', meeting_date: '2026-12-04' };
+    const bad = await CREATE(req('/api/hearing-sheets', 'POST', { ...common, wall: { topic_title: '今年のひとこと' } }) as never);
+    expect(bad.status).toBe(400);
+    const created = await CREATE(req('/api/hearing-sheets', 'POST', { ...common, wall: { moderation: 'approval', daily_max: 3 } }) as never);
+    expect(created.status).toBe(201);
+    const { sheet } = await created.json();
+    expect(sheet).toMatchObject({ kind: 'wall', title: '寄せ書き' });
+    const list = await (await LIST(req('/api/hearing-sheets?tenant=demo') as never)).json();
+    expect('wall' in list.sheets.find((s: { id: string }) => s.id === sheet.id)).toBe(false);
+    const one = await (await ONE(req(`/api/hearing-sheets/${sheet.id}`) as never, p(sheet.id))).json();
+    expect(one.sheet.wall).toMatchObject({ moderation: 'approval', daily_max: 3 });
+    expect(one.sheet.lottery).toBeNull();
+    const imported = await IMPORT(req(`/api/hearing-sheets/${sheet.id}/import`, 'POST', { store_id: 'st0001', form_id: 'wall' }) as never, p(sheet.id));
+    expect((await imported.json()).sheet).toMatchObject({ status: 'imported', imported_store_id: 'st0001' });
+  });
+
+  it('反映と同じ手順（いまの設定を読む → 重ねて保存 → お題を作る）を、既存の寄せ書きの処理が受け付ける', async () => {
+    state.env = 'local';
+    fs.mkdirSync(path.join(tmp, 'data'), { recursive: true });
+    fs.writeFileSync(path.join(tmp, 'data', 'stores.json'), JSON.stringify([{ id: 'st_wl', name: '寄せ書き店' }]));
+    const wall = await import('@/lib/wall-service');
+    const { buildWallSettingsFromHearing, normalizeWallHearing, wallTopicFromHearing } = await import('@/lib/hearing-wall');
+    // 先に、店舗が公開と LIFF ID と色を設定している
+    const first = await wall.getWallSettings('st_wl');
+    if (!first.ok) throw new Error('設定を読めません');
+    const before = await wall.saveWallSettings('st_wl', { ...first.settings, enabled: true, liff_id: '1234567890-AbCdEfGh', ng_words: ['前の言葉'], theme: { ...first.settings.theme, note_colors: ['#111111', '#222222', '#333333'], title: '前の見出し' } });
+    if (!before.ok) throw new Error('設定を保存できません');
+    const d = normalizeWallHearing({ subtitle: 'ひとことお願いします', preset: 'chalkboard', moderation: 'approval', daily_max: 3, access_mode: 'friend_to_post', ng_words_text: '他店、前の言葉', empathy_enabled: true, topic_title: '今年のひとこと', topic_starts_on: '2026-12-10', topic_ends_on: '2026-12-31' });
+    const saved = await wall.saveWallSettings('st_wl', buildWallSettingsFromHearing(d, before.settings));
+    if (!saved.ok) throw new Error(`保存できません: ${saved.error}`);
+    expect(saved.settings).toMatchObject({ enabled: true, liff_id: '1234567890-AbCdEfGh', moderation: 'approval', daily_max: 3, access_mode: 'friend_to_post', empathy_enabled: true, ng_words: ['前の言葉', '他店'] });
+    expect(saved.settings.theme).toMatchObject({ title: '前の見出し', subtitle: 'ひとことお願いします', preset: 'chalkboard', note_colors: ['#111111', '#222222', '#333333'] });
+    const topic = await wall.saveWallTopicAdmin('st_wl', null, wallTopicFromHearing(d));
+    expect(topic.ok).toBe(true);
+    const topics = await wall.listWallTopicsAdmin('st_wl');
+    expect(topics.ok && topics.topics.map((t) => t.title)).toEqual(['今年のひとこと']);
+  });
+});
+
 describe('テナントの分離', () => {
   it('システム管理者は、ほかのテナントのシートを見られない・変えられない', async () => {
     const { sheet } = await (await CREATE(req('/api/hearing-sheets', 'POST', sheetBody()))).json(); // orga のシート

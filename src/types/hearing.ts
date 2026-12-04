@@ -4,7 +4,7 @@
  */
 
 /** シートの種類: reservation = 予約フォームの新規作成 / survey = アンケートフォームの新規作成 / change = 既存のフォームなどの変更の依頼（自動では反映しない） */
-export type HearingKind = 'reservation' | 'survey' | 'lottery' | 'change';
+export type HearingKind = 'reservation' | 'survey' | 'lottery' | 'wall' | 'change';
 
 /** draft = 入力中 / ready = 未反映（取り込み待ち）/ imported = 反映済み */
 export type HearingStatus = 'draft' | 'ready' | 'imported';
@@ -148,6 +148,37 @@ export interface LotteryHearingData {
   memo: string;
 }
 
+/** 寄せ書き（1 店舗に 1 つ。取り込みは「その店舗の設定に反映する」）のヒアリング内容 */
+export interface WallHearingData {
+  /** ボードの見出し・説明・書くときの例文 */
+  title: string;
+  subtitle: string;
+  placeholder: string;
+  // ---- 見た目（詳細） ----
+  preset: 'cork' | 'wood' | 'paper' | 'chalkboard';
+  font: 'rounded' | 'standard' | 'handwriting';
+  note_shape: 'square' | 'rounded' | 'landscape';
+  note_pin: 'pin' | 'tape' | 'magnet' | 'none';
+  // ---- 投稿のルール ----
+  /** instant = 貼るとすぐ表示 / approval = お店が確認してから表示 */
+  moderation: 'instant' | 'approval';
+  /** 1 人が 1 日に貼れる枚数（1〜10） */
+  daily_max: number;
+  access_mode: 'login' | 'friend_to_post' | 'friend_only';
+  /** 追加の NG ワード（「、」か改行で区切って入れる） */
+  ng_words_text: string;
+  // ---- 追加の機能 ----
+  empathy_enabled: boolean;
+  empathy_show_count: boolean;
+  customer_pick_enabled: boolean;
+  /** 最初のお題（任意。題が空なら作らない） */
+  topic_title: string;
+  topic_description: string;
+  topic_starts_on: string;
+  topic_ends_on: string;
+  memo: string;
+}
+
 /** アンケートフォームのヒアリング内容 */
 export interface SurveyHearingData {
   form_name: string;
@@ -223,6 +254,8 @@ export interface HearingSheet {
   survey: SurveyHearingData | null;
   /** 抽選フォームの内容（kind = lottery のときだけ） */
   lottery: LotteryHearingData | null;
+  /** 寄せ書きの内容（kind = wall のときだけ） */
+  wall: WallHearingData | null;
   /** 「あとで確認」の印を付けた項目のキー */
   pending: string[];
   /** 構築する人だけが見るメモ（ヒアリングシートの画面には出さない） */
