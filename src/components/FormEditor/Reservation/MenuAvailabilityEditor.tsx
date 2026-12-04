@@ -8,12 +8,14 @@
  * メニュー編集・オプション編集・カテゴリー共通オプションの編集モーダルで使う。
  * 純粋ロジックは src/lib/menu-availability.ts
  */
-import React from 'react';
+import React, { useState } from 'react';
 import { getThemeClasses, ThemeType } from '../FormEditorTheme';
 import {
   MENU_DAY_RANGES_MAX,
   MENU_WINDOW_DAY_LABELS,
   MENU_WINDOW_WEEKDAYS,
+  applyBusinessHoursToAvailability,
+  type BusinessHoursSource,
   type MenuAvailabilityValue,
   type MenuTimeRange,
   type MenuWindowWeekday,
@@ -27,6 +29,8 @@ interface Props {
   /** 保存できない所の説明（あれば赤字で出す） */
   error?: string | null;
   theme?: ThemeType;
+  /** その予約フォームの「営業時間・ルール」の設定。渡したときだけ「この予約フォームの営業時間設定を反映」ボタンを出す */
+  calendarSettings?: BusinessHoursSource | null;
 }
 
 interface ToggleProps {
@@ -114,8 +118,19 @@ function RangesEditor({ ranges, onChange, label, themeClasses }: RangesProps) {
   );
 }
 
-export default function MenuAvailabilityEditor({ value, onChange, kind, error, theme = 'dark' }: Props) {
+export default function MenuAvailabilityEditor({ value, onChange, kind, error, theme = 'dark', calendarSettings }: Props) {
   const themeClasses = getThemeClasses(theme);
+  // 「この予約フォームの営業時間設定を反映」の結果（反映した / できなかった理由）
+  const [copyNote, setCopyNote] = useState<{ ok: boolean; text: string } | null>(null);
+  const copyBusinessHours = () => {
+    const result = applyBusinessHoursToAvailability(value, calendarSettings);
+    if (!result.ok) {
+      setCopyNote({ ok: false, text: result.error });
+      return;
+    }
+    onChange(result.value);
+    setCopyNote({ ok: true, text: '営業時間設定を反映しました（曜日ごとの設定になります。下の「保存」を押すまで確定しません）' });
+  };
   const word = kind === 'menu' ? 'メニュー' : 'オプション';
   const set = (patch: Partial<MenuAvailabilityValue>) => onChange({ ...value, ...patch });
   const setDay = (key: MenuWindowWeekday, patch: Partial<MenuAvailabilityValue['days'][MenuWindowWeekday]>) =>
@@ -157,6 +172,27 @@ export default function MenuAvailabilityEditor({ value, onChange, kind, error, t
             themeClasses={themeClasses}
           />
         </div>
+
+        {calendarSettings !== undefined && (
+          <div className="mt-3" data-slot="menu-time-window-copy">
+            <button
+              type="button"
+              onClick={copyBusinessHours}
+              className={`px-3 py-1.5 text-xs rounded-md ${themeClasses.button.secondary}`}
+              data-slot="menu-time-window-copy-button"
+            >
+              この予約フォームの営業時間設定を反映
+            </button>
+            <p className={`text-xs ${themeClasses.text.tertiary} mt-1`}>
+              「営業時間・ルール」の日時選択モードの営業時間（曜日ごとの時間・定休日・祝日の営業時間）を、そのままこの{word}の対応時間に入れます。いまの対応時間の内容は置き換わります。
+            </p>
+            {copyNote && (
+              <p className={`text-xs mt-1 ${copyNote.ok ? 'text-emerald-500' : 'text-red-500'}`} role="status" data-slot="menu-time-window-copy-note">
+                {copyNote.text}
+              </p>
+            )}
+          </div>
+        )}
 
         {value.timeWindowEnabled && (
           <div className="mt-3 space-y-3">

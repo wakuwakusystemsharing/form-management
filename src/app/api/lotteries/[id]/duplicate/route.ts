@@ -24,8 +24,9 @@ export async function POST(
     config.basic_info.title = `${config.basic_info.title || ''}（コピー）`;
     config.basic_info.liff_id = '';
     // 賞品 ID は引換・在庫の集計キーなので新しい ID に振り直す
-    config.prizes = config.prizes.map((p) => ({ ...p, id: generateLotteryId() }));
-    if (config.consolation_prize) config.consolation_prize = { ...config.consolation_prize, id: generateLotteryId() };
+    // 在庫リセットの基準（stock_reset_base）は元のフォームの履歴の数なので、コピーには持たせない
+    config.prizes = config.prizes.map((p) => ({ ...p, id: generateLotteryId(), stock_reset_base: undefined }));
+    if (config.consolation_prize) config.consolation_prize = { ...config.consolation_prize, id: generateLotteryId(), stock_reset_base: undefined };
 
     let newId = generateLotteryId();
     while (await lotteryFormIdExists(newId)) newId = generateLotteryId();

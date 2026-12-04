@@ -8,6 +8,7 @@ const repo = vi.hoisted(() => ({
   insertLotteryEntryChecked: vi.fn(),
   redeemCodeExists: vi.fn(),
   updateLotteryEntry: vi.fn(),
+  updateLotteryForm: vi.fn(),
   listUserEntries: vi.fn(),
 }));
 const customers = vi.hoisted(() => ({

@@ -94,6 +94,9 @@ export function normalizeLotteryPrize(raw: unknown, index: number): LotteryPrize
     probability: num(p.probability, 0),
     stock,
   };
+  // 在庫リセットの基準（リセットした時点までの当選数）。1 以上の整数のときだけ持つ
+  const resetBase = num(p.stock_reset_base, 0);
+  if (Number.isInteger(resetBase) && resetBase > 0) prize.stock_reset_base = resetBase;
   const description = optStr(p.description);
   if (description !== undefined) prize.description = description;
   const imageUrl = optStr(p.image_url);
@@ -161,6 +164,7 @@ export function normalizeLotteryConfig(raw: unknown): LotteryConfig {
       lose_text: str(msgs.lose_text) || LOTTERY_DEFAULT_LOSE_TEXT,
       entry_text: str(msgs.entry_text) || LOTTERY_DEFAULT_ENTRY_TEXT,
       push_flex_enabled: bool(msgs.push_flex_enabled, false),
+      ...(msgs.auto_send === true ? { auto_send: true } : {}),
     },
     ui_settings: {
       submit_button_text: str(ui.submit_button_text) || LOTTERY_DEFAULT_SUBMIT_TEXT,
