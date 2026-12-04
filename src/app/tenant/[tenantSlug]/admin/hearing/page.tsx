@@ -11,10 +11,12 @@ import { ArrowLeft, ClipboardList, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { fetchWithAuth } from '@/lib/client-auth';
-import { hearingStatusLabel, RESERVATION_PENDING_ITEMS } from '@/lib/hearing-sheet';
+import { hearingPendingLabel, hearingStatusLabel } from '@/lib/hearing-sheet';
 import type { HearingSheet, HearingStatus } from '@/types/hearing';
 
-type Row = Omit<HearingSheet, 'data' | 'change' | 'internal_note'>;
+type Row = Omit<HearingSheet, 'data' | 'change' | 'survey' | 'internal_note'>;
+
+const KIND_BADGE: Record<HearingSheet['kind'], string> = { reservation: '予約', survey: 'アンケート', change: '変更' };
 
 const FILTERS: Array<{ id: HearingStatus | 'all'; label: string }> = [
   { id: 'all', label: 'すべて' },
@@ -67,8 +69,11 @@ export default function HearingListPage() {
           <Button size="sm" variant="outline" className="ml-auto" onClick={() => router.push(`/tenant/${tenantSlug}/admin/hearing/new-change`)} data-slot="hearing-new-change">
             <Plus className="mr-1 h-4 w-4" />変更の依頼
           </Button>
+          <Button size="sm" variant="outline" onClick={() => router.push(`/tenant/${tenantSlug}/admin/hearing/new-survey`)} data-slot="hearing-new-survey">
+            <Plus className="mr-1 h-4 w-4" />アンケート
+          </Button>
           <Button size="sm" onClick={() => router.push(`/tenant/${tenantSlug}/admin/hearing/new`)} data-slot="hearing-new">
-            <Plus className="mr-1 h-4 w-4" />新しいシート（予約フォーム）
+            <Plus className="mr-1 h-4 w-4" />予約フォーム
           </Button>
         </div>
       </header>
@@ -98,10 +103,10 @@ export default function HearingListPage() {
                 <button type="button" onClick={() => router.push(`/tenant/${tenantSlug}/admin/hearing/${r.id}`)} data-slot="hearing-row"
                   className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border bg-card p-3 text-left hover:bg-muted/50">
                   <Badge className={`border-0 ${BADGE[r.status]}`}>{hearingStatusLabel(r.kind, r.status)}</Badge>
-                  {r.kind === 'change' && <span className="rounded-full border px-2 py-0.5 text-xs">変更</span>}
+                  <span className="rounded-full border px-2 py-0.5 text-xs" data-slot="hearing-row-kind">{KIND_BADGE[r.kind]}</span>
                   <span className="font-medium">{r.store_name || '（店舗名なし）'}</span>
                   <span className="text-sm text-muted-foreground">{r.title || (r.kind === 'change' ? '（内容なし）' : '（フォーム名なし）')}</span>
-                  {r.pending.length > 0 && <span className="text-xs text-amber-700">あとで確認 {r.pending.map((k) => RESERVATION_PENDING_ITEMS[k] || k).join('・')}</span>}
+                  {r.pending.length > 0 && <span className="text-xs text-amber-700">あとで確認 {r.pending.map(hearingPendingLabel).join('・')}</span>}
                   <span className="ml-auto text-xs text-muted-foreground">{r.meeting_date || ''}{r.staff_name ? `　${r.staff_name}` : ''}</span>
                 </button>
               </li>

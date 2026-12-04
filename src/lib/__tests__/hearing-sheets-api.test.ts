@@ -148,6 +148,73 @@ describe('変更の依頼', () => {
   });
 });
 
+describe('アンケートのシート', () => {
+  it('保存 → 一覧（内容は返さない）→ 読む → 取り込みで反映済み。種類はあとから変えられない', async () => {
+    state.env = 'local';
+    const survey = { form_name: 'カウンセリングシート', questions: [{ title: 'お名前', type: 'text', required: true }, { title: 'きっかけ', type: 'radio', options: [{ label: 'Instagram', tag: 'インスタ' }] }] };
+    const bad = await CREATE(req('/api/hearing-sheets', 'POST', { kind: 'survey', status: 'ready', tenant: 'demo', store_name: 'アンケート店', meeting_date: '2026-12-04', survey: { form_name: '', questions: [] } }) as never);
+    expect(bad.status).toBe(400);
+    const created = await CREATE(req('/api/hearing-sheets', 'POST', { kind: 'survey', status: 'ready', tenant: 'demo', store_name: 'アンケート店', meeting_date: '2026-12-04', survey }) as never);
+    expect(created.status).toBe(201);
+    const { sheet } = await created.json();
+    expect(sheet.kind).toBe('survey');
+    expect(sheet.title).toBe('カウンセリングシート');
+
+    const list = await (await LIST(req('/api/hearing-sheets?tenant=demo') as never)).json();
+    const row = list.sheets.find((s: { id: string }) => s.id === sheet.id);
+    expect(row.kind).toBe('survey');
+    expect('survey' in row).toBe(false);
+
+    const one = await (await ONE(req(`/api/hearing-sheets/${sheet.id}`) as never, p(sheet.id))).json();
+    expect(one.sheet.survey.questions[1].options[0]).toMatchObject({ label: 'Instagram', tag: 'インスタ' });
+    expect(one.sheet.change).toBeNull();
+
+    // 種類を変えて保存しても、アンケートのまま
+    const put = await PUT(req(`/api/hearing-sheets/${sheet.id}`, 'PUT', { kind: 'reservation', status: 'ready', store_name: 'アンケート店', meeting_date: '2026-12-04', survey: { ...survey, form_name: 'ご来店後アンケート' } }) as never, p(sheet.id));
+    expect(put.status).toBe(200);
+    expect((await put.json()).sheet).toMatchObject({ kind: 'survey', title: 'ご来店後アンケート' });
+
+    expect((await IMPORT(req(`/api/hearing-sheets/${sheet.id}/import`, 'POST', { done: true }) as never, p(sheet.id))).status).toBe(400);
+    const imported = await IMPORT(req(`/api/hearing-sheets/${sheet.id}/import`, 'POST', { store_id: 'st0001', form_id: 'sv1' }) as never, p(sheet.id));
+    expect(imported.status).toBe(200);
+    expect((await imported.json()).sheet).toMatchObject({ status: 'imported', imported_form_id: 'sv1' });
+  });
+});
+
+describe('アンケートのシート → アンケートフォーム（取り込みと同じ手順で、既存の API が受け付けるか）', () => {
+  it('作る → 読み直す → 内容を入れて保存。質問・タグ・追加で聞く質問・注意書きが入る', async () => {
+    state.env = 'local';
+    fs.mkdirSync(path.join(tmp, 'data'), { recursive: true });
+    // 保存先のパスを読み込みのときに決めるので、作業フォルダを差し替えたあとで読み込む
+    const surveys = await import('@/app/api/stores/[storeId]/surveys/route');
+    const survey = await import('@/app/api/surveys/[id]/route');
+    const { buildSurveyConfigFromHearing, normalizeSurveyHearing } = await import('@/lib/hearing-survey');
+    let n = 0;
+    const idFor = (prefix: string) => `${prefix}_${++n}`;
+    const d = normalizeSurveyHearing({
+      form_name: 'カウンセリングシート', notice: 'ご来店の前に', second_message: '回答完了',
+      questions: [{ title: 'お名前', type: 'text', customer_field: 'name' }, { title: 'きっかけ', type: 'radio', allow_other: true, options: [{ label: 'Instagram', tag: 'インスタ' }, { label: '紹介', follow_up: 'ご紹介者' }] }],
+    });
+    const first = buildSurveyConfigFromHearing(d, { basic_info: { title: '', liff_id: '', theme_color: '' }, questions: [], ui_settings: { submit_button_text: '', theme_color: '' } }, idFor);
+    const sp = { params: Promise.resolve({ storeId: 'st_hs' }) };
+    const created = await surveys.POST(req('/api/stores/st_hs/surveys', 'POST', { form_name: d.form_name, liff_id: '', template_config: { questions: first.questions } }) as never, sp);
+    expect(created.status).toBeLessThan(300);
+    const { id } = await created.json();
+    const form = await (await survey.GET(req(`/api/surveys/${id}`) as never, p(id))).json();
+    // 既定の質問（12 問）ではなく、シートの質問になっている
+    expect(form.config.questions.map((x: { title: string }) => x.title)).toEqual(['お名前', 'きっかけ']);
+    const config = { ...buildSurveyConfigFromHearing(d, form.config, idFor), questions: form.config.questions };
+    const saved = await survey.PUT(req(`/api/surveys/${id}`, 'PUT', { ...form, config }) as never, p(id));
+    expect(saved.status).toBe(200);
+    const after = await (await survey.GET(req(`/api/surveys/${id}`) as never, p(id))).json();
+    expect(after.config.basic_info).toMatchObject({ title: 'カウンセリングシート', notice: 'ご来店の前に', second_message: { enabled: true, text: '回答完了' }, liff_id: '' });
+    expect(after.config.questions[0].customer_field).toEqual({ target: 'name' });
+    expect(after.config.questions[1].options[0].tags).toEqual(['インスタ']);
+    expect(after.config.questions[1].options[1].follow_ups[0].title).toBe('ご紹介者');
+    expect(after.config.questions[1].allow_other).toBe(true);
+  });
+});
+
 describe('テナントの分離', () => {
   it('システム管理者は、ほかのテナントのシートを見られない・変えられない', async () => {
     const { sheet } = await (await CREATE(req('/api/hearing-sheets', 'POST', sheetBody()))).json(); // orga のシート

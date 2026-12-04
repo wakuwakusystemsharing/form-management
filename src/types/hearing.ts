@@ -3,8 +3,8 @@
  * 純粋ロジックは src/lib/hearing-sheet.ts
  */
 
-/** シートの種類: reservation = 予約フォームの新規作成 / change = 既存のフォームなどの変更の依頼（自動では反映しない） */
-export type HearingKind = 'reservation' | 'change';
+/** シートの種類: reservation = 予約フォームの新規作成 / survey = アンケートフォームの新規作成 / change = 既存のフォームなどの変更の依頼（自動では反映しない） */
+export type HearingKind = 'reservation' | 'survey' | 'change';
 
 /** draft = 入力中 / ready = 未反映（取り込み待ち）/ imported = 反映済み */
 export type HearingStatus = 'draft' | 'ready' | 'imported';
@@ -64,6 +64,43 @@ export interface ChangeRequestData {
   items: ChangeRequestItem[];
   /** いつまでに（任意。文字で） */
   due: string;
+  memo: string;
+}
+
+/** アンケートの質問の答え方 */
+export type SurveyHearingType = 'text' | 'textarea' | 'radio' | 'checkbox' | 'select' | 'date' | 'birthday' | 'address';
+
+export interface SurveyHearingOption {
+  label: string;
+  /** この選択肢を選んだ人に付ける顧客タグ（任意。1 つ） */
+  tag: string;
+  /** この選択肢を選んだ人にだけ、追加で聞く質問（任意。1 行で書いてもらう） */
+  follow_up: string;
+}
+
+export interface SurveyHearingQuestion {
+  title: string;
+  type: SurveyHearingType;
+  required: boolean;
+  /** 選択式（radio / checkbox / select）の選択肢 */
+  options: SurveyHearingOption[];
+  // ---- 詳細 ----
+  /** 質問の下に出す説明（同意文など） */
+  description: string;
+  /** 選択肢の最後に「その他」を足す */
+  allow_other: boolean;
+  /** 回答を顧客情報のどこに入れるか（'' = 入れない。誕生日・住所は自動で入る） */
+  customer_field: string;
+}
+
+/** アンケートフォームのヒアリング内容 */
+export interface SurveyHearingData {
+  form_name: string;
+  /** 回答にあたっての注意（フォームの上に出す） */
+  notice: string;
+  questions: SurveyHearingQuestion[];
+  /** 送信したあと、トークに続けて送る 2 通目の文（公式 LINE の応答メッセージと組み合わせるとき） */
+  second_message: string;
   memo: string;
 }
 
@@ -127,6 +164,8 @@ export interface HearingSheet {
   data: ReservationHearingData;
   /** 変更の依頼の内容（kind = change のときだけ） */
   change: ChangeRequestData | null;
+  /** アンケートフォームの内容（kind = survey のときだけ） */
+  survey: SurveyHearingData | null;
   /** 「あとで確認」の印を付けた項目のキー */
   pending: string[];
   /** 構築する人だけが見るメモ（ヒアリングシートの画面には出さない） */

@@ -9,6 +9,7 @@ import { randomBytes } from 'crypto';
 import { getAppEnvironment } from '@/lib/env';
 import { createAdminClient } from '@/lib/supabase';
 import { defaultReservationHearing, normalizeChangeRequest, normalizeReservationHearing, type HearingSheetInput } from '@/lib/hearing-sheet';
+import { normalizeSurveyHearing } from '@/lib/hearing-survey';
 import type { HearingSheet, HearingStatus } from '@/types/hearing';
 
 const TABLE = 'hearing_sheets';
@@ -61,20 +62,22 @@ function toSheet(row: any): HearingSheet {
   if (typeof pending === 'string') {
     try { pending = JSON.parse(pending); } catch { pending = []; }
   }
-  // 変更の依頼は、内容を data 列に入れている（local の JSON は change に持つ）
+  // 予約フォーム以外は、内容を同じ data 列に入れている（local の JSON は change / survey に持つ）
   const isChange = row.kind === 'change';
+  const isSurvey = row.kind === 'survey';
   return {
     id: String(row.id),
     org_slug: String(row.org_slug ?? ''),
-    kind: isChange ? 'change' : 'reservation',
+    kind: isChange ? 'change' : isSurvey ? 'survey' : 'reservation',
     status: STATUSES.includes(row.status) ? row.status : 'draft',
     title: String(row.title ?? ''),
     store_id: strOrNull(row.store_id),
     store_name: String(row.store_name ?? ''),
     meeting_date: typeof row.meeting_date === 'string' ? row.meeting_date.slice(0, 10) : null,
     staff_name: String(row.staff_name ?? ''),
-    data: isChange ? defaultReservationHearing() : normalizeReservationHearing(data),
+    data: isChange || isSurvey ? defaultReservationHearing() : normalizeReservationHearing(data),
     change: isChange ? normalizeChangeRequest(row.change ?? data) : null,
+    survey: isSurvey ? normalizeSurveyHearing(row.survey ?? data) : null,
     pending: Array.isArray(pending) ? pending.filter((k: unknown): k is string => typeof k === 'string') : [],
     internal_note: String(row.internal_note ?? ''),
     imported_store_id: strOrNull(row.imported_store_id),
@@ -133,7 +136,7 @@ function inputColumns(input: HearingSheetInput) {
     store_name: input.store_name,
     meeting_date: input.meeting_date,
     staff_name: input.staff_name,
-    data: input.change ?? input.data,
+    data: input.change ?? input.survey ?? input.data,
     pending: input.pending,
   };
 }
@@ -176,7 +179,10 @@ export async function updateHearingSheet(id: string, patch: Partial<ReturnType<t
     if (i < 0) return null;
     const merged: Record<string, unknown> = { ...rows[i], ...update };
     // 内容を保存し直したときは、前の内容（change）を捨てて data から読み直す
-    if ('data' in update) delete merged.change;
+    if ('data' in update) {
+      delete merged.change;
+      delete merged.survey;
+    }
     rows[i] = toSheet(merged);
     writeLocal(rows);
     return rows[i];

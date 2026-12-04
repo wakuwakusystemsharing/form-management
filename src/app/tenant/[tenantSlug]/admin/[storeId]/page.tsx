@@ -675,9 +675,9 @@ export default function StoreDetailPage() {
   const [error, setError] = useState<string | null>(null);
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [showHearingImport, setShowHearingImport] = useState(false);
-  const [hearingImportTab, setHearingImportTab] = useState<'reservation' | 'change'>('reservation');
+  const [hearingImportTab, setHearingImportTab] = useState<'reservation' | 'survey' | 'change'>('reservation');
   // ヒアリングシートのうち、この店舗の名前で、まだ取り込んでいない / 対応していない件数（ボタンに出す）
-  const [hearingCounts, setHearingCounts] = useState({ reservation: 0, change: 0 });
+  const [hearingCounts, setHearingCounts] = useState({ reservation: 0, survey: 0, change: 0 });
   const storeNameForHearing = store?.name || '';
   const loadHearingCounts = useCallback(async () => {
     if (!storeNameForHearing) return;
@@ -1618,7 +1618,7 @@ export default function StoreDetailPage() {
             <TabsTrigger value="overview" className="text-xs data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-none">概要</TabsTrigger>
             <TabsTrigger value="calendar" className="text-xs data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-none">カレンダー</TabsTrigger>
             <TabsTrigger value="forms" className="text-xs data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-none">予約フォーム{hearingCounts.reservation + hearingCounts.change > 0 && <span className="ml-1.5 rounded-full bg-red-600 px-1.5 py-0.5 text-[11px] font-semibold leading-none text-white" data-slot="hearing-tab-count" title="ヒアリングシート（未反映・未対応）">{hearingCounts.reservation + hearingCounts.change}</span>}</TabsTrigger>
-            <TabsTrigger value="surveys" className="text-xs data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-none">アンケート</TabsTrigger>
+            <TabsTrigger value="surveys" className="text-xs data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-none">アンケート{hearingCounts.survey > 0 && <span className="ml-1.5 rounded-full bg-red-600 px-1.5 py-0.5 text-[11px] font-semibold leading-none text-white" data-slot="hearing-survey-tab-count" title="ヒアリングシート（未反映）">{hearingCounts.survey}</span>}</TabsTrigger>
             <TabsTrigger value="lotteries" className="text-xs data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-none">抽選フォーム</TabsTrigger>
             <TabsTrigger value="walls" className="text-xs data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-none">寄せ書き</TabsTrigger>
             <TabsTrigger value="line_messages" className="text-xs data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-none">LINE メッセージ</TabsTrigger>
@@ -2218,6 +2218,16 @@ export default function StoreDetailPage() {
               <CardHeader>
                 <div className="flex items-center justify-between">
                   <CardTitle>アンケートフォーム</CardTitle>
+                  <div className="flex flex-wrap gap-2">
+                  <Button
+                    variant="outline"
+                    onClick={() => { setHearingImportTab('survey'); setShowHearingImport(true); }}
+                    data-slot="hearing-survey-import-open"
+                  >
+                    <ClipboardList className="mr-2 h-4 w-4" />
+                    未反映の新規アンケート一覧
+                    {hearingCounts.survey > 0 && <span className="ml-1.5 rounded-full bg-red-600 px-1.5 py-0.5 text-[11px] font-semibold leading-none text-white" data-slot="hearing-survey-count">{hearingCounts.survey}</span>}
+                  </Button>
                   <Button
               onClick={() => setShowCreateSurveyForm(!showCreateSurveyForm)}
                     className="w-full sm:w-auto"
@@ -2225,6 +2235,7 @@ export default function StoreDetailPage() {
                     <Plus className="mr-2 h-4 w-4" />
               {showCreateSurveyForm ? 'キャンセル' : '新規アンケート作成'}
                   </Button>
+                  </div>
           </div>
               </CardHeader>
               <CardContent className="space-y-6">
@@ -3119,6 +3130,11 @@ export default function StoreDetailPage() {
         tenantSlug={tenantSlug}
         initialTab={hearingImportTab}
         onChanged={loadHearingCounts}
+        onSurveyImported={(created) => {
+          setSurveyForms((prev) => [...prev.filter((f) => f.id !== created.id), created]);
+          // LIFF ID を続けて設定できるよう、編集画面を開く
+          handleEditForm(created);
+        }}
         onImported={(created) => {
           setForms((prev) => [...prev.filter((f) => f.id !== created.id), created]);
           setShowCreateForm(false);
