@@ -675,11 +675,13 @@ export default function StoreDetailPage() {
   const [error, setError] = useState<string | null>(null);
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [showHearingImport, setShowHearingImport] = useState(false);
-  const [hearingImportTab, setHearingImportTab] = useState<'reservation' | 'survey' | 'lottery' | 'wall' | 'change'>('reservation');
+  const [hearingImportTab, setHearingImportTab] = useState<'reservation' | 'survey' | 'lottery' | 'wall' | 'richmenu' | 'change'>('reservation');
+  // ヒアリングシートからリッチメニューの下書きを作ったあと、リッチメニューのタブを読み込み直す
+  const [richMenuPanelKey, setRichMenuPanelKey] = useState(0);
   // ヒアリングシートから寄せ書きの設定に反映したあと、寄せ書きのタブを読み込み直す
   const [wallPanelKey, setWallPanelKey] = useState(0);
   // ヒアリングシートのうち、この店舗の名前で、まだ取り込んでいない / 対応していない件数（ボタンに出す）
-  const [hearingCounts, setHearingCounts] = useState({ reservation: 0, survey: 0, lottery: 0, wall: 0, change: 0 });
+  const [hearingCounts, setHearingCounts] = useState({ reservation: 0, survey: 0, lottery: 0, wall: 0, richmenu: 0, change: 0 });
   const storeNameForHearing = store?.name || '';
   const loadHearingCounts = useCallback(async () => {
     if (!storeNameForHearing) return;
@@ -1625,7 +1627,7 @@ export default function StoreDetailPage() {
             <TabsTrigger value="walls" className="text-xs data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-none">寄せ書き{hearingCounts.wall > 0 && <span className="ml-1.5 rounded-full bg-red-600 px-1.5 py-0.5 text-[11px] font-semibold leading-none text-white" data-slot="hearing-wall-tab-count" title="ヒアリングシート（未反映）">{hearingCounts.wall}</span>}</TabsTrigger>
             <TabsTrigger value="line_messages" className="text-xs data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-none">LINE メッセージ</TabsTrigger>
             <TabsTrigger value="broadcasts" className="text-xs data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-none">配信</TabsTrigger>
-            <TabsTrigger value="richmenu" className="text-xs data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-none">リッチメニュー</TabsTrigger>
+            <TabsTrigger value="richmenu" className="text-xs data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-none">リッチメニュー{hearingCounts.richmenu > 0 && <span className="ml-1.5 rounded-full bg-red-600 px-1.5 py-0.5 text-[11px] font-semibold leading-none text-white" data-slot="hearing-richmenu-tab-count" title="ヒアリングシート（未反映）">{hearingCounts.richmenu}</span>}</TabsTrigger>
             <TabsTrigger value="chat" className="text-xs data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-none">トーク</TabsTrigger>
             <TabsTrigger value="settings" className="text-xs data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-none">設定</TabsTrigger>
           </TabsList>
@@ -2658,7 +2660,14 @@ export default function StoreDetailPage() {
 
           {/* リッチメニュー（公式 LINE のトーク画面の下に出るメニュー） */}
           <TabsContent value="richmenu" className="space-y-6">
-            <RichMenuPanel storeId={storeId} />
+            <div className="flex justify-end">
+              <Button variant="outline" onClick={() => { setHearingImportTab('richmenu'); setShowHearingImport(true); }} data-slot="hearing-richmenu-import-open">
+                <ClipboardList className="mr-2 h-4 w-4" />
+                未反映のリッチメニューシート一覧
+                {hearingCounts.richmenu > 0 && <span className="ml-1.5 rounded-full bg-red-600 px-1.5 py-0.5 text-[11px] font-semibold leading-none text-white" data-slot="hearing-richmenu-count">{hearingCounts.richmenu}</span>}
+              </Button>
+            </div>
+            <RichMenuPanel key={richMenuPanelKey} storeId={storeId} />
           </TabsContent>
 
           {/* トーク（お客様が公式 LINE に送ったメッセージを読んで返信する） */}
@@ -3147,6 +3156,8 @@ export default function StoreDetailPage() {
         initialTab={hearingImportTab}
         onChanged={loadHearingCounts}
         onWallImported={() => setWallPanelKey((k) => k + 1)}
+        onRichMenuImported={() => setRichMenuPanelKey((k) => k + 1)}
+        forms={forms.map((f) => ({ id: f.id, name: getReservationFormName(f) }))}
         onLotteryImported={(created) => {
           // 一覧（参加数つき）を読み込み直す。作れたときは、LIFF ID を続けて設定できるよう編集画面を開く
           setLotteryRefreshKey((k) => k + 1);

@@ -22,15 +22,16 @@ import type { Form } from '@/types/form';
 import type { SurveyForm } from '@/types/survey';
 import type { LotteryForm } from '@/types/lottery';
 import type { WallBoardSettings } from '@/types/wall';
+import { buildRichMenuInputFromHearing, guessRichMenuFormIds, richMenuImportTodos, summarizeRichMenuHearing } from '@/lib/hearing-richmenu';
 import { buildWallSettingsFromHearing, summarizeWallHearing, wallImportTodos, wallSettingsChanges, wallTopicFromHearing } from '@/lib/hearing-wall';
 import { createDefaultLotteryConfig } from '@/lib/lottery-normalizer';
 import { validateLotteryConfigForSave } from '@/lib/lottery-validation';
 import { buildLotteryConfigFromHearing, lotteryImportTodos, summarizeLotteryHearing } from '@/lib/hearing-lottery';
 import type { HearingKind, HearingSheet } from '@/types/hearing';
 
-type Row = Omit<HearingSheet, 'data' | 'change' | 'survey' | 'lottery' | 'wall'>;
+type Row = Omit<HearingSheet, 'data' | 'change' | 'survey' | 'lottery' | 'wall' | 'richmenu'>;
 
-const TABS: Array<[HearingKind, string]> = [['reservation', '新しい予約フォーム'], ['survey', '新しいアンケート'], ['lottery', '新しい抽選'], ['wall', '寄せ書き'], ['change', '変更の依頼']];
+const TABS: Array<[HearingKind, string]> = [['reservation', '新しい予約フォーム'], ['survey', '新しいアンケート'], ['lottery', '新しい抽選'], ['wall', '寄せ書き'], ['richmenu', 'リッチメニュー'], ['change', '変更の依頼']];
 
 interface Props {
   open: boolean;
@@ -46,6 +47,10 @@ interface Props {
   onLotteryImported?: (form: LotteryForm | null) => void;
   /** 寄せ書きの設定に反映したとき */
   onWallImported?: () => void;
+  /** リッチメニューの下書きができたとき */
+  onRichMenuImported?: () => void;
+  /** その店舗の予約フォーム（リッチメニューの「予約フォームを開く」で選ぶ） */
+  forms?: Array<{ id: string; name: string }>;
   /** 開いたときに出す一覧（既定は新しいフォーム） */
   initialTab?: HearingKind;
   /** 取り込んだ・対応済みにした・戻した とき（店舗ページの件数の読み込み直し） */
@@ -54,7 +59,7 @@ interface Props {
 
 const newId = (prefix: string) => `${prefix}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 
-export default function HearingImportDialog({ open, onOpenChange, storeId, storeName, tenantSlug, onImported, onSurveyImported, onLotteryImported, onWallImported, initialTab = 'reservation', onChanged }: Props) {
+export default function HearingImportDialog({ open, onOpenChange, storeId, storeName, tenantSlug, onImported, onSurveyImported, onLotteryImported, onWallImported, onRichMenuImported, forms = [], initialTab = 'reservation', onChanged }: Props) {
   const { toast } = useToast();
   const [rows, setRows] = useState<Row[] | null>(null);
   const [error, setError] = useState('');
@@ -67,6 +72,8 @@ export default function HearingImportDialog({ open, onOpenChange, storeId, store
   const [confirmUndo, setConfirmUndo] = useState(false);
   /** 寄せ書き: その店舗のいまの設定（変わる所を見せるため。読めなければ null） */
   const [wallBase, setWallBase] = useState<WallBoardSettings | null>(null);
+  /** リッチメニュー: 「予約フォームを開く」のボタンの番号 → 開くフォームの ID */
+  const [menuFormIds, setMenuFormIds] = useState<Record<number, string>>({});
 
   const load = useCallback(async () => {
     setRows(null);
@@ -104,6 +111,7 @@ export default function HearingImportDialog({ open, onOpenChange, storeId, store
       setSheet(json.sheet);
       setConfirmUndo(false);
       setWallBase(null);
+      setMenuFormIds(json.sheet.richmenu ? guessRichMenuFormIds(json.sheet.richmenu, forms) : {});
       if (json.sheet.kind === 'wall') {
         const cur = await fetchWithAuth(`/api/stores/${storeId}/wall/settings`, { credentials: 'include', cache: 'no-store' });
         if (cur.ok) setWallBase((await cur.json()).settings || null);
@@ -155,7 +163,7 @@ export default function HearingImportDialog({ open, onOpenChange, storeId, store
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(json.error || '元に戻せませんでした');
-      toast({ title: sheet.kind === 'change' ? '未対応に戻しました' : '未反映に戻しました', description: sheet.kind === 'change' ? undefined : sheet.kind === 'wall' ? '寄せ書きの設定は、反映したあとのままです。' : '作ったフォームは残っています。要らないときは、フォームの一覧から削除してください。' });
+      toast({ title: sheet.kind === 'change' ? '未対応に戻しました' : '未反映に戻しました', description: sheet.kind === 'change' ? undefined : sheet.kind === 'wall' ? '寄せ書きの設定は、反映したあとのままです。' : sheet.kind === 'richmenu' ? '作った下書きは残っています。要らないときは、リッチメニューのタブから削除してください。' : '作ったフォームは残っています。要らないときは、フォームの一覧から削除してください。' });
       setSheet(null);
       onChanged?.();
       void load();
@@ -218,6 +226,37 @@ export default function HearingImportDialog({ open, onOpenChange, storeId, store
         onChanged?.();
         onOpenChange(false);
       }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** リッチメニュー: 下書きを作る（画像は入れない・公式 LINE には反映しない）→ 反映済みにする */
+  const createRichMenuDraft = async () => {
+    if (!sheet || !sheet.richmenu || busy) return;
+    setBusy(true);
+    let createdId = '';
+    try {
+      const created = await fetchWithAuth(`/api/stores/${storeId}/rich-menus`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
+        body: JSON.stringify(buildRichMenuInputFromHearing(sheet.richmenu, menuFormIds)),
+      });
+      const createdJson = await created.json().catch(() => ({}));
+      if (!created.ok) throw new Error(createdJson.error || 'リッチメニューの下書きを作れませんでした');
+      createdId = String(createdJson.id);
+      const marked = await fetchWithAuth(`/api/hearing-sheets/${sheet.id}/import`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
+        body: JSON.stringify({ store_id: storeId, form_id: createdId }),
+      });
+      toast({
+        title: `リッチメニュー「${sheet.richmenu.name || sheet.title}」の下書きを作成しました`,
+        description: marked.ok ? '画像を入れて「反映する」を押すまで、公式 LINE には出ません。' : '下書きはできましたが、シートを「反映済み」にできませんでした。',
+      });
+      onRichMenuImported?.();
+      onChanged?.();
+      onOpenChange(false);
+    } catch (e) {
+      toast({ title: 'エラー', description: e instanceof Error ? e.message : 'リッチメニューの下書きを作れませんでした', variant: 'destructive' });
     } finally {
       setBusy(false);
     }
@@ -382,8 +421,10 @@ export default function HearingImportDialog({ open, onOpenChange, storeId, store
   const isChange = sheet?.kind === 'change';
   const isDone = sheet?.status === 'imported';
   const isSurvey = sheet?.kind === 'survey';
-  const summary = !sheet ? [] : sheet.change ? summarizeChangeRequest(sheet.change) : sheet.survey ? summarizeSurveyHearing(sheet.survey) : sheet.lottery ? summarizeLotteryHearing(sheet.lottery) : sheet.wall ? summarizeWallHearing(sheet.wall) : summarizeReservationHearing(sheet.data);
-  const todos = !sheet || isChange ? [] : sheet.survey ? surveyImportTodos({ survey: sheet.survey, pending: sheet.pending }) : sheet.lottery ? lotteryImportTodos({ lottery: sheet.lottery, pending: sheet.pending }) : sheet.wall ? wallImportTodos({ wall: sheet.wall, pending: sheet.pending }, wallBase) : hearingImportTodos(sheet);
+  const summary = !sheet ? [] : sheet.change ? summarizeChangeRequest(sheet.change) : sheet.survey ? summarizeSurveyHearing(sheet.survey) : sheet.lottery ? summarizeLotteryHearing(sheet.lottery) : sheet.wall ? summarizeWallHearing(sheet.wall) : sheet.richmenu ? summarizeRichMenuHearing(sheet.richmenu) : summarizeReservationHearing(sheet.data);
+  const todos = !sheet || isChange ? [] : sheet.survey ? surveyImportTodos({ survey: sheet.survey, pending: sheet.pending }) : sheet.lottery ? lotteryImportTodos({ lottery: sheet.lottery, pending: sheet.pending }) : sheet.wall ? wallImportTodos({ wall: sheet.wall, pending: sheet.pending }, wallBase) : sheet.richmenu ? richMenuImportTodos({ richmenu: sheet.richmenu, pending: sheet.pending }) : hearingImportTodos(sheet);
+  const isRichMenu = sheet?.kind === 'richmenu';
+  const menuFormButtons = sheet?.richmenu ? sheet.richmenu.buttons.map((b, i) => ({ b, i })).filter((x) => x.b.action === 'form') : [];
   const isWall = sheet?.kind === 'wall';
   const wallChanges = sheet?.wall && wallBase ? wallSettingsChanges(sheet.wall, wallBase) : null;
   const isLottery = sheet?.kind === 'lottery';
@@ -457,6 +498,22 @@ export default function HearingImportDialog({ open, onOpenChange, storeId, store
                 </div>
               ))}
             </dl>
+            {isRichMenu && !isDone && menuFormButtons.length > 0 && (
+              <div className="space-y-2 rounded-lg border border-sky-300 bg-sky-50 p-3 text-sm text-sky-900" data-slot="hearing-richmenu-forms">
+                <p className="font-semibold">「予約フォームを開く」のボタンで、開くフォームを選んでください</p>
+                {forms.length === 0 && <p>この店舗には、まだ予約フォームがありません。選ばずに作って、あとから下書きの中で選べます。</p>}
+                {menuFormButtons.map(({ b, i }) => (
+                  <label key={i} className="flex flex-wrap items-center gap-2">
+                    <span className="min-w-0 flex-1 basis-48">ボタン {i + 1}{b.label ? `「${b.label}」` : ''}: {b.value || '（名前なし）'}</span>
+                    <select className="h-9 min-w-0 flex-1 basis-48 rounded-md border bg-background px-2 text-sm text-foreground" value={menuFormIds[i] || ''} aria-label={`ボタン ${i + 1} で開くフォーム`}
+                      onChange={(e) => setMenuFormIds((prev) => ({ ...prev, [i]: e.target.value }))}>
+                      <option value="">（あとで選ぶ）</option>
+                      {forms.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+                    </select>
+                  </label>
+                ))}
+              </div>
+            )}
             {isWall && !isDone && (
               <div className="rounded-lg border border-sky-300 bg-sky-50 p-3 text-sm text-sky-900" data-slot="hearing-wall-changes">
                 <p className="mb-1 font-semibold">この店舗（{storeName}）の寄せ書きの設定を、上書きします</p>
@@ -485,7 +542,7 @@ export default function HearingImportDialog({ open, onOpenChange, storeId, store
               {isDone ? (
                 confirmUndo ? (
                   <span className="flex flex-wrap items-center gap-2 text-sm" data-slot="hearing-undo-confirm">
-                    {isChange ? '未対応に戻しますか？' : isWall ? '未反映に戻しますか？（寄せ書きの設定は、反映したあとのままです）' : '未反映に戻しますか？（作ったフォームは消えません）'}
+                    {isChange ? '未対応に戻しますか？' : isWall ? '未反映に戻しますか？（寄せ書きの設定は、反映したあとのままです）' : isRichMenu ? '未反映に戻しますか？（作った下書きは消えません）' : '未反映に戻しますか？（作ったフォームは消えません）'}
                     <Button variant="destructive" disabled={busy} onClick={undo} data-slot="hearing-undo-yes">{busy ? '保存中…' : 'はい'}</Button>
                     <Button variant="outline" disabled={busy} onClick={() => setConfirmUndo(false)}>いいえ</Button>
                   </span>
@@ -495,7 +552,7 @@ export default function HearingImportDialog({ open, onOpenChange, storeId, store
               ) : isChange ? (
                 <Button disabled={busy} onClick={markDone} data-slot="hearing-change-done">{busy ? '保存中…' : '対応済みにする'}</Button>
               ) : (
-                <Button disabled={busy} onClick={isSurvey ? createSurvey : isLottery ? createLottery : isWall ? applyWall : createForm} data-slot="hearing-import-create">{busy ? (isWall ? '反映中…' : '作成中…') : isSurvey ? 'このアンケートを作成' : isLottery ? 'この抽選を作成' : isWall ? 'この内容を寄せ書きに反映' : 'このフォームを作成'}</Button>
+                <Button disabled={busy} onClick={isSurvey ? createSurvey : isLottery ? createLottery : isWall ? applyWall : isRichMenu ? createRichMenuDraft : createForm} data-slot="hearing-import-create">{busy ? (isWall ? '反映中…' : '作成中…') : isSurvey ? 'このアンケートを作成' : isLottery ? 'この抽選を作成' : isWall ? 'この内容を寄せ書きに反映' : isRichMenu ? 'この下書きを作成' : 'このフォームを作成'}</Button>
               )}
             </div>
           </div>

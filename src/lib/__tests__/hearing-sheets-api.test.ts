@@ -310,6 +310,41 @@ describe('寄せ書きのシート', () => {
   });
 });
 
+describe('リッチメニューのシート', () => {
+  it('保存 → 一覧（内容は返さない）→ 読む。形のおかしい URL は渡せない', async () => {
+    state.env = 'local';
+    const common = { kind: 'richmenu', status: 'ready', tenant: 'demo', store_name: 'メニュー店', meeting_date: '2026-12-04' };
+    const bad = await CREATE(req('/api/hearing-sheets', 'POST', { ...common, richmenu: { name: '通常', layout_id: 'c1', buttons: [{ action: 'uri', value: 'example.com' }] } }) as never);
+    expect(bad.status).toBe(400);
+    const created = await CREATE(req('/api/hearing-sheets', 'POST', { ...common, richmenu: { name: '通常', size: 'small', layout_id: 'c3', buttons: [{ label: '予約', action: 'form', value: 'カット' }] } }) as never);
+    expect(created.status).toBe(201);
+    const { sheet } = await created.json();
+    expect(sheet).toMatchObject({ kind: 'richmenu', title: '通常' });
+    const list = await (await LIST(req('/api/hearing-sheets?tenant=demo') as never)).json();
+    expect('richmenu' in list.sheets.find((s: { id: string }) => s.id === sheet.id)).toBe(false);
+    const one = await (await ONE(req(`/api/hearing-sheets/${sheet.id}`) as never, p(sheet.id))).json();
+    expect(one.sheet.richmenu.buttons).toHaveLength(3);
+    expect(one.sheet.wall).toBeNull();
+  });
+
+  it('取り込みと同じ手順（下書きを作る）を、既存のリッチメニューの API が受け付ける。公式 LINE には出ない', async () => {
+    state.env = 'local';
+    fs.mkdirSync(path.join(tmp, 'data'), { recursive: true });
+    const menus = await import('@/app/api/stores/[storeId]/rich-menus/route');
+    const { buildRichMenuInputFromHearing, normalizeRichMenuHearing } = await import('@/lib/hearing-richmenu');
+    const d = normalizeRichMenuHearing({
+      name: '通常メニュー', size: 'large', layout_id: 'l1-2', chat_bar_text: 'ご予約はこちら',
+      buttons: [{ label: '予約する', action: 'form', value: 'カット' }, { label: '電話', action: 'tel', value: '03-1234-5678' }, { label: '予約の確認', action: 'keyword', value: '予約確認' }],
+    });
+    const created = await menus.POST(req('/api/stores/st_rm/rich-menus', 'POST', buildRichMenuInputFromHearing(d, { 0: 'form_x' })), { params: Promise.resolve({ storeId: 'st_rm' }) });
+    expect(created.status).toBe(201);
+    const menu = await created.json();
+    expect(menu).toMatchObject({ name: '通常メニュー', size: 'large', status: 'draft', is_default: false, image_url: '', chat_bar_text: 'ご予約はこちら' });
+    expect(menu.areas.map((a: { action: unknown }) => a.action)).toEqual([{ type: 'form', form_id: 'form_x' }, { type: 'uri', uri: 'tel:03-1234-5678' }, { type: 'message', text: '予約確認' }]);
+    expect(menu.areas[0]).toMatchObject({ x: 0, y: 0, w: 1, h: 0.5 });
+  });
+});
+
 describe('テナントの分離', () => {
   it('システム管理者は、ほかのテナントのシートを見られない・変えられない', async () => {
     const { sheet } = await (await CREATE(req('/api/hearing-sheets', 'POST', sheetBody()))).json(); // orga のシート
