@@ -21,14 +21,16 @@ import { hearingPendingLabel } from '@/lib/hearing-sheet';
 import type { Form } from '@/types/form';
 import type { SurveyForm } from '@/types/survey';
 import type { LotteryForm } from '@/types/lottery';
+import type { WallBoardSettings } from '@/types/wall';
+import { buildWallSettingsFromHearing, summarizeWallHearing, wallImportTodos, wallSettingsChanges, wallTopicFromHearing } from '@/lib/hearing-wall';
 import { createDefaultLotteryConfig } from '@/lib/lottery-normalizer';
 import { validateLotteryConfigForSave } from '@/lib/lottery-validation';
 import { buildLotteryConfigFromHearing, lotteryImportTodos, summarizeLotteryHearing } from '@/lib/hearing-lottery';
 import type { HearingKind, HearingSheet } from '@/types/hearing';
 
-type Row = Omit<HearingSheet, 'data' | 'change' | 'survey' | 'lottery'>;
+type Row = Omit<HearingSheet, 'data' | 'change' | 'survey' | 'lottery' | 'wall'>;
 
-const TABS: Array<[HearingKind, string]> = [['reservation', '新しい予約フォーム'], ['survey', '新しいアンケート'], ['lottery', '新しい抽選'], ['change', '変更の依頼']];
+const TABS: Array<[HearingKind, string]> = [['reservation', '新しい予約フォーム'], ['survey', '新しいアンケート'], ['lottery', '新しい抽選'], ['wall', '寄せ書き'], ['change', '変更の依頼']];
 
 interface Props {
   open: boolean;
@@ -42,6 +44,8 @@ interface Props {
   onSurveyImported?: (form: SurveyForm) => void;
   /** 抽選フォームができたとき */
   onLotteryImported?: (form: LotteryForm | null) => void;
+  /** 寄せ書きの設定に反映したとき */
+  onWallImported?: () => void;
   /** 開いたときに出す一覧（既定は新しいフォーム） */
   initialTab?: HearingKind;
   /** 取り込んだ・対応済みにした・戻した とき（店舗ページの件数の読み込み直し） */
@@ -50,7 +54,7 @@ interface Props {
 
 const newId = (prefix: string) => `${prefix}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 
-export default function HearingImportDialog({ open, onOpenChange, storeId, storeName, tenantSlug, onImported, onSurveyImported, onLotteryImported, initialTab = 'reservation', onChanged }: Props) {
+export default function HearingImportDialog({ open, onOpenChange, storeId, storeName, tenantSlug, onImported, onSurveyImported, onLotteryImported, onWallImported, initialTab = 'reservation', onChanged }: Props) {
   const { toast } = useToast();
   const [rows, setRows] = useState<Row[] | null>(null);
   const [error, setError] = useState('');
@@ -61,6 +65,8 @@ export default function HearingImportDialog({ open, onOpenChange, storeId, store
   /** 取り込んだ・対応済みにしたシートも出す（戻すため） */
   const [showDone, setShowDone] = useState(false);
   const [confirmUndo, setConfirmUndo] = useState(false);
+  /** 寄せ書き: その店舗のいまの設定（変わる所を見せるため。読めなければ null） */
+  const [wallBase, setWallBase] = useState<WallBoardSettings | null>(null);
 
   const load = useCallback(async () => {
     setRows(null);
@@ -97,6 +103,11 @@ export default function HearingImportDialog({ open, onOpenChange, storeId, store
       if (!res.ok) throw new Error(json.error || 'ヒアリングシートの取得に失敗しました');
       setSheet(json.sheet);
       setConfirmUndo(false);
+      setWallBase(null);
+      if (json.sheet.kind === 'wall') {
+        const cur = await fetchWithAuth(`/api/stores/${storeId}/wall/settings`, { credentials: 'include', cache: 'no-store' });
+        if (cur.ok) setWallBase((await cur.json()).settings || null);
+      }
       setNote(json.sheet.internal_note || '');
     } catch (e) {
       toast({ title: 'エラー', description: e instanceof Error ? e.message : 'ヒアリングシートの取得に失敗しました', variant: 'destructive' });
@@ -144,7 +155,7 @@ export default function HearingImportDialog({ open, onOpenChange, storeId, store
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(json.error || '元に戻せませんでした');
-      toast({ title: sheet.kind === 'change' ? '未対応に戻しました' : '未反映に戻しました', description: sheet.kind === 'change' ? undefined : '作ったフォームは残っています。要らないときは、フォームの一覧から削除してください。' });
+      toast({ title: sheet.kind === 'change' ? '未対応に戻しました' : '未反映に戻しました', description: sheet.kind === 'change' ? undefined : sheet.kind === 'wall' ? '寄せ書きの設定は、反映したあとのままです。' : '作ったフォームは残っています。要らないときは、フォームの一覧から削除してください。' });
       setSheet(null);
       onChanged?.();
       void load();
@@ -207,6 +218,50 @@ export default function HearingImportDialog({ open, onOpenChange, storeId, store
         onChanged?.();
         onOpenChange(false);
       }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** 寄せ書き: その店舗の設定に反映する（いまの設定を読む → シートの内容を重ねて保存 → お題を作る → 反映済みにする） */
+  const applyWall = async () => {
+    if (!sheet || !sheet.wall || busy) return;
+    setBusy(true);
+    try {
+      const d = sheet.wall;
+      // ① いまの設定を読み直す（公開 / 非公開・LIFF ID・色はそのまま残すため）
+      const cur = await fetchWithAuth(`/api/stores/${storeId}/wall/settings`, { credentials: 'include', cache: 'no-store' });
+      const curJson = await cur.json().catch(() => ({}));
+      if (!cur.ok || !curJson.settings) throw new Error(curJson.error || '寄せ書きの設定を読み込めませんでした');
+      // ② シートの内容を重ねて保存
+      const saved = await fetchWithAuth(`/api/stores/${storeId}/wall/settings`, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
+        body: JSON.stringify(buildWallSettingsFromHearing(d, curJson.settings as WallBoardSettings)),
+      });
+      const savedJson = await saved.json().catch(() => ({}));
+      if (!saved.ok) throw new Error(savedJson.error || '寄せ書きの設定を保存できませんでした');
+      // ③ 最初のお題（あれば）。作れなくても、設定は反映済み
+      const topic = wallTopicFromHearing(d);
+      let topicError = '';
+      if (topic) {
+        const made = await fetchWithAuth(`/api/stores/${storeId}/wall/topics`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include', body: JSON.stringify(topic) });
+        if (!made.ok) topicError = (await made.json().catch(() => ({}))).error || 'お題を作れませんでした';
+      }
+      // ④ シートを「反映済み」にする
+      const marked = await fetchWithAuth(`/api/hearing-sheets/${sheet.id}/import`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
+        body: JSON.stringify({ store_id: storeId, form_id: 'wall' }),
+      });
+      toast({
+        title: '寄せ書きの設定に反映しました',
+        description: topicError ? `お題は作れませんでした（${topicError}）。寄せ書きのタブの「お題」から入れてください。` : marked.ok ? '公開の状態と LIFF ID は変えていません。' : '設定は反映しましたが、シートを「反映済み」にできませんでした。',
+        ...(topicError ? { variant: 'destructive' as const } : {}),
+      });
+      onWallImported?.();
+      onChanged?.();
+      onOpenChange(false);
+    } catch (e) {
+      toast({ title: 'エラー', description: e instanceof Error ? e.message : '寄せ書きの設定に反映できませんでした', variant: 'destructive' });
     } finally {
       setBusy(false);
     }
@@ -327,8 +382,10 @@ export default function HearingImportDialog({ open, onOpenChange, storeId, store
   const isChange = sheet?.kind === 'change';
   const isDone = sheet?.status === 'imported';
   const isSurvey = sheet?.kind === 'survey';
-  const summary = !sheet ? [] : sheet.change ? summarizeChangeRequest(sheet.change) : sheet.survey ? summarizeSurveyHearing(sheet.survey) : sheet.lottery ? summarizeLotteryHearing(sheet.lottery) : summarizeReservationHearing(sheet.data);
-  const todos = !sheet || isChange ? [] : sheet.survey ? surveyImportTodos({ survey: sheet.survey, pending: sheet.pending }) : sheet.lottery ? lotteryImportTodos({ lottery: sheet.lottery, pending: sheet.pending }) : hearingImportTodos(sheet);
+  const summary = !sheet ? [] : sheet.change ? summarizeChangeRequest(sheet.change) : sheet.survey ? summarizeSurveyHearing(sheet.survey) : sheet.lottery ? summarizeLotteryHearing(sheet.lottery) : sheet.wall ? summarizeWallHearing(sheet.wall) : summarizeReservationHearing(sheet.data);
+  const todos = !sheet || isChange ? [] : sheet.survey ? surveyImportTodos({ survey: sheet.survey, pending: sheet.pending }) : sheet.lottery ? lotteryImportTodos({ lottery: sheet.lottery, pending: sheet.pending }) : sheet.wall ? wallImportTodos({ wall: sheet.wall, pending: sheet.pending }, wallBase) : hearingImportTodos(sheet);
+  const isWall = sheet?.kind === 'wall';
+  const wallChanges = sheet?.wall && wallBase ? wallSettingsChanges(sheet.wall, wallBase) : null;
   const isLottery = sheet?.kind === 'lottery';
   const pendingLabels = sheet ? sheet.pending.map(hearingPendingLabel) : [];
   const shownRows = (rows || []).filter((r) => r.kind === tab);
@@ -400,9 +457,22 @@ export default function HearingImportDialog({ open, onOpenChange, storeId, store
                 </div>
               ))}
             </dl>
+            {isWall && !isDone && (
+              <div className="rounded-lg border border-sky-300 bg-sky-50 p-3 text-sm text-sky-900" data-slot="hearing-wall-changes">
+                <p className="mb-1 font-semibold">この店舗（{storeName}）の寄せ書きの設定を、上書きします</p>
+                {wallChanges === null ? (
+                  <p>いまの設定を読み込めませんでした。反映はできます。</p>
+                ) : wallChanges.length === 0 ? (
+                  <p>いまの設定と同じ内容です（変わる所はありません）。</p>
+                ) : (
+                  <ul className="list-disc space-y-0.5 pl-5">{wallChanges.map((c) => <li key={c}>{c}</li>)}</ul>
+                )}
+                <p className="mt-1 text-xs">公開 / 非公開・LIFF ID・付箋の色・貼られている付箋は変わりません。{sheet.wall && wallTopicFromHearing(sheet.wall) ? 'お題は、新しく 1 つ作ります。' : ''}</p>
+              </div>
+            )}
             {todos.length > 0 && !isDone && (
               <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm" data-slot="hearing-import-todos">
-                <p className="mb-1 font-semibold text-amber-900">作ったあとにやること</p>
+                <p className="mb-1 font-semibold text-amber-900">{isWall ? '反映したあとにやること' : '作ったあとにやること'}</p>
                 <ul className="list-disc space-y-0.5 pl-5 text-amber-900">{todos.map((t) => <li key={t}>{t}</li>)}</ul>
               </div>
             )}
@@ -415,7 +485,7 @@ export default function HearingImportDialog({ open, onOpenChange, storeId, store
               {isDone ? (
                 confirmUndo ? (
                   <span className="flex flex-wrap items-center gap-2 text-sm" data-slot="hearing-undo-confirm">
-                    {isChange ? '未対応に戻しますか？' : '未反映に戻しますか？（作ったフォームは消えません）'}
+                    {isChange ? '未対応に戻しますか？' : isWall ? '未反映に戻しますか？（寄せ書きの設定は、反映したあとのままです）' : '未反映に戻しますか？（作ったフォームは消えません）'}
                     <Button variant="destructive" disabled={busy} onClick={undo} data-slot="hearing-undo-yes">{busy ? '保存中…' : 'はい'}</Button>
                     <Button variant="outline" disabled={busy} onClick={() => setConfirmUndo(false)}>いいえ</Button>
                   </span>
@@ -425,7 +495,7 @@ export default function HearingImportDialog({ open, onOpenChange, storeId, store
               ) : isChange ? (
                 <Button disabled={busy} onClick={markDone} data-slot="hearing-change-done">{busy ? '保存中…' : '対応済みにする'}</Button>
               ) : (
-                <Button disabled={busy} onClick={isSurvey ? createSurvey : isLottery ? createLottery : createForm} data-slot="hearing-import-create">{busy ? '作成中…' : isSurvey ? 'このアンケートを作成' : isLottery ? 'この抽選を作成' : 'このフォームを作成'}</Button>
+                <Button disabled={busy} onClick={isSurvey ? createSurvey : isLottery ? createLottery : isWall ? applyWall : createForm} data-slot="hearing-import-create">{busy ? (isWall ? '反映中…' : '作成中…') : isSurvey ? 'このアンケートを作成' : isLottery ? 'この抽選を作成' : isWall ? 'この内容を寄せ書きに反映' : 'このフォームを作成'}</Button>
               )}
             </div>
           </div>

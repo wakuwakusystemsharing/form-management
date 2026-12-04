@@ -677,7 +677,7 @@ EMAIL_FROM_ADDRESS=                     # 例: 予約通知 <noreply@send.your-d
 - **まだ無いもの**: 「ほかの機能も紹介する」（まだ表示していない機能も店舗に見せるチェック）・リッチメニューや配信などの画像
 - Vitest `feature-guide.test.ts`: **画像を付けたカードが実在し、画像のファイルが置いてあること・使っていない画像が残っていないこと**、**店舗管理者ページのタブ（`STORE_ADMIN_TAB_IDS`）と項目（`STORE_ADMIN_OPTION_KEYS`）のすべてに、対応するカードがあること**（タブ・項目を足すと、カードを足すまでテストが落ちる）、すべてのカードに「くわしく」があること、逆引き・早見表が指すカードが実在すること、金額が載っていないこと、読み手ごとの出し分け。`feature-guide-view.test.ts`（jsdom で画面を描き、開閉・読み手の切り替え・検索・逆引き・早見表からの移動・印刷・店舗ごとの絞り込みを確かめる。testing-library は入れていないので `react-dom/client` + `act` で描く）。`feature-guide-phase3.test.ts`（**クローザー向け・店舗管理者向けの `GuideViewData` に、見せない欄の文が入っていないこと**、店舗ごとの絞り込み、合言葉、リンクの API がマスター管理者だけ・店舗の API が 401 / 403 になること）
 
-**ヒアリングシート（ミーティングで聞いた内容を入力 → あとでフォームとして取り込む。第 1 弾 = 土台 + 予約フォームの新規作成、第 2 弾 = 変更の依頼、アンケートのシート、抽選のシート まで実装済み）:**
+**ヒアリングシート（ミーティングで聞いた内容を入力 → あとでフォームとして取り込む。第 1 弾 = 土台 + 予約フォームの新規作成、第 2 弾 = 変更の依頼、アンケートのシート、抽選のシート、寄せ書きのシート まで実装済み）:**
 - 目的: ミーティング担当者が店舗から聞いた内容を、スプレッドシートではなくこのシステムに入力し、構築する人がそのまま予約フォームとして取り込む（二度手間・書き方のばらつき・聞きもれを減らす）。**保存してもすぐには反映しない**（「未反映」の一覧に入り、構築する人が店舗ページで選んで取り込む）
 - **入力の画面は、店舗の担当者に画面共有で見せてよい作りにする**: `/tenant/{slug}/admin/hearing/{sheetId}`（`new` = 新しいシート。`src/components/hearing/HearingSheetEditor.tsx`）には、そのシートの内容だけを出す。**ほかの店舗の名前・LIFF ID・構築する人のメモ（`internal_note`）を出さない**（メモは API が `?internal=1` のときだけ返す。入力の画面は付けずに呼ぶ）。店舗は選ばせず、店舗名を文字で入れる（店舗の一覧を出さないため・まだ登録していない店舗でも入力できるように）。一覧 `/tenant/{slug}/admin/hearing`（テナント側のトップの右上「ヒアリングシート」）には、ほかの店舗の名前が出るので、その旨を画面に書いている
 - 入力の形 `ReservationHearingData`（`src/types/hearing.ts`）= 「最低限」（フォーム名・LINE / Web・メニュー（名前・料金・所要時間・オプション）・日時の選び方・時間の刻み・営業時間・同時に受ける件数）+ 各欄の「詳細」ボタンで開く項目（カテゴリー分け・複数選択・祝日・受付の期間・性別 / ご来店回数 / **追加の質問**・スタッフの指名・キャンセルの期限と案内・注意書き・色）+ 「そのほかの要望」。**クーポンの項目は無い**。
@@ -701,9 +701,13 @@ EMAIL_FROM_ADDRESS=                     # 例: 予約通知 <noreply@send.your-d
   - **「あとで確認」でも通さないもの**: 当たる確率の合計が 100% を超えている・受付の終わりが始まりより前（その内容では抽選を作れないため）。「あとで抽選する」を選ぶと、確率・演出の欄を出さず、当選する人数と応募の締切の日が必須になる
   - **取り込み**: 店舗ページ → 抽選フォームのタブ →「未反映の新規抽選一覧」（同じ `HearingImportDialog` の「新しい抽選」タブ。タブとボタンに件数）→「この抽選を作成」= **作る前に、その内容で保存できるかを画面で確かめる**（`createDefaultLotteryConfig` + `validateLotteryConfigForSave`。作ったあとで保存に失敗すると、見本の賞品の抽選が残るため）→ `POST /api/stores/{storeId}/lotteries`（方式は作るときに決める。後日抽選は、店舗のチャネルアクセストークンが無いと作れない）→ `GET /api/lotteries/{id}` → `PUT` → `POST /api/hearing-sheets/{id}/import`。できた抽選の編集画面を開く
   - **シートで扱わないもの**: 賞品の画像・色、当選 / はずれの文面、固定の失効日、スクラッチの絵柄、在庫切れ時の確率変動、2 通目のメッセージ
+- **寄せ書きのシート（`kind = 'wall'`。フェーズ 3）**: 一覧の「寄せ書き」→ `/tenant/{slug}/admin/hearing/new-wall`（`WallSheetEditor.tsx`。① ボードの文言・見た目（見出し・説明・書くときの例文・コルクボード / 木目 / ホワイトボード / 黒板。詳細 = 文字・付箋の形・留め方）② 投稿のルール（すぐ表示 / 確認してから・1 日の枚数・見られる人。詳細 = 足す NG ワード）③ 追加の機能・お題（「わかる！」・色と飾りをお客様が選ぶ・最初のお題）+ そのほかの要望）。内容は `WallHearingData`（`HearingSheet.wall`。**DB では同じ `data` 列** = DB の変更なし）。純粋ロジック `src/lib/hearing-wall.ts`。**どの欄も空のままで渡せる**（題名は見出し、無ければ「寄せ書き」）。お題だけは、題を入れたら期間が要る（「あとで確認」で通せるが、終わりが始まりより前は通さない）
+  - **寄せ書きは 1 店舗に 1 つなので、取り込みは「新しく作る」ではなく「その店舗の設定に反映する」**: 店舗ページ → 寄せ書きのタブ →「未反映の寄せ書きシート一覧」（同じ `HearingImportDialog` の「寄せ書き」タブ。タブとボタンに件数）→ 確認の画面に **変わる所（「項目: いま → 反映後」= `wallSettingsChanges`）** を出す →「この内容を寄せ書きに反映」= `GET /api/stores/{storeId}/wall/settings` → `buildWallSettingsFromHearing(data, いまの設定)` → `PUT` → お題があれば `POST .../wall/topics`（作れなくても設定は反映済み。理由をトーストで出す）→ `POST /api/hearing-sheets/{id}/import`（`form_id: 'wall'`）
+  - **反映で変えないもの**: 公開 / 非公開（`enabled`）・LIFF ID・付箋の色・背景の色・貼られている付箋。空の文言はいまの文言のまま。NG ワードは、いまの言葉に足す（消さない）
+  - **「未反映に戻す」は、シートの状態だけを戻す**（寄せ書きの設定は、反映したあとのまま。画面にもそう出す）
 - **種類を足すときの共通部品**: 入力画面の枠は `src/components/hearing/HearingParts.tsx`（`HearingShell` = 3 列（進み具合 / 入力 / ヒアリングのポイント）・`SectionCard` = 欄（「あとで確認」・「詳細」）・`MeetingFields`・`SaveBar`）。**予約フォームの画面（`HearingSheetEditor`）だけは、前からの自前の作りのまま**（同じ見た目。直すときは両方）。新しい種類は ① `HearingKind` と入力の形（`src/types/hearing.ts`）② 純粋ロジックのファイル（正規化・検証・変換・ガイド）③ `normalizeHearingInput` / `validateHearingInput` / `hearing-repository.ts` の `toSheet` の分岐 ④ 入力の部品 ⑤ `hearing/[sheetId]/page.tsx` の `NEW_KINDS` と一覧のボタン ⑥ `HearingImportDialog` のタブと作る手順 ⑦ 店舗ページのボタンと件数
-- **まだ無いもの（順に足す）**: 寄せ書き（フェーズ 3）・リッチメニュー（フェーズ 4）のシート / ミーティング中のプレビュー
-- Vitest: `hearing-sheet.test.ts` / `hearing-survey.test.ts` / `hearing-lottery.test.ts` / `hearing-sheets-api.test.ts`（アンケートは、取り込みと同じ手順で既存の API が受け付けることも確かめる）/ `hearing-editor-view.test.ts` / `hearing-survey-view.test.ts` / `hearing-lottery-view.test.ts`（jsdom）
+- **まだ無いもの（順に足す）**: リッチメニュー（フェーズ 4）のシート / ミーティング中のプレビュー
+- Vitest: `hearing-sheet.test.ts` / `hearing-survey.test.ts` / `hearing-lottery.test.ts` / `hearing-wall.test.ts` / `hearing-sheets-api.test.ts`（アンケートは、取り込みと同じ手順で既存の API が受け付けることも確かめる）/ `hearing-editor-view.test.ts` / `hearing-survey-view.test.ts` / `hearing-lottery-view.test.ts` / `hearing-wall-view.test.ts`（jsdom）
 
 **店舗セットアップヘルプ:**
 - `/tenant/{slug}/admin/help` - 店舗セットアップガイドページ
