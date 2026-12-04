@@ -354,6 +354,36 @@ export function summarizeChangeRequest(data: ChangeRequestData): Array<{ label: 
   return out;
 }
 
+/** シートの店舗名が、その店舗のものか（空白のちがい・一部だけの名前でも合うとみなす） */
+export function matchesStoreName(sheetStore: string, storeName: string): boolean {
+  const a = sheetStore.replace(/\s/g, '').toLowerCase();
+  const b = storeName.replace(/\s/g, '').toLowerCase();
+  return !!a && !!b && (a.includes(b) || b.includes(a));
+}
+
+type SheetRowLike = Pick<HearingSheet, 'kind' | 'status' | 'store_name' | 'imported_store_id'>;
+
+/** 店舗ページのボタンに出す件数: その店舗の名前のシートのうち、まだ取り込んでいない / 対応していないもの */
+export function countPendingSheetsForStore(rows: SheetRowLike[], storeName: string): Record<HearingKind, number> {
+  const out: Record<HearingKind, number> = { reservation: 0, change: 0 };
+  for (const r of rows) {
+    if (r.status === 'ready' && matchesStoreName(r.store_name, storeName)) out[r.kind] += 1;
+  }
+  return out;
+}
+
+/**
+ * 店舗ページの一覧に出すシート: 未反映・未対応のすべて（その店舗の名前のものを先に）。
+ * includeDone のときは、その店舗で取り込んだ / 対応済みにしたシートも後ろに並べる（戻すため）
+ */
+export function pickStoreSheetRows<T extends SheetRowLike>(rows: T[], store: { id: string; name: string }, includeDone: boolean): T[] {
+  const mine = (r: T) => Number(matchesStoreName(r.store_name, store.name));
+  const ready = rows.filter((r) => r.status === 'ready').sort((a, b) => mine(b) - mine(a));
+  if (!includeDone) return ready;
+  const done = rows.filter((r) => r.status === 'imported' && (r.imported_store_id === store.id || (!r.imported_store_id && mine(r) === 1)));
+  return [...ready, ...done];
+}
+
 /** 状態の名前（変更の依頼は「未対応 / 対応済み」） */
 export function hearingStatusLabel(kind: HearingKind, status: HearingStatus): string {
   if (kind === 'change') return status === 'ready' ? '未対応' : status === 'imported' ? '対応済み' : '入力中';

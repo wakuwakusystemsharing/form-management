@@ -134,6 +134,10 @@ describe('変更の依頼', () => {
     const done = await (await IMPORT(req('/x', 'POST', { done: true, store_id: 'storea' }), p(sheet.id))).json();
     expect(done.sheet).toMatchObject({ status: 'imported', imported_store_id: 'storea', imported_form_id: null });
     expect((await IMPORT(req('/x', 'POST', { done: true }), p(sheet.id))).status).toBe(409);
+    // 未対応に戻すと、もう一度「対応済み」にできる
+    const undone = await (await IMPORT(req('/x', 'POST', { undo: true }), p(sheet.id))).json();
+    expect(undone.sheet).toMatchObject({ status: 'ready', imported_store_id: null, imported_at: null });
+    expect((await IMPORT(req('/x', 'POST', { done: true }), p(sheet.id))).status).toBe(200);
   });
 
   it('入力中のシートは、取り込めない・対応済みにできない', async () => {
