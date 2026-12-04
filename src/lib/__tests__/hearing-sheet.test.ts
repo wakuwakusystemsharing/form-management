@@ -3,7 +3,11 @@ import { describe, expect, it } from 'vitest';
 import {
   buildReservationConfigFromHearing,
   defaultReservationHearing,
+  hearingHiddenSections,
   hearingImportTodos,
+  hearingStatusLabel,
+  summarizeChangeRequest,
+  visibleHearingSections,
   normalizeHearingInput,
   normalizeReservationHearing,
   summarizeReservationHearing,
@@ -64,11 +68,14 @@ describe('validateReservationHearing', () => {
     expect(validateReservationHearing(d)).toContain('営業している曜日を 1 つ以上選んでください');
   });
 
-  it('スタッフの指名・クーポンを ON にしたら名前が要る', () => {
+  it('スタッフの指名を ON にしたら名前が要る。選んでもらう質問には選択肢が要る', () => {
     const d = filled();
     d.staff_enabled = true;
-    d.ask_coupon = true;
-    expect(validateReservationHearing(d)).toEqual(['指名できるスタッフの名前を 1 人以上入れてください', 'クーポンの名前を入れてください']);
+    d.custom_fields = [{ label: 'きっかけ', type: 'radio', required: false, options: [''] }, { label: '', type: 'radio', required: false, options: [] }];
+    expect(validateReservationHearing(d)).toEqual(['指名できるスタッフの名前を 1 人以上入れてください', '追加の質問「きっかけ」の選択肢を 1 つ以上入れてください']);
+    // 第一〜第三希望のフォームでは、スタッフの指名の欄を出さないので確かめない
+    d.booking_mode = 'multiple_dates';
+    expect(validateReservationHearing(d)).toEqual(['追加の質問「きっかけ」の選択肢を 1 つ以上入れてください']);
   });
 });
 
@@ -148,6 +155,68 @@ describe('buildReservationConfigFromHearing', () => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const again = (normalizeForm({ id: 'f1', store_id: 's1', config } as any) as any).config as FormConfig;
     expect(again.menu_structure.categories[0].menus[0]).toMatchObject({ name: 'カット', price: 4400, duration: 60 });
+  });
+});
+
+describe('第一〜第三希望を出すフォーム', () => {
+  it('受付のルール・スタッフの指名・キャンセルの決まりは出さず、取り込みでも入れない（番号は詰める）', () => {
+    const d = filled();
+    d.booking_mode = 'multiple_dates';
+    d.max_concurrent = 5;
+    d.cancel_deadline_hours = 48;
+    d.staff_enabled = true;
+    d.staff_names = ['田中'];
+    expect(hearingHiddenSections(d)).toEqual(['rules', 'staff', 'cancel']);
+    expect(visibleHearingSections(d).map((g) => g.heading)).toEqual(['ミーティング', '① フォーム', '② メニュー', '③ 日時の選び方', '④ 営業時間', '⑤ お客様に聞く項目', '⑥ 見た目・注意書き', 'そのほかの要望']);
+    const base = baseConfig();
+    const config = buildReservationConfigFromHearing(d, base, (p) => `${p}_x`);
+    expect(config.calendar_settings.max_concurrent_events).toBe(base.calendar_settings.max_concurrent_events);
+    expect(config.cancel_rules).toEqual(base.cancel_rules);
+    expect(config.staff_selection).toEqual(base.staff_selection);
+    expect(summarizeReservationHearing(d).map((s) => s.label)).not.toContain('キャンセル');
+    expect(hearingImportTodos({ data: d, pending: [] })).toEqual(['LIFF ID を入れてから「更新」する']);
+    // カレンダーで選ぶフォームでは、9 つとも出る
+    expect(visibleHearingSections(filled()).map((g) => g.heading)[5]).toBe('⑤ 受付のルール');
+  });
+});
+
+describe('追加の質問（自由に作る項目）', () => {
+  it('名前のある質問だけを、予約フォームのカスタム項目にする', () => {
+    const d = filled();
+    d.custom_fields = normalizeReservationHearing({ custom_fields: [
+      { label: 'ご来店のきっかけ', type: 'radio', required: true, options: ['Instagram', '', '紹介'] },
+      { label: 'ご要望', type: 'textarea' },
+      { label: '', type: 'text' },
+      { label: 'x', type: 'zzz', options: ['a'] },
+    ] }).custom_fields;
+    expect(d.custom_fields[3]).toEqual({ label: 'x', type: 'text', required: false, options: [] });
+    let n = 0;
+    const config = buildReservationConfigFromHearing(d, baseConfig(), (p) => `${p}_${++n}`);
+    const fields = config.custom_fields || [];
+    expect(fields.map((f) => [f.title, f.type, f.required])).toEqual([['ご来店のきっかけ', 'radio', true], ['ご要望', 'textarea', false], ['x', 'text', false]]);
+    expect(fields[0].options).toEqual([{ label: 'Instagram', value: 'Instagram' }, { label: '紹介', value: '紹介' }]);
+    expect(new Set(fields.map((f) => f.id)).size).toBe(3);
+    expect(summarizeReservationHearing(d).find((s) => s.label === 'お客様に聞く項目')?.lines[1]).toBe('追加の質問: ご来店のきっかけ（1 つ選ぶ・必須） Instagram / 紹介');
+    // クーポンの項目は無くした
+    expect(JSON.stringify(d)).not.toContain('coupon');
+  });
+});
+
+describe('変更の依頼', () => {
+  it('内容が足りないと渡せない。見出しは「◯◯の変更: 名前」', () => {
+    const empty = normalizeHearingInput({ kind: 'change', status: 'ready', store_name: 'A店', meeting_date: '2026-12-04', change: {} });
+    expect(empty.kind).toBe('change');
+    expect(validateHearingInput(empty)).toEqual(['変更するフォームなどの名前を入れてください', '変えたい内容を 1 つ以上入れてください']);
+    const ok = normalizeHearingInput({ kind: 'change', status: 'ready', store_name: 'A店', meeting_date: '2026-12-04', pending: ['menus'], change: { target_kind: 'reservation', target_name: 'ご予約', items: [{ area: 'メニュー・料金・所要時間', action: 'change', detail: 'カット 4,400 円 → 4,950 円' }, { area: '', action: 'zzz', detail: ' ' }] } });
+    expect(validateHearingInput(ok)).toEqual([]);
+    expect(ok.title).toBe('予約フォームの変更: ご予約');
+    expect(ok.pending).toEqual([]);
+    expect(summarizeChangeRequest(ok.change!)).toEqual([
+      { label: '変更するもの', lines: ['予約フォーム「ご予約」'] },
+      { label: '依頼 1: メニュー・料金・所要時間（変える）', lines: ['カット 4,400 円 → 4,950 円'] },
+    ]);
+    expect(hearingStatusLabel('change', 'ready')).toBe('未対応');
+    expect(hearingStatusLabel('reservation', 'ready')).toBe('未反映');
   });
 });
 

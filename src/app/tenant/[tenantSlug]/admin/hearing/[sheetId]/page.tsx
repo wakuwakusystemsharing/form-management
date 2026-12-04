@@ -1,7 +1,7 @@
 'use client';
 
 /**
- * ヒアリングシート 1 枚（入力の画面）。sheetId = "new" は新しいシート。
+ * ヒアリングシート 1 枚（入力の画面）。sheetId = "new" は新しいシート（予約フォーム）、"new-change" は新しい変更の依頼。
  * 画面共有で映ってよい画面: 出すのは、このシートの内容だけ（上の帯にも、店舗の一覧・メールアドレスなどを出さない）
  */
 import { useCallback, useEffect, useState } from 'react';
@@ -11,8 +11,11 @@ import { Button } from '@/components/ui/button';
 import { useToast } from '@/components/ui/use-toast';
 import { fetchWithAuth } from '@/lib/client-auth';
 import HearingSheetEditor, { type HearingEditorValue } from '@/components/hearing/HearingSheetEditor';
-import { defaultReservationHearing, HEARING_STATUS_LABELS } from '@/lib/hearing-sheet';
-import type { HearingStatus } from '@/types/hearing';
+import ChangeRequestEditor from '@/components/hearing/ChangeRequestEditor';
+import { defaultChangeRequest, defaultReservationHearing, hearingStatusLabel } from '@/lib/hearing-sheet';
+import type { ChangeRequestData, HearingKind, HearingStatus } from '@/types/hearing';
+
+type PageValue = HearingEditorValue & { change: ChangeRequestData };
 
 /** 今日（端末の日付）を YYYY-MM-DD で */
 function today(): string {
@@ -27,10 +30,11 @@ export default function HearingSheetPage() {
   const { toast } = useToast();
   const tenantSlug = params.tenantSlug as string;
   const sheetId = params.sheetId as string;
-  const isNew = sheetId === 'new';
+  const isNew = sheetId === 'new' || sheetId === 'new-change';
   const listUrl = `/tenant/${tenantSlug}/admin/hearing`;
 
-  const [value, setValue] = useState<HearingEditorValue | null>(isNew ? { store_name: '', meeting_date: today(), staff_name: '', data: defaultReservationHearing(), pending: [] } : null);
+  const [kind, setKind] = useState<HearingKind>(sheetId === 'new-change' ? 'change' : 'reservation');
+  const [value, setValue] = useState<PageValue | null>(isNew ? { store_name: '', meeting_date: today(), staff_name: '', data: defaultReservationHearing(), pending: [], change: defaultChangeRequest() } : null);
   const [status, setStatus] = useState<HearingStatus>('draft');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -47,7 +51,8 @@ export default function HearingSheetPage() {
         if (!res.ok) throw new Error(json.error || 'ヒアリングシートの取得に失敗しました');
         if (!alive) return;
         const s = json.sheet;
-        setValue({ store_name: s.store_name, meeting_date: s.meeting_date || '', staff_name: s.staff_name, data: s.data, pending: s.pending });
+        setKind(s.kind === 'change' ? 'change' : 'reservation');
+        setValue({ store_name: s.store_name, meeting_date: s.meeting_date || '', staff_name: s.staff_name, data: s.data, pending: s.pending, change: s.change || defaultChangeRequest() });
         setStatus(s.status);
       } catch (e) {
         if (alive) setError(e instanceof Error ? e.message : 'ヒアリングシートの取得に失敗しました');
@@ -72,13 +77,13 @@ export default function HearingSheetPage() {
         method: isNew ? 'POST' : 'PUT',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
-        body: JSON.stringify({ tenant: tenantSlug, status: next, ...value }),
+        body: JSON.stringify({ tenant: tenantSlug, kind, status: next, ...value }),
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(json.error || 'ヒアリングシートを保存できませんでした');
       setDirty(false);
       setStatus(json.sheet.status);
-      toast({ title: next === 'ready' ? '保存して、構築に渡しました' : '途中まで保存しました', description: next === 'ready' ? '「未反映」の一覧に入りました。' : undefined });
+      toast({ title: next === 'ready' ? '保存して、構築に渡しました' : '途中まで保存しました', description: next === 'ready' ? (kind === 'change' ? '「未対応」の一覧に入りました。' : '「未反映」の一覧に入りました。') : undefined });
       if (next === 'ready') router.push(listUrl);
       else if (isNew) router.replace(`${listUrl}/${json.sheet.id}`);
     } catch (e) {
@@ -86,7 +91,7 @@ export default function HearingSheetPage() {
     } finally {
       setSaving(false);
     }
-  }, [value, saving, isNew, sheetId, tenantSlug, toast, router, listUrl]);
+  }, [value, saving, isNew, sheetId, tenantSlug, toast, router, listUrl, kind]);
 
   const remove = async () => {
     try {
@@ -114,8 +119,8 @@ export default function HearingSheetPage() {
             <span className="ml-1 hidden sm:inline">一覧</span>
           </Button>
           <ClipboardList className="h-4 w-4 text-muted-foreground" />
-          <h1 className="text-sm font-semibold">ヒアリングシート（予約フォーム）</h1>
-          {!isNew && <span className="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">{HEARING_STATUS_LABELS[status]}</span>}
+          <h1 className="text-sm font-semibold">{kind === 'change' ? '変更の依頼' : 'ヒアリングシート（予約フォーム）'}</h1>
+          {!isNew && <span className="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">{hearingStatusLabel(kind, status)}</span>}
           {!isNew && !readOnly && (
             confirmDelete ? (
               <span className="ml-auto flex items-center gap-2 text-xs">
@@ -138,8 +143,12 @@ export default function HearingSheetPage() {
           <p className="py-10 text-center text-sm text-muted-foreground">読み込み中…</p>
         ) : (
           <>
-            {readOnly && <p className="mb-4 rounded-md border bg-card p-3 text-sm text-muted-foreground">このシートは反映済みです（内容は変えられません）。</p>}
-            <HearingSheetEditor value={value} onChange={(v) => { setValue(v); setDirty(true); }} onSave={save} saving={saving} readOnly={readOnly} />
+            {readOnly && <p className="mb-4 rounded-md border bg-card p-3 text-sm text-muted-foreground">{kind === 'change' ? 'この依頼は対応済みです（内容は変えられません）。' : 'このシートは反映済みです（内容は変えられません）。'}</p>}
+            {kind === 'change' ? (
+              <ChangeRequestEditor value={value} onChange={(v) => { setValue({ ...value, ...v }); setDirty(true); }} onSave={save} saving={saving} readOnly={readOnly} />
+            ) : (
+              <HearingSheetEditor value={value} onChange={(v) => { setValue({ ...value, ...v }); setDirty(true); }} onSave={save} saving={saving} readOnly={readOnly} />
+            )}
           </>
         )}
       </main>

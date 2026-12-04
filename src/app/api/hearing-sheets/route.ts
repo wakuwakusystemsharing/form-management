@@ -10,8 +10,9 @@ const STATUSES: HearingStatus[] = ['draft', 'ready', 'imported'];
 
 /** 一覧に返す形（内容そのものは入れない。構築する人のメモは internal=1 のときだけ） */
 function toListItem(sheet: HearingSheet, internal: boolean) {
-  const { data, internal_note, ...rest } = sheet;
+  const { data, change, internal_note, ...rest } = sheet;
   void data;
+  void change;
   return { ...rest, ...(internal ? { internal_note } : {}) };
 }
 
