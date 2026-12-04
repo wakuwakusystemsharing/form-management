@@ -4,7 +4,7 @@
  */
 
 /** シートの種類: reservation = 予約フォームの新規作成 / survey = アンケートフォームの新規作成 / change = 既存のフォームなどの変更の依頼（自動では反映しない） */
-export type HearingKind = 'reservation' | 'survey' | 'change';
+export type HearingKind = 'reservation' | 'survey' | 'lottery' | 'change';
 
 /** draft = 入力中 / ready = 未反映（取り込み待ち）/ imported = 反映済み */
 export type HearingStatus = 'draft' | 'ready' | 'imported';
@@ -93,6 +93,61 @@ export interface SurveyHearingQuestion {
   customer_field: string;
 }
 
+export interface LotteryHearingPrize {
+  name: string;
+  /** 賞品の内容（例: お会計 10% OFF） */
+  description: string;
+  /** 当たる確率（%）。その場で結果を出す抽選だけ使う */
+  probability: number;
+  /** 用意する数（null = 数を決めない）。後日抽選では当選する人数 */
+  stock: number | null;
+  /** 当選した日から何日使えるか（null = 期限なし） */
+  expires_in_days: number | null;
+}
+
+export interface LotteryHearingQuestion {
+  title: string;
+  type: SurveyHearingType;
+  required: boolean;
+  /** 選択肢（「、」か改行で区切って入れる） */
+  options_text: string;
+}
+
+/** 抽選フォームのヒアリング内容 */
+export interface LotteryHearingData {
+  form_name: string;
+  /** instant = その場で結果が出る / deferred = 応募を集めて、あとで抽選する */
+  lottery_type: 'instant' | 'deferred';
+  prizes: LotteryHearingPrize[];
+  // ---- 賞品の詳細 ----
+  consolation_enabled: boolean;
+  consolation_name: string;
+  consolation_description: string;
+  /** はずれを作らない（必ず何かが当たる） */
+  no_lose: boolean;
+  // ---- 参加のルール ----
+  limit: 'once' | 'daily' | 'period_n';
+  period_max: number;
+  /** 受付の期間（YYYY-MM-DD。'' = 決めない）。後日抽選は終わりの日が必須 */
+  period_start: string;
+  period_end: string;
+  /** 抽選する予定の日（後日抽選。YYYY-MM-DD） */
+  draw_date: string;
+  require_friend: boolean;
+  pre_questions: LotteryHearingQuestion[];
+  // ---- 見せ方 ----
+  animation: 'scratch' | 'gacha' | 'omikuji' | 'simple';
+  show_probability: boolean;
+  show_stock: boolean;
+  auto_send: boolean;
+  /** 引き換えの方法: code = 画面のコードを見せる / qr = QR コードを店舗が読み取る */
+  redeem_method: 'code' | 'qr';
+  /** お客様が自分で「使用済みにする」を押せる */
+  allow_self_redeem: boolean;
+  notice: string;
+  memo: string;
+}
+
 /** アンケートフォームのヒアリング内容 */
 export interface SurveyHearingData {
   form_name: string;
@@ -166,6 +221,8 @@ export interface HearingSheet {
   change: ChangeRequestData | null;
   /** アンケートフォームの内容（kind = survey のときだけ） */
   survey: SurveyHearingData | null;
+  /** 抽選フォームの内容（kind = lottery のときだけ） */
+  lottery: LotteryHearingData | null;
   /** 「あとで確認」の印を付けた項目のキー */
   pending: string[];
   /** 構築する人だけが見るメモ（ヒアリングシートの画面には出さない） */

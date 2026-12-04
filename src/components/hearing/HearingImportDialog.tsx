@@ -20,11 +20,15 @@ import { buildSurveyConfigFromHearing, summarizeSurveyHearing, surveyImportTodos
 import { hearingPendingLabel } from '@/lib/hearing-sheet';
 import type { Form } from '@/types/form';
 import type { SurveyForm } from '@/types/survey';
+import type { LotteryForm } from '@/types/lottery';
+import { createDefaultLotteryConfig } from '@/lib/lottery-normalizer';
+import { validateLotteryConfigForSave } from '@/lib/lottery-validation';
+import { buildLotteryConfigFromHearing, lotteryImportTodos, summarizeLotteryHearing } from '@/lib/hearing-lottery';
 import type { HearingKind, HearingSheet } from '@/types/hearing';
 
-type Row = Omit<HearingSheet, 'data' | 'change' | 'survey'>;
+type Row = Omit<HearingSheet, 'data' | 'change' | 'survey' | 'lottery'>;
 
-const TABS: Array<[HearingKind, string]> = [['reservation', '新しい予約フォーム'], ['survey', '新しいアンケート'], ['change', '変更の依頼']];
+const TABS: Array<[HearingKind, string]> = [['reservation', '新しい予約フォーム'], ['survey', '新しいアンケート'], ['lottery', '新しい抽選'], ['change', '変更の依頼']];
 
 interface Props {
   open: boolean;
@@ -36,6 +40,8 @@ interface Props {
   onImported: (form: Form) => void;
   /** アンケートフォームができたとき */
   onSurveyImported?: (form: SurveyForm) => void;
+  /** 抽選フォームができたとき */
+  onLotteryImported?: (form: LotteryForm | null) => void;
   /** 開いたときに出す一覧（既定は新しいフォーム） */
   initialTab?: HearingKind;
   /** 取り込んだ・対応済みにした・戻した とき（店舗ページの件数の読み込み直し） */
@@ -44,7 +50,7 @@ interface Props {
 
 const newId = (prefix: string) => `${prefix}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 
-export default function HearingImportDialog({ open, onOpenChange, storeId, storeName, tenantSlug, onImported, onSurveyImported, initialTab = 'reservation', onChanged }: Props) {
+export default function HearingImportDialog({ open, onOpenChange, storeId, storeName, tenantSlug, onImported, onSurveyImported, onLotteryImported, initialTab = 'reservation', onChanged }: Props) {
   const { toast } = useToast();
   const [rows, setRows] = useState<Row[] | null>(null);
   const [error, setError] = useState('');
@@ -206,6 +212,67 @@ export default function HearingImportDialog({ open, onOpenChange, storeId, store
     }
   };
 
+  /** 抽選フォームを作る（作る → 読み直す → シートの内容を入れて保存 → 反映済みにする） */
+  const createLottery = async () => {
+    if (!sheet || !sheet.lottery || busy) return;
+    setBusy(true);
+    let createdId = '';
+    try {
+      const d = sheet.lottery;
+      const name = d.form_name || sheet.title || '新しい抽選';
+      // 作る前に、この内容で保存できるかを確かめる（作ったあとで保存に失敗すると、見本の賞品の抽選が残るため）
+      const trial = buildLotteryConfigFromHearing(d, createDefaultLotteryConfig({ title: name, lottery_type: d.lottery_type, generateId: () => newId('prize') }), newId);
+      const problems = validateLotteryConfigForSave(trial);
+      if (problems.length > 0) throw new Error(`この内容では作れません: ${problems.join(' / ')}`);
+      // ① 作る（LIFF ID は入れない = あとで設定する。方式は作るときに決める）
+      const created = await fetchWithAuth(`/api/stores/${storeId}/lotteries`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
+        body: JSON.stringify({ form_name: name, liff_id: '', lottery_type: d.lottery_type }),
+      });
+      const createdJson = await created.json().catch(() => ({}));
+      if (!created.ok) throw new Error(createdJson.error || '抽選フォームの作成に失敗しました');
+      createdId = String(createdJson.id);
+      // ② 読み直す
+      const loaded = await fetchWithAuth(`/api/lotteries/${createdId}`, { credentials: 'include', cache: 'no-store' });
+      if (!loaded.ok) throw new Error('作成した抽選フォームを読み込めませんでした');
+      const form = (await loaded.json()) as LotteryForm;
+      // ③ シートの内容を入れて保存
+      const config = buildLotteryConfigFromHearing(d, form.config, newId);
+      const saved = await fetchWithAuth(`/api/lotteries/${createdId}`, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
+        body: JSON.stringify({ ...form, config }),
+      });
+      const savedJson = await saved.json().catch(() => ({}));
+      if (!saved.ok) throw new Error([savedJson.error, ...(Array.isArray(savedJson.details) ? savedJson.details : [])].filter(Boolean).join(' ') || '抽選の内容を保存できませんでした');
+      // ④ シートを「反映済み」にする（失敗してもフォームはできている）
+      const marked = await fetchWithAuth(`/api/hearing-sheets/${sheet.id}/import`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
+        body: JSON.stringify({ store_id: storeId, form_id: createdId }),
+      });
+      toast({
+        title: `抽選「${name}」を作成しました`,
+        description: marked.ok ? 'LIFF ID を設定して「更新」を押すと完成です。' : '抽選はできましたが、シートを「反映済み」にできませんでした。',
+      });
+      onLotteryImported?.(savedJson as LotteryForm);
+      onChanged?.();
+      onOpenChange(false);
+    } catch (e) {
+      const message = e instanceof Error ? e.message : '抽選フォームの作成に失敗しました';
+      toast({
+        title: 'エラー',
+        description: createdId ? `${message}（抽選フォームは、見本の賞品のまま作成済みです。一覧から開いて内容を入れるか、削除してください）` : message,
+        variant: 'destructive',
+      });
+      if (createdId) {
+        onLotteryImported?.(null);
+        onChanged?.();
+        onOpenChange(false);
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const createForm = async () => {
     if (!sheet || busy) return;
     setBusy(true);
@@ -260,8 +327,9 @@ export default function HearingImportDialog({ open, onOpenChange, storeId, store
   const isChange = sheet?.kind === 'change';
   const isDone = sheet?.status === 'imported';
   const isSurvey = sheet?.kind === 'survey';
-  const summary = !sheet ? [] : sheet.change ? summarizeChangeRequest(sheet.change) : sheet.survey ? summarizeSurveyHearing(sheet.survey) : summarizeReservationHearing(sheet.data);
-  const todos = !sheet || isChange ? [] : sheet.survey ? surveyImportTodos({ survey: sheet.survey, pending: sheet.pending }) : hearingImportTodos(sheet);
+  const summary = !sheet ? [] : sheet.change ? summarizeChangeRequest(sheet.change) : sheet.survey ? summarizeSurveyHearing(sheet.survey) : sheet.lottery ? summarizeLotteryHearing(sheet.lottery) : summarizeReservationHearing(sheet.data);
+  const todos = !sheet || isChange ? [] : sheet.survey ? surveyImportTodos({ survey: sheet.survey, pending: sheet.pending }) : sheet.lottery ? lotteryImportTodos({ lottery: sheet.lottery, pending: sheet.pending }) : hearingImportTodos(sheet);
+  const isLottery = sheet?.kind === 'lottery';
   const pendingLabels = sheet ? sheet.pending.map(hearingPendingLabel) : [];
   const shownRows = (rows || []).filter((r) => r.kind === tab);
   const count = (k: HearingKind) => (rows || []).filter((r) => r.kind === k).length;
@@ -357,7 +425,7 @@ export default function HearingImportDialog({ open, onOpenChange, storeId, store
               ) : isChange ? (
                 <Button disabled={busy} onClick={markDone} data-slot="hearing-change-done">{busy ? '保存中…' : '対応済みにする'}</Button>
               ) : (
-                <Button disabled={busy} onClick={isSurvey ? createSurvey : createForm} data-slot="hearing-import-create">{busy ? '作成中…' : isSurvey ? 'このアンケートを作成' : 'このフォームを作成'}</Button>
+                <Button disabled={busy} onClick={isSurvey ? createSurvey : isLottery ? createLottery : createForm} data-slot="hearing-import-create">{busy ? '作成中…' : isSurvey ? 'このアンケートを作成' : isLottery ? 'この抽選を作成' : 'このフォームを作成'}</Button>
               )}
             </div>
           </div>
