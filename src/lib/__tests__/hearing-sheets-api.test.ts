@@ -112,6 +112,38 @@ describe('作成・一覧・更新・取り込み（local）', () => {
   });
 });
 
+describe('変更の依頼', () => {
+  const change = { target_kind: 'reservation', target_name: 'ご予約', items: [{ area: 'オプション', action: 'add', detail: 'ヘッドスパ 3,300 円を足す' }] };
+
+  it('保存 → 対応済みにする。フォームとしては取り込めない。種類はあとから変えられない', async () => {
+    const res = await CREATE(req('/api/hearing-sheets', 'POST', { tenant: 'orga', kind: 'change', status: 'ready', store_name: 'サンプル店', meeting_date: '2026-12-04', change }));
+    expect(res.status).toBe(201);
+    const { sheet } = await res.json();
+    expect(sheet).toMatchObject({ kind: 'change', title: '予約フォームの変更: ご予約' });
+    expect(sheet.change.items[0].detail).toBe('ヘッドスパ 3,300 円を足す');
+
+    // 読み直しても内容が残る
+    const again = await (await ONE(req('/x'), p(sheet.id))).json();
+    expect(again.sheet.change.items[0].area).toBe('オプション');
+
+    // 内容を保存し直すと、新しい内容になる（kind を変えようとしても変わらない）
+    const put = await (await PUT(req('/x', 'PUT', { kind: 'reservation', status: 'ready', store_name: 'サンプル店', meeting_date: '2026-12-04', change: { ...change, target_name: 'カウンセリング' } }), p(sheet.id))).json();
+    expect(put.sheet).toMatchObject({ kind: 'change', title: '予約フォームの変更: カウンセリング' });
+
+    expect((await IMPORT(req('/x', 'POST', { store_id: 'storea', form_id: 'form1' }), p(sheet.id))).status).toBe(400);
+    const done = await (await IMPORT(req('/x', 'POST', { done: true, store_id: 'storea' }), p(sheet.id))).json();
+    expect(done.sheet).toMatchObject({ status: 'imported', imported_store_id: 'storea', imported_form_id: null });
+    expect((await IMPORT(req('/x', 'POST', { done: true }), p(sheet.id))).status).toBe(409);
+  });
+
+  it('入力中のシートは、取り込めない・対応済みにできない', async () => {
+    const a = await (await CREATE(req('/api/hearing-sheets', 'POST', { tenant: 'orga', kind: 'change', status: 'draft', store_name: 'サンプル店', change: {} }))).json();
+    expect((await IMPORT(req('/x', 'POST', { done: true }), p(a.sheet.id))).status).toBe(409);
+    const b = await (await CREATE(req('/api/hearing-sheets', 'POST', sheetBody({ status: 'draft' })))).json();
+    expect((await IMPORT(req('/x', 'POST', { store_id: 'storea', form_id: 'f' }), p(b.sheet.id))).status).toBe(409);
+  });
+});
+
 describe('テナントの分離', () => {
   it('システム管理者は、ほかのテナントのシートを見られない・変えられない', async () => {
     const { sheet } = await (await CREATE(req('/api/hearing-sheets', 'POST', sheetBody()))).json(); // orga のシート

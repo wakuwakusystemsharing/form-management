@@ -58,7 +58,8 @@ export async function PUT(request: Request, { params }: Params) {
     if (found.sheet.status === 'imported') {
       return NextResponse.json({ error: 'このシートは反映済みのため、変更できません' }, { status: 409 });
     }
-    const input = normalizeHearingInput(body);
+    // 種類（予約フォーム / 変更の依頼）は、作ったあとは変えられない
+    const input = normalizeHearingInput({ ...body, kind: found.sheet.kind });
     const errors = validateHearingInput(input);
     if (errors.length > 0) return NextResponse.json({ error: errors[0], details: errors }, { status: 400 });
     const updated = await updateHearingSheet(id, hearingInputColumns(input));

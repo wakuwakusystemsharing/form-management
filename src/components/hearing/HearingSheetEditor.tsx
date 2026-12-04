@@ -14,9 +14,12 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import {
+  emptyHearingCustomField,
   emptyHearingMenu,
+  HEARING_FIELD_TYPES,
+  isChoiceFieldType,
+  visibleHearingSections,
   HEARING_LIMITS,
-  HEARING_SECTION_GUIDES,
   hearingSectionStatuses,
   type HearingSectionId,
   type HearingSectionStatus,
@@ -25,7 +28,7 @@ import {
   normalizeHearingInput,
   validateHearingInput,
 } from '@/lib/hearing-sheet';
-import type { HearingMenu, HearingStatus, ReservationHearingData } from '@/types/hearing';
+import type { HearingCustomField, HearingMenu, HearingStatus, ReservationHearingData } from '@/types/hearing';
 
 export interface HearingEditorValue {
   store_name: string;
@@ -143,7 +146,11 @@ export default function HearingSheetEditor({ value, onChange, onSave, saving, re
   const d = value.data;
   const [active, setActive] = useState<HearingSectionId>('meeting');
   const statuses = useMemo(() => hearingSectionStatuses({ ...value, meeting_date: value.meeting_date || null }), [value]);
-  const guide = HEARING_SECTION_GUIDES.find((g) => g.id === active) || HEARING_SECTION_GUIDES[0];
+  // 「第一〜第三希望を出す」のときは、受付のルール・スタッフの指名・キャンセルの決まりを出さない（番号は詰める）
+  const sections = useMemo(() => visibleHearingSections(d), [d]);
+  const shown = (id: HearingSectionId) => sections.some((g) => g.id === id);
+  const heading = (id: HearingSectionId) => sections.find((g) => g.id === id)?.heading || '';
+  const guide = sections.find((g) => g.id === active) || sections[0];
   const jumpTo = (id: HearingSectionId) => {
     setActive(id);
     document.getElementById(`hs-sec-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -173,12 +180,12 @@ export default function HearingSheetEditor({ value, onChange, onSave, saving, re
       <nav className="sticky top-[4.5rem] hidden rounded-xl border bg-card p-3 lg:block" aria-label="入力の進み具合" data-slot="hearing-progress">
         <p className="mb-2 px-1 text-xs font-semibold text-muted-foreground">進み具合</p>
         <ul className="space-y-0.5">
-          {HEARING_SECTION_GUIDES.map((g) => (
+          {sections.map((g) => (
             <li key={g.id}>
               <button type="button" onClick={() => jumpTo(g.id)} data-slot="hearing-progress-item" data-status={statuses[g.id]} aria-current={active === g.id}
                 className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm ${active === g.id ? 'bg-foreground/5 font-medium' : 'hover:bg-muted/60'}`}>
                 <StatusMark status={statuses[g.id]} />
-                <span className="min-w-0 flex-1 truncate">{g.title}</span>
+                <span className="min-w-0 flex-1 truncate">{g.heading}</span>
                 {statuses[g.id] !== 'optional' && statuses[g.id] !== 'done' && <span className={`shrink-0 text-[11px] ${statuses[g.id] === 'todo' ? 'text-red-500' : 'text-amber-700'}`}>{STATUS_LABEL[statuses[g.id]]}</span>}
               </button>
             </li>
@@ -205,7 +212,7 @@ export default function HearingSheetEditor({ value, onChange, onSave, saving, re
         </fieldset>
       </section>
 
-      <Section slot="form" title="① フォーム" pendingKey="form_name" {...sectionProps}>
+      <Section slot="form" title={heading('form')} pendingKey="form_name" {...sectionProps}>
         <div className="space-y-1">
           <Label htmlFor="hs-form-name">フォーム名 <span className="text-destructive">*</span></Label>
           <Input id="hs-form-name" value={d.form_name} maxLength={HEARING_LIMITS.name} onChange={(e) => set({ form_name: e.target.value })} placeholder="例: ご予約フォーム" />
@@ -223,7 +230,7 @@ export default function HearingSheetEditor({ value, onChange, onSave, saving, re
 
       <Section
         slot="menus"
-        title="② メニュー"
+        title={heading('menus')}
         hint="名前・料金・所要時間を入れます。オプションは各メニューの「オプションを足す」から。"
         pendingKey="menus"
         {...sectionProps}
@@ -297,7 +304,7 @@ export default function HearingSheetEditor({ value, onChange, onSave, saving, re
         ))}
       </Section>
 
-      <Section slot="datetime" title="③ 日時の選び方" pendingKey="booking_mode" {...sectionProps}>
+      <Section slot="datetime" title={heading('datetime')} pendingKey="booking_mode" {...sectionProps}>
         <Choice
           slot="hearing-booking-mode"
           value={d.booking_mode}
@@ -317,7 +324,7 @@ export default function HearingSheetEditor({ value, onChange, onSave, saving, re
 
       <Section
         slot="hours"
-        title="④ 営業時間"
+        title={heading('hours')}
         hint="予約を受け付ける時間です。休みの曜日は「定休日」にチェックを入れます。"
         pendingKey="business_hours"
         {...sectionProps}
@@ -348,9 +355,10 @@ export default function HearingSheetEditor({ value, onChange, onSave, saving, re
         </Button>
       </Section>
 
+      {shown('rules') && (
       <Section
         slot="rules"
-        title="⑤ 受付のルール"
+        title={heading('rules')}
         hint={`予約できる期間: ${d.min_advance_days === 0 ? '当日' : `${d.min_advance_days}日後`}から ${d.advance_booking_days}日先まで（変えるときは「詳細」）`}
         pendingKey="booking_rules"
         {...sectionProps}
@@ -374,10 +382,11 @@ export default function HearingSheetEditor({ value, onChange, onSave, saving, re
           <span className="text-sm text-muted-foreground">件まで</span>
         </div>
       </Section>
+      )}
 
       <Section
         slot="customer"
-        title="⑥ お客様に聞く項目"
+        title={heading('customer')}
         hint="お名前は必ず聞きます。"
         pendingKey="customer_items"
         {...sectionProps}
@@ -385,8 +394,47 @@ export default function HearingSheetEditor({ value, onChange, onSave, saving, re
           <>
             <Check label="性別" checked={d.ask_gender} onChange={(v) => set({ ask_gender: v })} />
             <Check label="ご来店回数（初回 / 2回目以降）" checked={d.ask_visit_count} onChange={(v) => set({ ask_visit_count: v })} />
-            <Check label="クーポンを使うか" checked={d.ask_coupon} onChange={(v) => set({ ask_coupon: v })} />
-            {d.ask_coupon && <Input value={d.coupon_name} maxLength={HEARING_LIMITS.name} placeholder="クーポンの名前（例: 初回 10% OFF）" aria-label="クーポンの名前" onChange={(e) => set({ coupon_name: e.target.value })} />}
+            <div className="space-y-2 border-t pt-3" data-slot="hearing-custom-fields">
+              <p className="text-sm font-medium">追加の質問（自由に作る項目）</p>
+              {d.custom_fields.map((f, i) => {
+                const setField = (patch: Partial<HearingCustomField>) => set({ custom_fields: d.custom_fields.map((x, k) => (k === i ? { ...x, ...patch } : x)) });
+                return (
+                  <div key={i} className="space-y-2 rounded-lg border bg-background p-3" data-slot="hearing-custom-field">
+                    <div className="grid gap-2 sm:grid-cols-[1fr_12rem_auto_auto]">
+                      <Input value={f.label} maxLength={HEARING_LIMITS.name} placeholder="質問（例: ご来店のきっかけ）" aria-label="質問" onChange={(e) => setField({ label: e.target.value })} />
+                      <select className="h-10 rounded-md border bg-background px-2 text-sm" value={f.type} aria-label="答え方" onChange={(e) => {
+                        const type = e.target.value as HearingCustomField['type'];
+                        setField({ type, options: isChoiceFieldType(type) ? (f.options.length > 0 ? f.options : ['']) : [] });
+                      }}>
+                        {HEARING_FIELD_TYPES.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
+                      </select>
+                      <Check label="必須" checked={f.required} onChange={(v) => setField({ required: v })} />
+                      <Button type="button" variant="ghost" size="sm" aria-label="この質問を消す" onClick={() => set({ custom_fields: d.custom_fields.filter((_, k) => k !== i) })}>
+                        <Trash2 className="h-4 w-4" />
+                      </Button>
+                    </div>
+                    {isChoiceFieldType(f.type) && (
+                      <div className="space-y-1.5 pl-4">
+                        {f.options.map((o, oi) => (
+                          <div key={oi} className="flex items-center gap-2">
+                            <Input value={o} maxLength={HEARING_LIMITS.name} placeholder={`選択肢 ${oi + 1}`} aria-label={`選択肢 ${oi + 1}`} onChange={(e) => setField({ options: f.options.map((x, k) => (k === oi ? e.target.value : x)) })} />
+                            <Button type="button" variant="ghost" size="sm" aria-label="この選択肢を消す" onClick={() => setField({ options: f.options.filter((_, k) => k !== oi) })}>
+                              <Trash2 className="h-4 w-4" />
+                            </Button>
+                          </div>
+                        ))}
+                        <Button type="button" variant="ghost" size="sm" className="h-8 text-xs" disabled={f.options.length >= HEARING_LIMITS.fieldOptions} onClick={() => setField({ options: [...f.options, ''] })} data-slot="hearing-add-field-option">
+                          <Plus className="mr-1 h-3.5 w-3.5" />選択肢を足す
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+              <Button type="button" variant="outline" size="sm" disabled={d.custom_fields.length >= HEARING_LIMITS.customFields} onClick={() => set({ custom_fields: [...d.custom_fields, emptyHearingCustomField()] })} data-slot="hearing-add-custom-field">
+                <Plus className="mr-1 h-4 w-4" />質問を足す
+              </Button>
+            </div>
           </>
         }
       >
@@ -397,7 +445,8 @@ export default function HearingSheetEditor({ value, onChange, onSave, saving, re
         </div>
       </Section>
 
-      <Section slot="staff" title="⑦ スタッフの指名" pendingKey="staff" {...sectionProps}>
+      {shown('staff') && (
+      <Section slot="staff" title={heading('staff')} pendingKey="staff" {...sectionProps}>
         <Check label="お客様がスタッフを指名できるようにする" checked={d.staff_enabled} onChange={(v) => set({ staff_enabled: v, staff_names: v && d.staff_names.length === 0 ? [''] : d.staff_names })} slot="hearing-staff-enabled" />
         {d.staff_enabled && (
           <div className="space-y-2">
@@ -416,10 +465,12 @@ export default function HearingSheetEditor({ value, onChange, onSave, saving, re
           </div>
         )}
       </Section>
+      )}
 
+      {shown('cancel') && (
       <Section
         slot="cancel"
-        title="⑧ キャンセルの決まり"
+        title={heading('cancel')}
         pendingKey="cancel"
         {...sectionProps}
         detail={
@@ -436,10 +487,11 @@ export default function HearingSheetEditor({ value, onChange, onSave, saving, re
           </select>
         </div>
       </Section>
+      )}
 
       <Section
         slot="design"
-        title="⑨ 見た目・注意書き"
+        title={heading('design')}
         pendingKey="design"
         {...sectionProps}
         detail={
@@ -481,7 +533,7 @@ export default function HearingSheetEditor({ value, onChange, onSave, saving, re
       {/* 右: いま入力している欄で「聞くこと」と「注意点」 */}
       <aside className="sticky top-[4.5rem] hidden max-h-[calc(100dvh-5.5rem)] overflow-y-auto rounded-xl border bg-card p-4 lg:block" aria-live="polite" data-slot="hearing-guide">
         <p className="text-xs font-semibold text-muted-foreground">ヒアリングのポイント</p>
-        <h2 className="mt-0.5 text-base font-semibold" data-slot="hearing-guide-title">{guide.title}</h2>
+        <h2 className="mt-0.5 text-base font-semibold" data-slot="hearing-guide-title">{guide.heading}</h2>
         <div className="mt-3">
           <p className="mb-1.5 flex items-center gap-1.5 text-sm font-semibold"><MessageCircleQuestion className="h-4 w-4" />聞くこと</p>
           <ul className="space-y-1.5 text-sm">

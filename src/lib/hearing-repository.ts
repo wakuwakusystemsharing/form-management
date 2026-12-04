@@ -8,7 +8,7 @@ import path from 'path';
 import { randomBytes } from 'crypto';
 import { getAppEnvironment } from '@/lib/env';
 import { createAdminClient } from '@/lib/supabase';
-import { normalizeReservationHearing, type HearingSheetInput } from '@/lib/hearing-sheet';
+import { defaultReservationHearing, normalizeChangeRequest, normalizeReservationHearing, type HearingSheetInput } from '@/lib/hearing-sheet';
 import type { HearingSheet, HearingStatus } from '@/types/hearing';
 
 const TABLE = 'hearing_sheets';
@@ -61,17 +61,20 @@ function toSheet(row: any): HearingSheet {
   if (typeof pending === 'string') {
     try { pending = JSON.parse(pending); } catch { pending = []; }
   }
+  // 変更の依頼は、内容を data 列に入れている（local の JSON は change に持つ）
+  const isChange = row.kind === 'change';
   return {
     id: String(row.id),
     org_slug: String(row.org_slug ?? ''),
-    kind: 'reservation',
+    kind: isChange ? 'change' : 'reservation',
     status: STATUSES.includes(row.status) ? row.status : 'draft',
     title: String(row.title ?? ''),
     store_id: strOrNull(row.store_id),
     store_name: String(row.store_name ?? ''),
     meeting_date: typeof row.meeting_date === 'string' ? row.meeting_date.slice(0, 10) : null,
     staff_name: String(row.staff_name ?? ''),
-    data: normalizeReservationHearing(data),
+    data: isChange ? defaultReservationHearing() : normalizeReservationHearing(data),
+    change: isChange ? normalizeChangeRequest(row.change ?? data) : null,
     pending: Array.isArray(pending) ? pending.filter((k: unknown): k is string => typeof k === 'string') : [],
     internal_note: String(row.internal_note ?? ''),
     imported_store_id: strOrNull(row.imported_store_id),
@@ -130,7 +133,7 @@ function inputColumns(input: HearingSheetInput) {
     store_name: input.store_name,
     meeting_date: input.meeting_date,
     staff_name: input.staff_name,
-    data: input.data,
+    data: input.change ?? input.data,
     pending: input.pending,
   };
 }
@@ -171,7 +174,10 @@ export async function updateHearingSheet(id: string, patch: Partial<ReturnType<t
     const rows = readLocal();
     const i = rows.findIndex((s) => s.id === id);
     if (i < 0) return null;
-    rows[i] = toSheet({ ...rows[i], ...update });
+    const merged: Record<string, unknown> = { ...rows[i], ...update };
+    // 内容を保存し直したときは、前の内容（change）を捨てて data から読み直す
+    if ('data' in update) delete merged.change;
+    rows[i] = toSheet(merged);
     writeLocal(rows);
     return rows[i];
   }
