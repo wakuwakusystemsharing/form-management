@@ -364,6 +364,77 @@ export function menuAvailabilityFieldsToSave(value: MenuAvailabilityValue): Menu
   return out;
 }
 
+// ---------------------------------------------------------------------------
+// 「この予約フォームの営業時間設定を反映」
+// ---------------------------------------------------------------------------
+
+/** 営業時間・ルールの設定のうち、営業時間に関わる所だけ */
+export interface BusinessHoursSource {
+  booking_mode?: string;
+  /** カレンダー表示モードの営業時間（monday〜sunday） */
+  business_hours?: Record<string, { open?: string; close?: string; closed?: boolean } | undefined> | null;
+  holiday_hours?: { enabled?: boolean; open?: string; close?: string } | null;
+  /** 第三希望日時モードの受付時間（"0" = 日曜 〜 "6" = 土曜） */
+  multiple_dates_settings?: {
+    weekday_hours?: Record<string, { open?: string; close?: string; closed?: boolean } | undefined> | null;
+    holiday_hours?: { enabled?: boolean; open?: string; close?: string } | null;
+  } | null;
+}
+
+/**
+ * その予約フォームの営業時間設定（営業時間・ルール → 日時選択モードの営業時間）を、対応時間設定に入れる。
+ * - 曜日ごとの設定にする（定休日 = 「対応しない」。営業日 = 開始〜終了の時間帯 1 つ）
+ * - 祝日: 祝日の営業時間が ON ならその時間帯、OFF なら「その日の曜日の設定どおり」
+ * - 日時選択モードが第三希望日時のフォームでは、そのモードの曜日別の受付時間を使う
+ * - 表示する期間・予約できる日の期間は変えない
+ * 営業している曜日が 1 つも無い・時刻が読めないときは error を返す（値は変えない）
+ */
+export function applyBusinessHoursToAvailability(
+  value: MenuAvailabilityValue,
+  source: BusinessHoursSource | null | undefined
+): { ok: true; value: MenuAvailabilityValue } | { ok: false; error: string } {
+  const multiple = source?.booking_mode === 'multiple_dates';
+  const hours = multiple ? source?.multiple_dates_settings?.weekday_hours : source?.business_hours;
+  const holiday = multiple ? source?.multiple_dates_settings?.holiday_hours : source?.holiday_hours;
+  if (!hours || typeof hours !== 'object') return { ok: false, error: 'この予約フォームには、営業時間が設定されていません（「営業時間・ルール」で設定してください）' };
+  const days = {} as Record<MenuWindowWeekday, MenuDayWindow>;
+  let earliest: number | null = null;
+  let latest: number | null = null;
+  let earliestText = '';
+  let latestText = '';
+  for (const key of MENU_WINDOW_WEEKDAYS) {
+    // 第三希望日時モードは Date#getDay() の数字がキー
+    const day = hours[multiple ? String(DAY_INDEX_KEYS.indexOf(key)) : key];
+    const start = parseTimeToMinutes(day?.open);
+    const end = parseTimeToMinutes(day?.close);
+    if (!day || day.closed === true || start === null || end === null || end <= start) {
+      days[key] = { enabled: false, ranges: [{ start: value.timeWindowStart, end: value.timeWindowEnd }] };
+      continue;
+    }
+    days[key] = { enabled: true, ranges: [{ start: day.open as string, end: day.close as string }] };
+    if (earliest === null || start < earliest) { earliest = start; earliestText = day.open as string; }
+    if (latest === null || end > latest) { latest = end; latestText = day.close as string; }
+  }
+  if (earliest === null || latest === null) return { ok: false, error: 'この予約フォームの営業時間設定に、営業している曜日がありません' };
+  const hStart = parseTimeToMinutes(holiday?.open);
+  const hEnd = parseTimeToMinutes(holiday?.close);
+  const holidayOn = !!holiday && holiday.enabled === true && hStart !== null && hEnd !== null && hEnd > hStart;
+  return {
+    ok: true,
+    value: {
+      ...value,
+      timeWindowEnabled: true,
+      timeWindowMode: 'weekday',
+      // 「毎日同じ時間帯」に切り替えたときのために、いちばん広い範囲を入れておく
+      timeWindowStart: earliestText,
+      timeWindowEnd: latestText,
+      days,
+      holidayMode: holidayOn ? 'custom' : 'follow',
+      holidayRanges: holidayOn ? [{ start: holiday!.open as string, end: holiday!.close as string }] : value.holidayRanges,
+    },
+  };
+}
+
 function formatYmdJa(ymd: string): string {
   const [y, m, d] = ymd.split('-').map((v) => parseInt(v, 10));
   return `${y}年${m}月${d}日`;

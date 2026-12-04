@@ -147,6 +147,32 @@ describe('StaticLotteryGenerator', () => {
     expect(html).toContain("omikuji.classList.remove('shaking', 'pouring', 'shown', 'win')");
   });
 
+  it('自動で結果を送る設定: 既定は OFF。ON のフォームは、出たばかりの結果を自動でトークに送り、ボタンを出さない', () => {
+    const off = gen.generateHTML(makeForm(), 'production');
+    expect(off).toContain('"auto_send":false');
+    const on = gen.generateHTML(makeForm({ messages: { auto_send: true } }), 'production');
+    expect(on).toContain('"auto_send":true');
+    // どちらの HTML にも同じ仕組みが入っていて、設定で動きが決まる
+    for (const html of [off, on]) {
+      expect(html).toContain("var autoSend = FORM_CONFIG.auto_send === true && !opts.existing;");
+      // 自動で送るときは、ボタンを描かない
+      expect(html).toContain('if (!autoSend && (!opts.existing || !result.__sent)) {');
+      expect(html).toContain('if (autoSend) autoSendResult(result);');
+      // 送れなかったときだけ、ボタンを出す
+      expect(html).toContain('function showSendFallback()');
+      expect(html).toContain("actions.insertAdjacentHTML('afterbegin', sendButtonHtml())");
+    }
+    // 自動で送ったあとは画面を閉じない（結果を見られるように）・同じ結果は 1 回だけ
+    const fn = on.slice(on.indexOf('async function autoSendResult'), on.indexOf('async function sendResult'));
+    expect(fn).toContain('liff.sendMessages(resultMessages(result))');
+    expect(fn).toContain('markMessageSent()');
+    expect(fn).not.toContain('closeWindow');
+    expect(fn).not.toContain('alert(');
+    expect(fn).toContain('if (autoSentIds[key]) return;');
+    // プレビューでは送らない
+    expect(fn.indexOf('if (IS_PREVIEW)')).toBeLessThan(fn.indexOf('liff.sendMessages'));
+  });
+
   it('おみくじ: 棒は筒の穴から出る（穴の位置の窓で切り取り、筒より手前に置く）。文字は拡大・ぼかし・縦書きの指定を使わない', () => {
     const html = gen.generateHTML(makeForm({ presentation: { animation: 'omikuji' } }), 'production');
     // 棒は「窓」の中にある

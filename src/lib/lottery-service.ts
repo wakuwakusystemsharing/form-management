@@ -19,6 +19,9 @@ import {
   isAllSoldOut,
   computeEffectiveOdds,
   computePrizeStockStatus,
+  applyStockResetBases,
+  prizeStockCap,
+  resetPrizeStockInConfig,
   computeRemainingEntries,
   LOTTERY_CLOSED_MESSAGE,
   selectPrizeEffective,
@@ -37,6 +40,7 @@ import {
   listUserEntries,
   redeemCodeExists,
   updateLotteryEntry,
+  updateLotteryForm,
   type LotteryEntryPatch,
   type NewLotteryEntry,
 } from '@/lib/lottery-repository';
@@ -226,9 +230,34 @@ export async function getUserWinResults(
   return { wins, remaining_entries: remaining };
 }
 
+/** 賞品ごとの「在庫から引く当選数」（取り消しを除く。在庫リセットをした賞品は、リセットのあとの当選だけ） */
+async function countIssuedPrizes(form: LotteryForm): Promise<Record<string, number>> {
+  const raw = await countPrizeEntries(form.id);
+  return applyStockResetBases(raw, [...form.config.prizes, form.config.consolation_prize]);
+}
+
+/**
+ * 在庫リセット: その賞品の残りを、設定した在庫の数に戻す（抽選の履歴は消さない。即時抽選だけ）。
+ * 保存済みの設定の stock_reset_base だけを書き換える（ほかの設定・公開状態は変えない）
+ */
+export async function resetLotteryPrizeStock(
+  form: LotteryForm,
+  prizeId: string,
+  updatedBy?: string | null
+): Promise<{ ok: true; stock_reset_base: number; prizes: LotteryPrizeStockStatus[] } | { ok: false; status: number; error: string }> {
+  if (form.config.lottery_type !== 'instant') return { ok: false, status: 400, error: '在庫リセットは、即時抽選のフォームで使えます' };
+  const raw = await countPrizeEntries(form.id);
+  const base = raw[prizeId] ?? 0;
+  const config = resetPrizeStockInConfig(form.config, prizeId, base);
+  if (!config) return { ok: false, status: 404, error: '賞品が見つかりません（先に「更新」で保存してください）' };
+  const updated = await updateLotteryForm(form.id, { config, ...(updatedBy ? { updated_by: updatedBy } : {}) });
+  if (!updated) return { ok: false, status: 404, error: '抽選フォームが見つかりません' };
+  return { ok: true, stock_reset_base: base, prizes: await getPrizeStockStatus(updated) };
+}
+
 /** 賞品ごとの現在の在庫状況（残念賞も含む）。フォームの「残り N」と編集画面の表示に使う */
 export async function getPrizeStockStatus(form: LotteryForm): Promise<LotteryPrizeStockStatus[]> {
-  const counts = await countPrizeEntries(form.id);
+  const counts = await countIssuedPrizes(form);
   const prizes = [...form.config.prizes, ...(form.config.consolation_prize ? [form.config.consolation_prize] : [])];
   return computePrizeStockStatus(prizes, counts);
 }
@@ -393,7 +422,7 @@ export async function executeLotteryDraw(params: DrawParams): Promise<DrawOutcom
   }
 
   // ---- 即時抽選 ----
-  const counts = await countPrizeEntries(form.id);
+  const counts = await countIssuedPrizes(form);
   // 詳細設定: はずれ 0% / 在庫切れ時の確率変動が ON なら、現在の在庫を踏まえた確率で選ぶ
   const noLose = config.advanced?.no_lose === true;
   const useEffective = noLose || config.advanced?.redistribute_on_sold_out === true;
@@ -440,7 +469,7 @@ export async function executeLotteryDraw(params: DrawParams): Promise<DrawOutcom
     form_id: form.id,
     line_user_id: user.userId,
     prize_id: entryToInsert.prize_id,
-    prize_stock: prize ? prize.stock : null,
+    prize_stock: prizeStockCap(prize),
     window_start: limit.window_start,
     max_entries: limit.max_entries,
     entry: entryToInsert,
@@ -449,7 +478,7 @@ export async function executeLotteryDraw(params: DrawParams): Promise<DrawOutcom
   // はずれ 0%: 同時アクセスで在庫が尽きた場合は在庫を取り直して選び直す（最大 3 回）。全部なくなったら終了
   if (!inserted.ok && inserted.reason === 'sold_out' && noLose) {
     for (let attempt = 0; attempt < 3 && !inserted.ok && inserted.reason === 'sold_out'; attempt++) {
-      const fresh = await countPrizeEntries(form.id);
+      const fresh = await countIssuedPrizes(form);
       const sel = selectPrizeEffective(config, rng(), fresh);
       if (sel.all_sold_out) return { ok: false, status: 410, error: LOTTERY_CLOSED_MESSAGE };
       prize = sel.prize;
@@ -459,7 +488,7 @@ export async function executeLotteryDraw(params: DrawParams): Promise<DrawOutcom
         form_id: form.id,
         line_user_id: user.userId,
         prize_id: entryToInsert.prize_id,
-        prize_stock: prize ? prize.stock : null,
+        prize_stock: prizeStockCap(prize),
         window_start: limit.window_start,
         max_entries: limit.max_entries,
         entry: entryToInsert,
@@ -477,7 +506,7 @@ export async function executeLotteryDraw(params: DrawParams): Promise<DrawOutcom
       form_id: form.id,
       line_user_id: user.userId,
       prize_id: entryToInsert.prize_id,
-      prize_stock: prize ? prize.stock : null,
+      prize_stock: prizeStockCap(prize),
       window_start: limit.window_start,
       max_entries: limit.max_entries,
       entry: entryToInsert,

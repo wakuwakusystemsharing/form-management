@@ -36,6 +36,13 @@ describe('normalizeLotteryConfig', () => {
     expect(c.consolation_prize).toBeUndefined();
   });
 
+  it('自動で結果を送る設定（messages.auto_send）: ON のときだけキーを持つ', () => {
+    expect('auto_send' in normalizeLotteryConfig({}).messages).toBe(false);
+    expect('auto_send' in normalizeLotteryConfig({ messages: { auto_send: false } }).messages).toBe(false);
+    expect(normalizeLotteryConfig({ messages: { auto_send: true } }).messages.auto_send).toBe(true);
+    expect('auto_send' in normalizeLotteryConfig({ messages: { auto_send: 'yes' } }).messages).toBe(false);
+  });
+
   it('null / undefined / 不正 JSON 文字列も既定値になる', () => {
     expect(normalizeLotteryConfig(null).lottery_type).toBe('instant');
     expect(normalizeLotteryConfig(undefined).prizes).toEqual([]);
