@@ -215,6 +215,59 @@ describe('アンケートのシート → アンケートフォーム（取り�
   });
 });
 
+describe('抽選のシート', () => {
+  it('保存 → 一覧（内容は返さない）→ 読む。確率の合計が 100% を超えると渡せない', async () => {
+    state.env = 'local';
+    const lottery = { form_name: '周年抽選', lottery_type: 'instant', prizes: [{ name: 'A賞', probability: 10, stock: 5 }] };
+    const common = { kind: 'lottery', status: 'ready', tenant: 'demo', store_name: '抽選店', meeting_date: '2026-12-04' };
+    const over = await CREATE(req('/api/hearing-sheets', 'POST', { ...common, lottery: { ...lottery, prizes: [{ name: 'A', probability: 60 }, { name: 'B', probability: 50 }] } }) as never);
+    expect(over.status).toBe(400);
+    const created = await CREATE(req('/api/hearing-sheets', 'POST', { ...common, lottery }) as never);
+    expect(created.status).toBe(201);
+    const { sheet } = await created.json();
+    expect(sheet).toMatchObject({ kind: 'lottery', title: '周年抽選' });
+    const list = await (await LIST(req('/api/hearing-sheets?tenant=demo') as never)).json();
+    const row = list.sheets.find((s: { id: string }) => s.id === sheet.id);
+    expect(row.kind).toBe('lottery');
+    expect('lottery' in row).toBe(false);
+    const one = await (await ONE(req(`/api/hearing-sheets/${sheet.id}`) as never, p(sheet.id))).json();
+    expect(one.sheet.lottery.prizes[0]).toMatchObject({ name: 'A賞', probability: 10, stock: 5 });
+    expect(one.sheet.survey).toBeNull();
+  });
+
+  it('取り込みと同じ手順（作る → 読み直す → 内容を入れて保存）を、既存の API が受け付ける', async () => {
+    state.env = 'local';
+    fs.mkdirSync(path.join(tmp, 'data'), { recursive: true });
+    fs.writeFileSync(path.join(tmp, 'data', 'stores.json'), JSON.stringify([{ id: 'st_lt', name: '抽選店' }]));
+    const lotteries = await import('@/app/api/stores/[storeId]/lotteries/route');
+    const lotteryRoute = await import('@/app/api/lotteries/[id]/route');
+    const { buildLotteryConfigFromHearing, normalizeLotteryHearing } = await import('@/lib/hearing-lottery');
+    let n = 0;
+    const idFor = (prefix: string) => `${prefix}_${++n}`;
+    const d = normalizeLotteryHearing({
+      form_name: '周年抽選', lottery_type: 'instant', limit: 'daily', animation: 'omikuji', period_end: '2026-12-31',
+      prizes: [{ name: 'A賞', description: '10% OFF', probability: 10, stock: 5, expires_in_days: 14 }, { name: 'B賞', probability: 30 }],
+      consolation_enabled: true, consolation_name: '参加賞',
+      pre_questions: [{ title: 'きっかけ', type: 'select', options_text: 'Instagram、紹介' }],
+    });
+    const created = await lotteries.POST(req('/api/stores/st_lt/lotteries', 'POST', { form_name: d.form_name, liff_id: '', lottery_type: d.lottery_type }), { params: Promise.resolve({ storeId: 'st_lt' }) });
+    expect(created.status).toBeLessThan(300);
+    const { id } = await created.json();
+    const form = await (await lotteryRoute.GET(req(`/api/lotteries/${id}`), p(id))).json();
+    const saved = await lotteryRoute.PUT(req(`/api/lotteries/${id}`, 'PUT', { ...form, config: buildLotteryConfigFromHearing(d, form.config, idFor) }), p(id));
+    expect(saved.status).toBe(200);
+    const after = (await saved.json()).config;
+    expect(after.basic_info.title).toBe('周年抽選');
+    expect(after.prizes.map((x: { name: string; probability: number; stock: number | null }) => [x.name, x.probability, x.stock])).toEqual([['A賞', 10, 5], ['B賞', 30, null]]);
+    expect(after.prizes[0].expires_in_days).toBe(14);
+    expect(after.consolation_prize.name).toBe('参加賞');
+    expect(after.entry_rules).toMatchObject({ limit: 'daily' });
+    expect(after.entry_rules.pre_questions[0].options).toHaveLength(2);
+    expect(after.presentation.animation).toBe('omikuji');
+    expect(after.basic_info.period.end_at).toBe('2026-12-31T23:59:59+09:00');
+  });
+});
+
 describe('テナントの分離', () => {
   it('システム管理者は、ほかのテナントのシートを見られない・変えられない', async () => {
     const { sheet } = await (await CREATE(req('/api/hearing-sheets', 'POST', sheetBody()))).json(); // orga のシート

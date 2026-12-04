@@ -23,13 +23,16 @@ import type {
   HearingStatus,
   HearingWeekday,
   ReservationHearingData,
+  LotteryHearingData,
   SurveyHearingData,
 } from '@/types/hearing';
+import { LOTTERY_PENDING_ITEMS, normalizeLotteryHearing, validateLotteryHearing } from '@/lib/hearing-lottery';
 import { normalizeSurveyHearing, SURVEY_PENDING_ITEMS, validateSurveyHearing } from '@/lib/hearing-survey';
 
 export const HEARING_KINDS: Array<{ id: HearingKind; label: string; description: string }> = [
   { id: 'reservation', label: '予約フォーム', description: '新しい予約フォームの内容（メニュー・営業時間・日時の選び方など）' },
   { id: 'survey', label: 'アンケートフォーム', description: '新しいアンケートの内容（質問・答え方・選択肢など）' },
+  { id: 'lottery', label: '抽選フォーム', description: '新しい抽選の内容（賞品・当たる確率・参加のルールなど）' },
   { id: 'change', label: '変更の依頼', description: 'いま使っているフォームなどの、変えたい所' },
 ];
 
@@ -368,7 +371,7 @@ type SheetRowLike = Pick<HearingSheet, 'kind' | 'status' | 'store_name' | 'impor
 
 /** 店舗ページのボタンに出す件数: その店舗の名前のシートのうち、まだ取り込んでいない / 対応していないもの */
 export function countPendingSheetsForStore(rows: SheetRowLike[], storeName: string): Record<HearingKind, number> {
-  const out: Record<HearingKind, number> = { reservation: 0, survey: 0, change: 0 };
+  const out: Record<HearingKind, number> = { reservation: 0, survey: 0, lottery: 0, change: 0 };
   for (const r of rows) {
     if (r.status === 'ready' && matchesStoreName(r.store_name, storeName)) out[r.kind] += 1;
   }
@@ -404,26 +407,28 @@ export interface HearingSheetInput {
   data: ReservationHearingData;
   change: ChangeRequestData | null;
   survey: SurveyHearingData | null;
+  lottery: LotteryHearingData | null;
   pending: string[];
 }
 
 /** 「あとで確認」の欄の名前（種類をまたいで引く） */
-export const hearingPendingLabel = (key: string): string => RESERVATION_PENDING_ITEMS[key] || SURVEY_PENDING_ITEMS[key] || key;
+export const hearingPendingLabel = (key: string): string => RESERVATION_PENDING_ITEMS[key] || SURVEY_PENDING_ITEMS[key] || LOTTERY_PENDING_ITEMS[key] || key;
 
 /** 画面から届いた内容 → 保存する形。status は draft / ready だけ（反映済みは取り込みの操作でだけ付く） */
 export function normalizeHearingInput(raw: unknown): HearingSheetInput {
   const r = obj(raw);
-  const kind: HearingKind = r.kind === 'change' ? 'change' : r.kind === 'survey' ? 'survey' : 'reservation';
+  const kind: HearingKind = r.kind === 'change' || r.kind === 'survey' || r.kind === 'lottery' ? r.kind : 'reservation';
+  const lottery = kind === 'lottery' ? normalizeLotteryHearing(r.lottery) : null;
   const change = kind === 'change' ? normalizeChangeRequest(r.change) : null;
   const survey = kind === 'survey' ? normalizeSurveyHearing(r.survey) : null;
   const data = kind === 'reservation' ? normalizeReservationHearing(r.data) : defaultReservationHearing();
   // 「あとで確認」は、その種類の欄のキーだけを受ける
-  const pendingKeys = kind === 'survey' ? SURVEY_PENDING_ITEMS : kind === 'reservation' ? RESERVATION_PENDING_ITEMS : {};
+  const pendingKeys = kind === 'survey' ? SURVEY_PENDING_ITEMS : kind === 'lottery' ? LOTTERY_PENDING_ITEMS : kind === 'reservation' ? RESERVATION_PENDING_ITEMS : {};
   const pending = (Array.isArray(r.pending) ? r.pending : []).filter((k): k is string => typeof k === 'string' && k in pendingKeys);
   return {
     kind,
     status: r.status === 'ready' ? 'ready' : 'draft',
-    title: change ? `${changeTargetLabel(change.target_kind)}の変更${change.target_name ? `: ${change.target_name}` : ''}`.slice(0, 120) : survey ? survey.form_name : data.form_name || str(r.title, HEARING_LIMITS.name),
+    title: change ? `${changeTargetLabel(change.target_kind)}の変更${change.target_name ? `: ${change.target_name}` : ''}`.slice(0, 120) : survey ? survey.form_name : lottery ? lottery.form_name : data.form_name || str(r.title, HEARING_LIMITS.name),
     store_id: typeof r.store_id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(r.store_id) ? r.store_id : null,
     store_name: str(r.store_name, HEARING_LIMITS.name),
     meeting_date: typeof r.meeting_date === 'string' && YMD.test(r.meeting_date) ? r.meeting_date : null,
@@ -431,6 +436,7 @@ export function normalizeHearingInput(raw: unknown): HearingSheetInput {
     data,
     change,
     survey,
+    lottery,
     pending: [...new Set(pending)],
   };
 }
@@ -441,7 +447,7 @@ export function validateHearingInput(input: HearingSheetInput): string[] {
   if (!input.store_name) errors.push('店舗名を入れてください');
   if (input.status === 'ready') {
     if (!input.meeting_date) errors.push('ミーティングの日を入れてください');
-    errors.push(...(input.change ? validateChangeRequest(input.change) : input.survey ? validateSurveyHearing(input.survey, input.pending) : validateReservationHearing(input.data, input.pending)));
+    errors.push(...(input.change ? validateChangeRequest(input.change) : input.survey ? validateSurveyHearing(input.survey, input.pending) : input.lottery ? validateLotteryHearing(input.lottery, input.pending) : validateReservationHearing(input.data, input.pending)));
   }
   return errors;
 }
