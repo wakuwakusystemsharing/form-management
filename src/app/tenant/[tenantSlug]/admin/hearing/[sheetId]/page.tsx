@@ -1,7 +1,7 @@
 'use client';
 
 /**
- * ヒアリングシート 1 枚（入力の画面）。sheetId = "new" は新しいシート（予約フォーム）、"new-survey" は新しいシート（アンケート）、"new-lottery" は新しいシート（抽選）、"new-wall" は新しいシート（寄せ書き）、"new-change" は新しい変更の依頼。
+ * ヒアリングシート 1 枚（入力の画面）。sheetId = "new" は新しいシート（予約フォーム）、"new-survey" は新しいシート（アンケート）、"new-lottery" は新しいシート（抽選）、"new-wall" は新しいシート（寄せ書き）、"new-richmenu" は新しいシート（リッチメニュー）、"new-change" は新しい変更の依頼。
  * 画面共有で映ってよい画面: 出すのは、このシートの内容だけ（上の帯にも、店舗の一覧・メールアドレスなどを出さない）
  */
 import { useCallback, useEffect, useState } from 'react';
@@ -18,14 +18,16 @@ import LotterySheetEditor from '@/components/hearing/LotterySheetEditor';
 import { defaultLotteryHearing } from '@/lib/hearing-lottery';
 import WallSheetEditor from '@/components/hearing/WallSheetEditor';
 import { defaultWallHearing } from '@/lib/hearing-wall';
+import RichMenuSheetEditor from '@/components/hearing/RichMenuSheetEditor';
+import { defaultRichMenuHearing } from '@/lib/hearing-richmenu';
 import { defaultChangeRequest, defaultReservationHearing, hearingStatusLabel } from '@/lib/hearing-sheet';
-import type { ChangeRequestData, HearingKind, HearingStatus, LotteryHearingData, SurveyHearingData, WallHearingData } from '@/types/hearing';
+import type { ChangeRequestData, HearingKind, HearingStatus, LotteryHearingData, RichMenuHearingData, SurveyHearingData, WallHearingData } from '@/types/hearing';
 
-type PageValue = HearingEditorValue & { change: ChangeRequestData; survey: SurveyHearingData; lottery: LotteryHearingData; wall: WallHearingData };
+type PageValue = HearingEditorValue & { change: ChangeRequestData; survey: SurveyHearingData; lottery: LotteryHearingData; wall: WallHearingData; richmenu: RichMenuHearingData };
 
 /** 新しいシートの URL → 種類 */
-const NEW_KINDS: Record<string, HearingKind> = { new: 'reservation', 'new-survey': 'survey', 'new-lottery': 'lottery', 'new-wall': 'wall', 'new-change': 'change' };
-const PAGE_TITLES: Record<HearingKind, string> = { reservation: 'ヒアリングシート（予約フォーム）', survey: 'ヒアリングシート（アンケート）', lottery: 'ヒアリングシート（抽選）', wall: 'ヒアリングシート（寄せ書き）', change: '変更の依頼' };
+const NEW_KINDS: Record<string, HearingKind> = { new: 'reservation', 'new-survey': 'survey', 'new-lottery': 'lottery', 'new-wall': 'wall', 'new-richmenu': 'richmenu', 'new-change': 'change' };
+const PAGE_TITLES: Record<HearingKind, string> = { reservation: 'ヒアリングシート（予約フォーム）', survey: 'ヒアリングシート（アンケート）', lottery: 'ヒアリングシート（抽選）', wall: 'ヒアリングシート（寄せ書き）', richmenu: 'ヒアリングシート（リッチメニュー）', change: '変更の依頼' };
 
 /** 今日（端末の日付）を YYYY-MM-DD で */
 function today(): string {
@@ -44,7 +46,7 @@ export default function HearingSheetPage() {
   const listUrl = `/tenant/${tenantSlug}/admin/hearing`;
 
   const [kind, setKind] = useState<HearingKind>(NEW_KINDS[sheetId] || 'reservation');
-  const [value, setValue] = useState<PageValue | null>(isNew ? { store_name: '', meeting_date: today(), staff_name: '', data: defaultReservationHearing(), pending: [], change: defaultChangeRequest(), survey: defaultSurveyHearing(), lottery: defaultLotteryHearing(), wall: defaultWallHearing() } : null);
+  const [value, setValue] = useState<PageValue | null>(isNew ? { store_name: '', meeting_date: today(), staff_name: '', data: defaultReservationHearing(), pending: [], change: defaultChangeRequest(), survey: defaultSurveyHearing(), lottery: defaultLotteryHearing(), wall: defaultWallHearing(), richmenu: defaultRichMenuHearing() } : null);
   const [status, setStatus] = useState<HearingStatus>('draft');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -62,7 +64,7 @@ export default function HearingSheetPage() {
         if (!alive) return;
         const s = json.sheet;
         setKind(s.kind in PAGE_TITLES ? s.kind : 'reservation');
-        setValue({ store_name: s.store_name, meeting_date: s.meeting_date || '', staff_name: s.staff_name, data: s.data, pending: s.pending, change: s.change || defaultChangeRequest(), survey: s.survey || defaultSurveyHearing(), lottery: s.lottery || defaultLotteryHearing(), wall: s.wall || defaultWallHearing() });
+        setValue({ store_name: s.store_name, meeting_date: s.meeting_date || '', staff_name: s.staff_name, data: s.data, pending: s.pending, change: s.change || defaultChangeRequest(), survey: s.survey || defaultSurveyHearing(), lottery: s.lottery || defaultLotteryHearing(), wall: s.wall || defaultWallHearing(), richmenu: s.richmenu || defaultRichMenuHearing() });
         setStatus(s.status);
       } catch (e) {
         if (alive) setError(e instanceof Error ? e.message : 'ヒアリングシートの取得に失敗しました');
@@ -156,6 +158,8 @@ export default function HearingSheetPage() {
             {readOnly && <p className="mb-4 rounded-md border bg-card p-3 text-sm text-muted-foreground">{kind === 'change' ? 'この依頼は対応済みです（内容は変えられません）。' : 'このシートは反映済みです（内容は変えられません）。'}</p>}
             {kind === 'change' ? (
               <ChangeRequestEditor value={value} onChange={(v) => { setValue({ ...value, ...v }); setDirty(true); }} onSave={save} saving={saving} readOnly={readOnly} />
+            ) : kind === 'richmenu' ? (
+              <RichMenuSheetEditor value={value} onChange={(v) => { setValue({ ...value, ...v }); setDirty(true); }} onSave={save} saving={saving} readOnly={readOnly} />
             ) : kind === 'wall' ? (
               <WallSheetEditor value={value} onChange={(v) => { setValue({ ...value, ...v }); setDirty(true); }} onSave={save} saving={saving} readOnly={readOnly} />
             ) : kind === 'lottery' ? (

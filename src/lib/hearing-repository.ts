@@ -12,6 +12,7 @@ import { defaultReservationHearing, normalizeChangeRequest, normalizeReservation
 import { normalizeSurveyHearing } from '@/lib/hearing-survey';
 import { normalizeLotteryHearing } from '@/lib/hearing-lottery';
 import { normalizeWallHearing } from '@/lib/hearing-wall';
+import { normalizeRichMenuHearing } from '@/lib/hearing-richmenu';
 import type { HearingSheet, HearingStatus } from '@/types/hearing';
 
 const TABLE = 'hearing_sheets';
@@ -69,21 +70,23 @@ function toSheet(row: any): HearingSheet {
   const isSurvey = row.kind === 'survey';
   const isLottery = row.kind === 'lottery';
   const isWall = row.kind === 'wall';
+  const isRichMenu = row.kind === 'richmenu';
   return {
     id: String(row.id),
     org_slug: String(row.org_slug ?? ''),
-    kind: isChange ? 'change' : isSurvey ? 'survey' : isLottery ? 'lottery' : isWall ? 'wall' : 'reservation',
+    kind: isChange ? 'change' : isSurvey ? 'survey' : isLottery ? 'lottery' : isWall ? 'wall' : isRichMenu ? 'richmenu' : 'reservation',
     status: STATUSES.includes(row.status) ? row.status : 'draft',
     title: String(row.title ?? ''),
     store_id: strOrNull(row.store_id),
     store_name: String(row.store_name ?? ''),
     meeting_date: typeof row.meeting_date === 'string' ? row.meeting_date.slice(0, 10) : null,
     staff_name: String(row.staff_name ?? ''),
-    data: isChange || isSurvey || isLottery || isWall ? defaultReservationHearing() : normalizeReservationHearing(data),
+    data: isChange || isSurvey || isLottery || isWall || isRichMenu ? defaultReservationHearing() : normalizeReservationHearing(data),
     change: isChange ? normalizeChangeRequest(row.change ?? data) : null,
     survey: isSurvey ? normalizeSurveyHearing(row.survey ?? data) : null,
     lottery: isLottery ? normalizeLotteryHearing(row.lottery ?? data) : null,
     wall: isWall ? normalizeWallHearing(row.wall ?? data) : null,
+    richmenu: isRichMenu ? normalizeRichMenuHearing(row.richmenu ?? data) : null,
     pending: Array.isArray(pending) ? pending.filter((k: unknown): k is string => typeof k === 'string') : [],
     internal_note: String(row.internal_note ?? ''),
     imported_store_id: strOrNull(row.imported_store_id),
@@ -142,7 +145,7 @@ function inputColumns(input: HearingSheetInput) {
     store_name: input.store_name,
     meeting_date: input.meeting_date,
     staff_name: input.staff_name,
-    data: input.change ?? input.survey ?? input.lottery ?? input.wall ?? input.data,
+    data: input.change ?? input.survey ?? input.lottery ?? input.wall ?? input.richmenu ?? input.data,
     pending: input.pending,
   };
 }
@@ -190,6 +193,7 @@ export async function updateHearingSheet(id: string, patch: Partial<ReturnType<t
       delete merged.survey;
       delete merged.lottery;
       delete merged.wall;
+      delete merged.richmenu;
     }
     rows[i] = toSheet(merged);
     writeLocal(rows);

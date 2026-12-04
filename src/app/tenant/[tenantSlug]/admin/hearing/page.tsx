@@ -11,12 +11,14 @@ import { ArrowLeft, ClipboardList, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { fetchWithAuth } from '@/lib/client-auth';
-import { hearingPendingLabel, hearingStatusLabel } from '@/lib/hearing-sheet';
+import { HEARING_KINDS, hearingPendingLabel, hearingStatusLabel } from '@/lib/hearing-sheet';
 import type { HearingSheet, HearingStatus } from '@/types/hearing';
 
-type Row = Omit<HearingSheet, 'data' | 'change' | 'survey' | 'lottery' | 'wall' | 'internal_note'>;
+type Row = Omit<HearingSheet, 'data' | 'change' | 'survey' | 'lottery' | 'wall' | 'richmenu' | 'internal_note'>;
 
-const KIND_BADGE: Record<HearingSheet['kind'], string> = { reservation: '予約', survey: 'アンケート', lottery: '抽選', wall: '寄せ書き', change: '変更' };
+const KIND_BADGE: Record<HearingSheet['kind'], string> = { reservation: '予約', survey: 'アンケート', lottery: '抽選', wall: '寄せ書き', richmenu: 'リッチメニュー', change: '変更' };
+/** 種類 → 新しいシートの URL の最後の部分 */
+const NEW_PATHS: Record<HearingSheet['kind'], string> = { reservation: 'new', survey: 'new-survey', lottery: 'new-lottery', wall: 'new-wall', richmenu: 'new-richmenu', change: 'new-change' };
 
 const FILTERS: Array<{ id: HearingStatus | 'all'; label: string }> = [
   { id: 'all', label: 'すべて' },
@@ -37,6 +39,8 @@ export default function HearingListPage() {
   const tenantSlug = params.tenantSlug as string;
   const [rows, setRows] = useState<Row[] | null>(null);
   const [error, setError] = useState('');
+  /** 「新しいシート」の、種類を選ぶ欄を開いているか */
+  const [picking, setPicking] = useState(false);
   const [filter, setFilter] = useState<HearingStatus | 'all'>('all');
 
   const load = useCallback(async () => {
@@ -66,21 +70,26 @@ export default function HearingListPage() {
           </Button>
           <ClipboardList className="h-4 w-4 text-muted-foreground" />
           <h1 className="text-sm font-semibold">ヒアリングシート</h1>
-          <Button size="sm" variant="outline" className="ml-auto" onClick={() => router.push(`/tenant/${tenantSlug}/admin/hearing/new-change`)} data-slot="hearing-new-change">
-            <Plus className="mr-1 h-4 w-4" />変更の依頼
-          </Button>
-          <Button size="sm" variant="outline" onClick={() => router.push(`/tenant/${tenantSlug}/admin/hearing/new-wall`)} data-slot="hearing-new-wall">
-            <Plus className="mr-1 h-4 w-4" />寄せ書き
-          </Button>
-          <Button size="sm" variant="outline" onClick={() => router.push(`/tenant/${tenantSlug}/admin/hearing/new-lottery`)} data-slot="hearing-new-lottery">
-            <Plus className="mr-1 h-4 w-4" />抽選
-          </Button>
-          <Button size="sm" variant="outline" onClick={() => router.push(`/tenant/${tenantSlug}/admin/hearing/new-survey`)} data-slot="hearing-new-survey">
-            <Plus className="mr-1 h-4 w-4" />アンケート
-          </Button>
-          <Button size="sm" onClick={() => router.push(`/tenant/${tenantSlug}/admin/hearing/new`)} data-slot="hearing-new">
-            <Plus className="mr-1 h-4 w-4" />予約フォーム
-          </Button>
+          <div className="relative ml-auto">
+            <Button size="sm" onClick={() => setPicking((v) => !v)} aria-expanded={picking} aria-haspopup="menu" data-slot="hearing-new">
+              <Plus className="mr-1 h-4 w-4" />新しいシート
+            </Button>
+            {picking && (
+              <>
+                <button type="button" className="fixed inset-0 z-10 cursor-default" aria-label="閉じる" onClick={() => setPicking(false)} />
+                <div role="menu" className="absolute right-0 z-20 mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-xl border bg-card p-1.5 shadow-lg" data-slot="hearing-new-menu">
+                  {HEARING_KINDS.map((k) => (
+                    <button key={k.id} type="button" role="menuitem" data-slot={`hearing-new-${k.id}`}
+                      onClick={() => router.push(`/tenant/${tenantSlug}/admin/hearing/${NEW_PATHS[k.id]}`)}
+                      className="block w-full rounded-lg px-3 py-2 text-left hover:bg-muted">
+                      <span className="block text-sm font-medium">{k.label}</span>
+                      <span className="block text-xs text-muted-foreground">{k.description}</span>
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
         </div>
       </header>
       <main className="mx-auto w-full max-w-4xl px-4 py-6 sm:px-6">
