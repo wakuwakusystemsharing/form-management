@@ -2,6 +2,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildReservationConfigFromHearing,
+  countPendingSheetsForStore,
+  pickStoreSheetRows,
   defaultReservationHearing,
   hearingHiddenSections,
   hearingImportTodos,
@@ -217,6 +219,30 @@ describe('変更の依頼', () => {
     ]);
     expect(hearingStatusLabel('change', 'ready')).toBe('未対応');
     expect(hearingStatusLabel('reservation', 'ready')).toBe('未反映');
+  });
+});
+
+describe('店舗ページの件数と一覧', () => {
+  const rows = [
+    { id: 'a', kind: 'reservation' as const, status: 'ready' as const, store_name: 'ヘアサロン サンプル', imported_store_id: null },
+    { id: 'b', kind: 'change' as const, status: 'ready' as const, store_name: 'ヘアサロンサンプル', imported_store_id: null },
+    { id: 'c', kind: 'change' as const, status: 'ready' as const, store_name: '別の店', imported_store_id: null },
+    { id: 'd', kind: 'change' as const, status: 'draft' as const, store_name: 'ヘアサロン サンプル', imported_store_id: null },
+    { id: 'e', kind: 'reservation' as const, status: 'imported' as const, store_name: 'まちがえた名前', imported_store_id: 's1' },
+    { id: 'f', kind: 'reservation' as const, status: 'imported' as const, store_name: 'ヘアサロン サンプル', imported_store_id: 's2' },
+    { id: 'g', kind: 'change' as const, status: 'imported' as const, store_name: 'ヘアサロン サンプル', imported_store_id: null },
+  ];
+  const store = { id: 's1', name: 'ヘアサロン サンプル' };
+
+  it('件数は、その店舗の名前の、未反映・未対応のシートだけ（入力中・済んだもの・ほかの店舗は数えない）', () => {
+    expect(countPendingSheetsForStore(rows, store.name)).toEqual({ reservation: 1, change: 1 });
+    expect(countPendingSheetsForStore(rows, '')).toEqual({ reservation: 0, change: 0 });
+  });
+
+  it('一覧は未反映・未対応のすべて（この店舗を先に）。「済んだものも表示」では、この店舗で済ませたシートも出す', () => {
+    expect(pickStoreSheetRows(rows, store, false).map((r) => r.id)).toEqual(['a', 'b', 'c']);
+    // e = この店舗に取り込んだ（名前が違っても出す = まちがえて取り込んだときに戻せる）/ f = ほかの店舗に取り込んだ（出さない）/ g = 店舗の記録が無い対応済み（名前で合わせる）
+    expect(pickStoreSheetRows(rows, store, true).map((r) => r.id)).toEqual(['a', 'b', 'c', 'e', 'g']);
   });
 });
 

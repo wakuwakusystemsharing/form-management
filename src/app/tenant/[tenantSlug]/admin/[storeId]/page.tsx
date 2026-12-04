@@ -1,7 +1,7 @@
 'use client';
 
  
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { Store } from '@/types/store';
 import { Form } from '@/types/form';
@@ -72,6 +72,7 @@ import { getReservationFormName } from '@/lib/form-display-name';
 import { fetchWithAuth } from '@/lib/client-auth';
 import ManualFormSettingsDialog from '@/components/ManualFormSettingsDialog';
 import HearingImportDialog from '@/components/hearing/HearingImportDialog';
+import { countPendingSheetsForStore } from '@/lib/hearing-sheet';
 function InfoTooltip({ text }: { text: string }) {
   return (
     <span className="relative group inline-flex items-center">
@@ -675,6 +676,21 @@ export default function StoreDetailPage() {
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [showHearingImport, setShowHearingImport] = useState(false);
   const [hearingImportTab, setHearingImportTab] = useState<'reservation' | 'change'>('reservation');
+  // ヒアリングシートのうち、この店舗の名前で、まだ取り込んでいない / 対応していない件数（ボタンに出す）
+  const [hearingCounts, setHearingCounts] = useState({ reservation: 0, change: 0 });
+  const storeNameForHearing = store?.name || '';
+  const loadHearingCounts = useCallback(async () => {
+    if (!storeNameForHearing) return;
+    try {
+      const res = await fetchWithAuth(`/api/hearing-sheets?tenant=${encodeURIComponent(tenantSlug)}&status=ready`, { credentials: 'include' });
+      if (!res.ok) return;
+      const json = await res.json();
+      setHearingCounts(countPendingSheetsForStore(json.sheets || [], storeNameForHearing));
+    } catch {
+      // 件数が出ないだけ（一覧は開ける）
+    }
+  }, [tenantSlug, storeNameForHearing]);
+  useEffect(() => { void loadHearingCounts(); }, [loadHearingCounts]);
   const [submitting, setSubmitting] = useState(false);
   const [editingForm, setEditingForm] = useState<EditableForm | null>(null);
   const [lotteryForms, setLotteryForms] = useState<LotteryFormWithStats[]>([]);
@@ -1601,7 +1617,7 @@ export default function StoreDetailPage() {
           <TabsList className="h-auto lg:h-10 bg-card border border-border p-1 w-full lg:w-auto grid grid-cols-4 sm:grid-cols-6 lg:inline-flex">
             <TabsTrigger value="overview" className="text-xs data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-none">概要</TabsTrigger>
             <TabsTrigger value="calendar" className="text-xs data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-none">カレンダー</TabsTrigger>
-            <TabsTrigger value="forms" className="text-xs data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-none">予約フォーム</TabsTrigger>
+            <TabsTrigger value="forms" className="text-xs data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-none">予約フォーム{hearingCounts.reservation + hearingCounts.change > 0 && <span className="ml-1.5 rounded-full bg-red-600 px-1.5 py-0.5 text-[11px] font-semibold leading-none text-white" data-slot="hearing-tab-count" title="ヒアリングシート（未反映・未対応）">{hearingCounts.reservation + hearingCounts.change}</span>}</TabsTrigger>
             <TabsTrigger value="surveys" className="text-xs data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-none">アンケート</TabsTrigger>
             <TabsTrigger value="lotteries" className="text-xs data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-none">抽選フォーム</TabsTrigger>
             <TabsTrigger value="walls" className="text-xs data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-none">寄せ書き</TabsTrigger>
@@ -1861,6 +1877,7 @@ export default function StoreDetailPage() {
                     data-slot="hearing-change-button"
                   >
                     変更の依頼
+                    {hearingCounts.change > 0 && <span className="ml-1.5 rounded-full bg-red-600 px-1.5 py-0.5 text-[11px] font-semibold leading-none text-white" data-slot="hearing-change-count">{hearingCounts.change}</span>}
                   </Button>
                   <Button
               onClick={() => setShowCreateForm(!showCreateForm)}
@@ -1868,6 +1885,7 @@ export default function StoreDetailPage() {
             >
                     <Plus className="mr-2 h-4 w-4" />
               {showCreateForm ? 'キャンセル' : '新規フォーム作成'}
+                    {!showCreateForm && hearingCounts.reservation > 0 && <span className="ml-1.5 rounded-full bg-red-600 px-1.5 py-0.5 text-[11px] font-semibold leading-none text-white" data-slot="hearing-new-count" title="未反映のヒアリングシート">{hearingCounts.reservation}</span>}
                   </Button>
                   </div>
           </div>
@@ -1881,6 +1899,7 @@ export default function StoreDetailPage() {
                         <CardTitle className="text-lg">新しいフォームを作成</CardTitle>
                         <Button type="button" variant="outline" size="sm" onClick={() => { setHearingImportTab('reservation'); setShowHearingImport(true); }} data-slot="hearing-import-button">
                           未反映の新規フォーム一覧
+                          {hearingCounts.reservation > 0 && <span className="ml-1.5 rounded-full bg-red-600 px-1.5 py-0.5 text-[11px] font-semibold leading-none text-white">{hearingCounts.reservation}</span>}
                         </Button>
                       </div>
                     </CardHeader>
@@ -3099,6 +3118,7 @@ export default function StoreDetailPage() {
         storeName={store?.name || ''}
         tenantSlug={tenantSlug}
         initialTab={hearingImportTab}
+        onChanged={loadHearingCounts}
         onImported={(created) => {
           setForms((prev) => [...prev.filter((f) => f.id !== created.id), created]);
           setShowCreateForm(false);
