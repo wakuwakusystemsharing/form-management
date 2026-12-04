@@ -235,8 +235,8 @@ describe('店舗ページの件数と一覧', () => {
   const store = { id: 's1', name: 'ヘアサロン サンプル' };
 
   it('件数は、その店舗の名前の、未反映・未対応のシートだけ（入力中・済んだもの・ほかの店舗は数えない）', () => {
-    expect(countPendingSheetsForStore(rows, store.name)).toEqual({ reservation: 1, change: 1 });
-    expect(countPendingSheetsForStore(rows, '')).toEqual({ reservation: 0, change: 0 });
+    expect(countPendingSheetsForStore(rows, store.name)).toEqual({ reservation: 1, survey: 0, change: 1 });
+    expect(countPendingSheetsForStore(rows, '')).toEqual({ reservation: 0, survey: 0, change: 0 });
   });
 
   it('一覧は未反映・未対応のすべて（この店舗を先に）。「済んだものも表示」では、この店舗で済ませたシートも出す', () => {
