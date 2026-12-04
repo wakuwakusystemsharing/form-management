@@ -675,9 +675,11 @@ export default function StoreDetailPage() {
   const [error, setError] = useState<string | null>(null);
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [showHearingImport, setShowHearingImport] = useState(false);
-  const [hearingImportTab, setHearingImportTab] = useState<'reservation' | 'survey' | 'lottery' | 'change'>('reservation');
+  const [hearingImportTab, setHearingImportTab] = useState<'reservation' | 'survey' | 'lottery' | 'wall' | 'change'>('reservation');
+  // ヒアリングシートから寄せ書きの設定に反映したあと、寄せ書きのタブを読み込み直す
+  const [wallPanelKey, setWallPanelKey] = useState(0);
   // ヒアリングシートのうち、この店舗の名前で、まだ取り込んでいない / 対応していない件数（ボタンに出す）
-  const [hearingCounts, setHearingCounts] = useState({ reservation: 0, survey: 0, lottery: 0, change: 0 });
+  const [hearingCounts, setHearingCounts] = useState({ reservation: 0, survey: 0, lottery: 0, wall: 0, change: 0 });
   const storeNameForHearing = store?.name || '';
   const loadHearingCounts = useCallback(async () => {
     if (!storeNameForHearing) return;
@@ -1620,7 +1622,7 @@ export default function StoreDetailPage() {
             <TabsTrigger value="forms" className="text-xs data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-none">予約フォーム{hearingCounts.reservation + hearingCounts.change > 0 && <span className="ml-1.5 rounded-full bg-red-600 px-1.5 py-0.5 text-[11px] font-semibold leading-none text-white" data-slot="hearing-tab-count" title="ヒアリングシート（未反映・未対応）">{hearingCounts.reservation + hearingCounts.change}</span>}</TabsTrigger>
             <TabsTrigger value="surveys" className="text-xs data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-none">アンケート{hearingCounts.survey > 0 && <span className="ml-1.5 rounded-full bg-red-600 px-1.5 py-0.5 text-[11px] font-semibold leading-none text-white" data-slot="hearing-survey-tab-count" title="ヒアリングシート（未反映）">{hearingCounts.survey}</span>}</TabsTrigger>
             <TabsTrigger value="lotteries" className="text-xs data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-none">抽選フォーム{hearingCounts.lottery > 0 && <span className="ml-1.5 rounded-full bg-red-600 px-1.5 py-0.5 text-[11px] font-semibold leading-none text-white" data-slot="hearing-lottery-tab-count" title="ヒアリングシート（未反映）">{hearingCounts.lottery}</span>}</TabsTrigger>
-            <TabsTrigger value="walls" className="text-xs data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-none">寄せ書き</TabsTrigger>
+            <TabsTrigger value="walls" className="text-xs data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-none">寄せ書き{hearingCounts.wall > 0 && <span className="ml-1.5 rounded-full bg-red-600 px-1.5 py-0.5 text-[11px] font-semibold leading-none text-white" data-slot="hearing-wall-tab-count" title="ヒアリングシート（未反映）">{hearingCounts.wall}</span>}</TabsTrigger>
             <TabsTrigger value="line_messages" className="text-xs data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-none">LINE メッセージ</TabsTrigger>
             <TabsTrigger value="broadcasts" className="text-xs data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-none">配信</TabsTrigger>
             <TabsTrigger value="richmenu" className="text-xs data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-none">リッチメニュー</TabsTrigger>
@@ -2614,7 +2616,14 @@ export default function StoreDetailPage() {
           </TabsContent>
 
           <TabsContent value="walls" className="space-y-6">
-            <WallAdminPanel storeId={storeId} showGuide={false} />
+            <div className="flex justify-end">
+              <Button variant="outline" onClick={() => { setHearingImportTab('wall'); setShowHearingImport(true); }} data-slot="hearing-wall-import-open">
+                <ClipboardList className="mr-2 h-4 w-4" />
+                未反映の寄せ書きシート一覧
+                {hearingCounts.wall > 0 && <span className="ml-1.5 rounded-full bg-red-600 px-1.5 py-0.5 text-[11px] font-semibold leading-none text-white" data-slot="hearing-wall-count">{hearingCounts.wall}</span>}
+              </Button>
+            </div>
+            <WallAdminPanel key={wallPanelKey} storeId={storeId} showGuide={false} />
           </TabsContent>
 
           {/* カレンダー（予約を 月 / 週 / 日 で見る） */}
@@ -3137,6 +3146,7 @@ export default function StoreDetailPage() {
         tenantSlug={tenantSlug}
         initialTab={hearingImportTab}
         onChanged={loadHearingCounts}
+        onWallImported={() => setWallPanelKey((k) => k + 1)}
         onLotteryImported={(created) => {
           // 一覧（参加数つき）を読み込み直す。作れたときは、LIFF ID を続けて設定できるよう編集画面を開く
           setLotteryRefreshKey((k) => k + 1);
