@@ -4,7 +4,7 @@
  */
 
 /** シートの種類: reservation = 予約フォームの新規作成 / survey = アンケートフォームの新規作成 / change = 既存のフォームなどの変更の依頼（自動では反映しない） */
-export type HearingKind = 'reservation' | 'survey' | 'lottery' | 'wall' | 'change';
+export type HearingKind = 'reservation' | 'survey' | 'lottery' | 'wall' | 'richmenu' | 'change';
 
 /** draft = 入力中 / ready = 未反映（取り込み待ち）/ imported = 反映済み */
 export type HearingStatus = 'draft' | 'ready' | 'imported';
@@ -179,6 +179,39 @@ export interface WallHearingData {
   memo: string;
 }
 
+/**
+ * リッチメニューのボタン 1 つ。
+ * action: form = 予約フォームを開く（value = フォームの名前。取り込むときにフォームを選ぶ）/ uri = URL を開く / tel = 電話をかける /
+ * keyword = 予約確認などを返す（value = 言葉）/ message = 文字を送る / reply = 決まった文章を返す / none = 何もしない
+ */
+export interface RichMenuHearingButton {
+  /** ボタンに書く言葉・絵（画像を作るときのメモ。例: 予約する） */
+  label: string;
+  action: 'form' | 'uri' | 'tel' | 'keyword' | 'message' | 'reply' | 'none';
+  value: string;
+}
+
+/** リッチメニュー（取り込むと下書きができる。画像はあとから入れ、公式 LINE には反映しない）のヒアリング内容 */
+export interface RichMenuHearingData {
+  name: string;
+  size: 'large' | 'small';
+  /** ボタンの並びの型（src/lib/line-rich-menu.ts の RICH_MENU_LAYOUTS の id） */
+  layout_id: string;
+  /** 型のボタンの数ぶん（左上から右下の順） */
+  buttons: RichMenuHearingButton[];
+  // ---- 詳細 ----
+  /** メニューを開くバーの文言（14 文字まで。空 = 「メニュー」） */
+  chat_bar_text: string;
+  /** トークを開いたとき、メニューを最初から開いておく */
+  open_by_default: boolean;
+  // ---- 画像 ----
+  /** 画像をだれが用意するか */
+  image_by: 'us' | 'store' | 'undecided';
+  /** 画像のご希望（色・雰囲気・入れたい写真など） */
+  image_note: string;
+  memo: string;
+}
+
 /** アンケートフォームのヒアリング内容 */
 export interface SurveyHearingData {
   form_name: string;
@@ -256,6 +289,8 @@ export interface HearingSheet {
   lottery: LotteryHearingData | null;
   /** 寄せ書きの内容（kind = wall のときだけ） */
   wall: WallHearingData | null;
+  /** リッチメニューの内容（kind = richmenu のときだけ） */
+  richmenu: RichMenuHearingData | null;
   /** 「あとで確認」の印を付けた項目のキー */
   pending: string[];
   /** 構築する人だけが見るメモ（ヒアリングシートの画面には出さない） */
