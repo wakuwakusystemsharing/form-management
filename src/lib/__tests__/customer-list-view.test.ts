@@ -7,6 +7,9 @@ describe('customer-list-view', () => {
     expect(resolveCustomersView('list')).toBe('list');
     expect(resolveCustomersView(null)).toBe('list');
     expect(resolveCustomersView('x')).toBe('list');
+    // 回数券は、表示している店舗だけ
+    expect(resolveCustomersView('tickets')).toBe('list');
+    expect(resolveCustomersView('tickets', { tickets: true })).toBe('tickets');
   });
   it('hasCustomerCaution: アレルギー・既往歴のどちらかに中身があるときだけ', () => {
     expect(hasCustomerCaution({ allergies: 'ジアミン' })).toBe(true);
