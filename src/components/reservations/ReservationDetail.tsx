@@ -10,6 +10,7 @@ import { useState } from 'react';
 import { CalendarClock, Edit, Phone, UserRound } from 'lucide-react';
 import ReservationInfoRows from '@/components/ReservationInfoRows';
 import ReservationEditForm from '@/components/ReservationEditForm';
+import CustomerTicketsSection from '@/components/tickets/CustomerTicketsSection';
 import { ReservationStatusChip } from '@/components/dashboard/StoreDashboard';
 import { ExternalBadge, ManualEntryBadge } from '@/components/reservations/ReservationBadges';
 import { fetchWithAuth } from '@/lib/client-auth';
@@ -44,6 +45,8 @@ export interface ReservationDetailProps {
   onChanged: (patch: Record<string, unknown>) => void;
   /** 顧客詳細を開く（顧客にひも付いていて、顧客管理を出している店舗だけ渡す） */
   onOpenCustomer?: (customerId: string) => void;
+  /** 回数券の欄を出すか（回数券を表示している店舗だけ。顧客にひも付いた予約で、券を持っているお客様のときだけ出る） */
+  showTickets?: boolean;
 }
 
 function whenText(reservation: any): { main: string; sub: string } {
@@ -95,7 +98,7 @@ function ItemList({ title, items, fallback, nameKeys }: { title: string; items: 
   );
 }
 
-export default function ReservationDetail({ storeId, reservation, formConfig, formName, editing, onEditingChange, onChanged, onOpenCustomer }: ReservationDetailProps) {
+export default function ReservationDetail({ storeId, reservation, formConfig, formName, editing, onEditingChange, onChanged, onOpenCustomer, showTickets = false }: ReservationDetailProps) {
   const [busy, setBusy] = useState(false);
   const isExternal = reservation?.is_external === true;
   const cancelled = reservation.status === 'cancelled';
@@ -188,6 +191,8 @@ export default function ReservationDetail({ storeId, reservation, formConfig, fo
 
       <ItemList title="選択メニュー" items={reservation.selected_menus} fallback="メニュー" nameKeys={['menu_name', 'name']} />
       <ItemList title="選択オプション" items={reservation.selected_options} fallback="オプション" nameKeys={['option_name', 'name']} />
+
+      {showTickets && customerId && !isExternal && <CustomerTicketsSection key={`${reservation.id}:${customerId}`} storeId={storeId} customerId={customerId} reservationId={String(reservation.id)} compact />}
 
       <p className="text-xs text-muted-foreground">
         作成日時: {new Date(reservation.created_at).toLocaleString('ja-JP')}

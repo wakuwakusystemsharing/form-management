@@ -2,6 +2,7 @@
 
 import { fetchWithAuth } from '@/lib/client-auth';
 import CustomerLineAnswers from '@/components/line-flex/CustomerLineAnswers';
+import CustomerTicketsSection from '@/components/tickets/CustomerTicketsSection';
 
 import { useState, useEffect, useCallback } from 'react';
 import { Customer, CustomerVisit } from '@/types/form';
@@ -66,6 +67,8 @@ interface CustomerDetailProps {
   showLotteryHistory?: boolean;
   /** アンケートの回答を表示するか（同上。既定 true） */
   showSurveyHistory?: boolean;
+  /** 回数券の欄を出すか（回数券を表示している店舗だけ。既定 false） */
+  showTickets?: boolean;
   /** 基本情報のタグをタップしたとき（一覧をそのタグで絞り込む） */
   onTagClick?: (tag: string) => void;
   /** 最初に開く履歴タブ（'reservations' | 'surveys' | 'visits' | 'lotteries' | 'line'。表示できないタブは無視） */
@@ -194,7 +197,7 @@ function visitMenus(visit: CustomerVisit): string {
   return (visit.treatment_menus as Array<{ name?: string; menu_name?: string }>).map((m) => m.menu_name || m.name || '').filter(Boolean).join(', ') || '-';
 }
 
-export default function CustomerDetail({ storeId, customerId, open, onClose, onUpdated, onDeleted, onOpenReservation, showReservationHistory = true, showLotteryHistory = true, showSurveyHistory = true, onTagClick, initialTab, chatHref, inline = false }: CustomerDetailProps) {
+export default function CustomerDetail({ storeId, customerId, open, onClose, onUpdated, onDeleted, onOpenReservation, showReservationHistory = true, showLotteryHistory = true, showSurveyHistory = true, showTickets = false, onTagClick, initialTab, chatHref, inline = false }: CustomerDetailProps) {
   const [data, setData] = useState<CustomerDetailData | null>(null);
   const [lotteryEntries, setLotteryEntries] = useState<LotteryEntryView[]>([]);
   // アンケートの回答（取得した顧客の LINE ユーザー ID と一緒に持ち、別の顧客の分を一瞬でも見せない）
@@ -645,6 +648,13 @@ export default function CustomerDetail({ storeId, customerId, open, onClose, onU
               <StatTile label="最終来店日" value={formatDateShort(customer.last_visit_date)} size="md" />
             </StatGrid>
           </section>
+          )}
+
+          {/* 回数券（表示している店舗だけ） */}
+          {showTickets && (
+            <section className={inline ? 'rounded-xl bg-muted/60 px-3 py-2.5' : 'px-4 py-4 md:rounded-2xl md:bg-card md:px-4 md:ring-1 md:ring-black/[0.06]'}>
+              <CustomerTicketsSection key={customer.id} storeId={storeId} customerId={customer.id} onChanged={onUpdated} />
+            </section>
           )}
 
           {/* メモ */}
