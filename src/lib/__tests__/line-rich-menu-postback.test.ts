@@ -22,7 +22,7 @@ const noForm = () => null;
 
 describe('予約語', () => {
   it('Webhook が受け取る言葉と同じ（キャンセルは「予約をキャンセル」）', () => {
-    expect(RICH_MENU_KEYWORDS.map((k) => k.text)).toEqual(['予約確認', '予約を変更', '予約をキャンセル', '空き待ち確認']);
+    expect(RICH_MENU_KEYWORDS.map((k) => k.text)).toEqual(['予約確認', '予約を変更', '予約をキャンセル', '空き待ち確認', '回数券確認']);
   });
 
   it('前の「キャンセル」で保存したボタンは、読むときに「予約をキャンセル」に直す', () => {

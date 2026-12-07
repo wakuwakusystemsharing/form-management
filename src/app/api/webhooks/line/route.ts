@@ -26,6 +26,8 @@ import { noteChatReply, runWithChatReplyLog, setChatReplyTarget } from '@/lib/ch
 import { CHANGE_KEYWORD, MENU_CHANGE_MESSAGE_HEAD, isChangePostback } from '@/lib/reservation-change';
 import { buildChangeMenuReply, buildMenuChangeDoneReply, handleChangePostback } from '@/lib/reservation-change-service';
 import { WAITLIST_KEYWORD, WAITLIST_MESSAGE_HEAD, isWaitlistPostback } from '@/lib/waitlist';
+import { TICKET_KEYWORD } from '@/lib/customer-ticket-line';
+import { buildTicketListReply } from '@/lib/customer-ticket-line-service';
 import { buildWaitlistListReply, buildWaitlistRegisteredReply, handleWaitlistPostback, scheduleWaitlistCheck } from '@/lib/waitlist-service';
 
 export const runtime = 'nodejs';
@@ -738,6 +740,19 @@ async function handleLineWebhook(req: NextRequest): Promise<NextResponse> {
       console.error('[LINE Webhook] メニュー変更の完了通知エラー:', e);
     }
     return NextResponse.json({ success: true });
+  }
+
+  // 回数券確認: 使える回数券の残りと期限を返す。回数券を使っていない店舗では何も返さず、下の応答（キーワード自動応答など）に任せる
+  if (messageText === TICKET_KEYWORD) {
+    try {
+      const ticketReply = await buildTicketListReply(storeId, store.name, userId);
+      if (ticketReply) {
+        await replyRawMessages(replyToken, accessToken, ticketReply);
+        return NextResponse.json({ success: true });
+      }
+    } catch (e) {
+      console.error('[LINE Webhook] 回数券の確認エラー:', e);
+    }
   }
 
   // 空き待ち確認: 登録中の空き待ち（キャンセル待ち）の一覧と「取り消す」ボタンを返す

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { authorizeStoreAccess } from '@/lib/store-access';
 import { applyTicketAction } from '@/lib/customer-ticket-service';
+import { scheduleTicketUsedNotice } from '@/lib/customer-ticket-line-service';
 
 export const dynamic = 'force-dynamic';
 
@@ -17,6 +18,8 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ st
     const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
     const result = await applyTicketAction(storeId, ticketId, body, auth.user?.email || '');
     if (!result.ok) return NextResponse.json({ error: result.error }, { status: result.status });
+    // 使ったあとのお知らせ（設定が ON の店舗だけ。レスポンスを返したあとに送る。失敗しても結果は変えない）
+    if (body?.action === 'use') scheduleTicketUsedNotice(storeId, result.data);
     return NextResponse.json({ ticket: result.data }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {
     console.error('[API] tickets action error:', error);

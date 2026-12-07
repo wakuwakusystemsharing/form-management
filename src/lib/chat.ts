@@ -9,6 +9,7 @@ import { matchesKeyword } from './line-flex-templates';
 import { CHANGE_KEYWORD } from './reservation-change';
 import { STAFF_REGISTER_KEYWORD } from './store-digest';
 import { WAITLIST_KEYWORD } from './waitlist';
+import { TICKET_KEYWORD } from './customer-ticket-line';
 
 // ---------------------------------------------------------------------------
 // 設定
@@ -162,7 +163,7 @@ export function buildChatPreview(kind: ChatMessageKind, text: string | null): st
 // ---------------------------------------------------------------------------
 
 /** このシステムが決めているコマンド（完全一致） */
-export const CHAT_SYSTEM_COMMANDS: readonly string[] = ['予約確認', '予約をキャンセル', CHANGE_KEYWORD, WAITLIST_KEYWORD];
+export const CHAT_SYSTEM_COMMANDS: readonly string[] = ['予約確認', '予約をキャンセル', CHANGE_KEYWORD, WAITLIST_KEYWORD, TICKET_KEYWORD];
 /** 「キャンセル: 3」「キャンセル確定: 3」（予約のキャンセルのボタンが送る文） */
 const CANCEL_COMMAND_HEADS = ['キャンセル:', 'キャンセル確定:'];
 /** フォームの送信文は「【フォーム名】」「【空き待ち登録】」「【メニュー変更】」のように、1 行目が【…】で始まる */
