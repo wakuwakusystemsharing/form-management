@@ -467,7 +467,7 @@ EMAIL_FROM_ADDRESS=                     # 例: 予約通知 <noreply@send.your-d
 - `?tab=customers&customerId=...` で顧客詳細を直接開ける
 - **この節の「PC は Card・テーブル」「スマホだけチップ」は、下の「店舗管理者ページの『顧客管理』タブ」で置き換えた**（一覧はスマホ・パソコンとも同じ 1 人 1 行。`MobileSheet`・固定の「追加」ボタン・`?customerId=` はそのまま）
 
-**回数券（店舗側の台帳。第 1 弾 = 種類・渡す・使う・履歴・残りの表示。お客様側 = LINE での残り確認・予約フォームで使う・オンライン購入 は未実装）:**
+**回数券（第 1 弾 = 店舗側の台帳（種類・渡す・使う・履歴・残りの表示）、第 2 弾 = LINE での残り確認・使ったあと / 期限前のお知らせ。予約フォームで使う・オンライン購入・分析・配信の条件 は未実装）:**
 - 店頭で売った回数券を、お客様ごとに記録して残りと期限を管理する。**支払いは扱わない**（金額は記録だけ。売上・分析には入れない）。**回数は店舗が手で減らす**（予約のキャンセルでも自動では戻さない。戻すときは履歴の「取り消す」）
 - 券の形は 2 つ（`TicketKind`）: `count` = 回数型（使うたびに 1 回減る。残り = `total_count − used_count`）/ `period` = 期間型（通い放題。期限まで何回でも。`used_count` は使った回数の記録で、止めない）。**券は渡した時点の名前・回数・金額を持つ**（あとで種類を変えても、渡し済みの券は変わらない）
 - 状態は保存せずに毎回出す（`ticketState(ticket, today)` → `active` / `used_up` / `expired` = 期限の日を過ぎた（期限の日はまだ使える）/ `closed` = 終了（途中解約など。`status` 列はこれだけを持つ））。使える券だけ「回数券を使う」を押せる（`ticketUseBlocker`）
@@ -478,6 +478,14 @@ EMAIL_FROM_ADDRESS=                     # 例: 予約通知 <noreply@send.your-d
 - 画面（店舗管理者ページだけ）: `src/components/tickets/CustomerTicketsSection.tsx`（お客様 1 人の券。**顧客詳細**（統計の下。渡す・使う・履歴・手直し・終了）と**予約詳細**（`compact` + `reservationId` = 使える券と、その予約で使った券だけ。券を持っていないお客様・顧客にひも付いていない予約・外部の予約では何も出さない）で同じ部品。お客様が変わるときは置く側が key で作り直す）/ `TicketsPanel.tsx`（顧客管理の上の切り替えの「回数券」= `?tab=customers&customersView=tickets`。種類の作成・変更・停止と、回数券を持っているお客様の一覧 = 使える券 / 期限が近い / 使い切り・期限切れ。行を押すと顧客詳細を重ねて開く）/ 顧客一覧の印「回数券 残り 2 回」（`CustomerList` の `showTickets`。`data-slot="customer-ticket-badge"`）
 - **表示設定**: `admin_visible_options.customer_tickets`（「店舗管理者に表示するメニュー」の「顧客管理」の下の「回数券を表示」。**未設定は非表示** = `defaultHidden`。運営が開いたときは常に表示）。OFF の店舗では、切り替え・欄・印のどれも出さない（`resolveCustomersView(view, { tickets })`）
 - マイグレーション `20261207000000_add_customer_tickets.sql`（`ticket_plans` / `customer_tickets` / `customer_ticket_logs`。RLS ポリシー無し = service_role のみ。顧客を削除すると券も消える。**staging / production へは Dashboard の SQL Editor で手動適用**。未適用でも既存の機能は動き、一覧が空・保存すると「マイグレーションがまだ適用されていません」と出る）
+- **LINE 連携（第 2 弾）**: 純粋ロジック `src/lib/customer-ticket-line.ts`（`TICKET_KEYWORD` = 「回数券確認」/ `TicketNotifySettings { notify_use, notify_expiry, expiry_days }` = 既定はすべて OFF・日数は 7 / 14 / 30 / `isTicketExpiryNoticeDue` / カード `buildTicketListMessage` / `buildTicketUsedMessage` / `buildTicketExpiryMessage` = **名前・残り・期限だけ。金額・店舗のメモ・ID は載せない**（Vitest で検査））、サーバー `src/lib/customer-ticket-line-service.ts`（**例外を投げない。失敗しても元の操作の結果は変えない。local は LINE と通信しない** = テストは `push` を差し替える）
+  - **「回数券確認」**（Webhook。空き待ち確認の前）: `buildTicketListReply(storeId, 店舗名, LINE ユーザー ID)` → 本人（その店舗で LINE ユーザー ID が同じ顧客）の使える券を 1 枚のカードで reply（通数を使わない）。**回数券の種類が 1 つも無い店舗では null = 何も返さず、下の応答（キーワード自動応答など）に任せる**。「回数券確認」は LINE メッセージのキーワード自動応答・配信停止キーワードに登録できず（`RESERVED_KEYWORDS` / `SYSTEM_KEYWORDS`）、トークでは「自動」の印が付き（`CHAT_SYSTEM_COMMANDS`）、リッチメニューの予約語の一覧（`RICH_MENU_KEYWORDS`）から選べる
+  - **使ったあとのお知らせ**（`notify_use`）: `PATCH .../tickets/{id}` の `use` が成功したあと `scheduleTicketUsedNotice`（`after()`）→ `sendTicketUsedNotice` が push。LINE 未連携・ブロックされているお客様には送らない。**取り消しても、お知らせは取り消さない**
+  - **期限前のお知らせ**（`notify_expiry` + `expiry_days`）: `runTicketExpiryNotices({ storeId?, now, deadlineMs })` = ON の店舗の、使える券のうち期限まで N 日以内のものに push。**先に `claimTicketExpiryNotice`（`customer_tickets.expiry_notified_for` = 知らせた期限）で確保してから送る** = 見回りが重なっても二重に送らない・送れなかった券には送り直さない（通数を無駄にしない）。期限を延ばすと `expiry_notified_for` と期限が食い違うので、新しい期限が近づいたときにもう一度知らせる。起動は pg_cron `run_ticket_notices`（1 日 1 回。日本時間の昼 = `0 3 * * *`（UTC）。**本番のみ登録。マイグレーションに含めない**）→ `POST /api/cron/ticket-notices`（Service Role Key の Bearer。22 秒で切り上げ）。**staging は画面の「期限のお知らせを今すぐ確認」**（`POST /api/stores/{storeId}/ticket-settings/run`）で確かめる
+  - push したお知らせは、1 対 1 トークの会話に 1 行で残す（`ChatEventKind` の `ticket`。`ticketEventText`）
+  - 設定の画面は `TicketNotifySettingsCard.tsx`（「回数券」の画面の下。`GET/PUT /api/stores/{storeId}/ticket-settings`。店舗管理者も変えられる）。サーバーが送るたびに設定を読むので、保存するだけで効く
+  - マイグレーション `20261208000000_add_customer_ticket_line.sql`（`ticket_settings` と `customer_tickets.expiry_notified_for`。**staging / production へは Dashboard の SQL Editor で手動適用**。未適用でも台帳と「回数券確認」は動き、お知らせは OFF のまま・設定を保存しようとすると理由が出る）。**券を新しく作るときの INSERT に `expiry_notified_for` を入れない**（列が未適用の環境で渡せなくなるため）
+  - Vitest: `customer-ticket-line.test.ts` / `customer-ticket-line.local.test.ts`
 - **注意（機能ガイドの「つまずきやすい所」にも書いた）**: 有効期限が 6 か月を超える回数券は届出が必要になることがあり、長期・高額のコースにはクーリングオフ・途中解約の決まりがある。システムは記録までで、売り方の判断は店舗に確認してもらう
 - Vitest: `customer-tickets.test.ts` / `customer-tickets.local.test.ts` / `customer-tickets-view.test.ts`（jsdom）/ `admin-api-auth.test.ts`
 
@@ -911,6 +919,9 @@ export async function GET(req, { params }) {
 - `POST /api/stores/{storeId}/tickets` - お客様に回数券を渡す（`{ customer_id, plan_id, purchased_on?, expires_on?, price?, note? }`）
 - `PATCH /api/stores/{storeId}/tickets/{ticketId}` - `{ action: 'use', reservation_id?, used_on?, note? }` / `{ action: 'undo', log_id }` / `{ action: 'adjust', remaining?, expires_on?, note? }` / `{ action: 'close', reason }` / `{ action: 'reopen' }`
 - `POST /api/stores/{storeId}/ticket-plans` / `PUT .../ticket-plans/{id}` - 回数券の種類を作る / 変える（`{ active }` だけ = 停止 / 再開。削除は無い）
+- `GET/PUT /api/stores/{storeId}/ticket-settings` - お客様へのお知らせ（LINE）の設定（`{ notify_use, notify_expiry, expiry_days }`）
+- `POST /api/stores/{storeId}/ticket-settings/run` - その店舗の期限前のお知らせを、いま見回る
+- `POST /api/cron/ticket-notices` - 期限前のお知らせの見回り（pg_cron から。Service Role Key の Bearer）
 
 ### 機能ガイド API:
 - `GET /api/stores/{storeId}/feature-guide` - 店舗管理者向けの機能ガイドの内容（店舗管理者に見せる欄だけ。店舗ごとの絞り込みは画面側）
@@ -1063,7 +1074,7 @@ export async function GET(req, { params }) {
 - `waitlist_entries` / `waitlist_notifications` - 空き待ち（キャンセル待ち）の登録と通知の記録
 - `store_digest_settings` / `store_digest_staff` / `store_digest_logs` - 朝の「今日の予約まとめ」・月次レポートの設定（合言葉つき）/ LINE で受け取るスタッフ / 送信の記録
 - `chat_settings` / `chat_threads` / `chat_messages` / `chat_usage_monthly` - 1 対 1 トーク（店舗ごとの設定 = 行なしは OFF / 会話 = 店舗 × LINE ユーザーで 1 本 / メッセージ / 店舗 × 月の利用量）
-- `ticket_plans` / `customer_tickets` / `customer_ticket_logs` - 回数券（種類 / お客様の持っている券 / 渡した・使った・手直しの履歴）
+- `ticket_plans` / `customer_tickets` / `customer_ticket_logs` / `ticket_settings` - 回数券（種類 / お客様の持っている券 / 渡した・使った・手直しの履歴 / お客様へのお知らせの設定）
 - `wall_boards` / `wall_posts` / `wall_reports` / `wall_consents` / `wall_moderation_logs` / `wall_topics` / `wall_empathies` - 寄せ書きウォール（ボード設定 / 付箋 / 通報 / 同意 / 公開操作の記録 / お題 / 共感。投稿者・共感した人は hash のみ）
 
 **RLS（Row Level Security）:**
@@ -1104,6 +1115,7 @@ export async function GET(req, { params }) {
 - `20261203000000_add_store_calendar_view.sql` - stores.calendar_view_calendars（カレンダーのタブに出すマイカレンダー）
 - `20261204000000_add_hearing_sheets.sql` - ヒアリングシート: hearing_sheets
 - `20261207000000_add_customer_tickets.sql` - 回数券: ticket_plans / customer_tickets / customer_ticket_logs
+- `20261208000000_add_customer_ticket_line.sql` - 回数券の LINE 連携: ticket_settings、customer_tickets.expiry_notified_for
 - `20261201000000_add_customer_address.sql` - customers.address（顧客の住所。アンケートの回答を顧客情報に入れる機能で使う）
 - `20261130000000_add_chat_events_usage.sql` - 1 対 1 トークの自動の記録と利用量: chat_usage_monthly、DB 関数 `chat_add_usage` / `chat_record_system_events`、`chat_record_inbound` の差し替え
 - `20261009000000_add_wall.sql` - 寄せ書きウォールの 5 テーブル・RLS・DB 関数 `wall_insert_post_checked` / `wall_add_report`

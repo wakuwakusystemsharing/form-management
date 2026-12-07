@@ -12,10 +12,12 @@ import { getAppEnvironment } from '@/lib/env';
 import { createAdminClient } from '@/lib/supabase';
 import { fetchAllRows } from '@/lib/supabase-fetch-all';
 import type { CustomerTicket, TicketLog, TicketPlan } from '@/lib/customer-tickets';
+import { TICKET_NOTIFY_DEFAULTS, normalizeTicketNotifySettings, type TicketNotifySettings } from '@/lib/customer-ticket-line';
 
 const PLANS = 'ticket_plans';
 const TICKETS = 'customer_tickets';
 const LOGS = 'customer_ticket_logs';
+const SETTINGS = 'ticket_settings';
 const DATA_DIR = path.join(process.cwd(), 'data');
 const localFile = () => path.join(DATA_DIR, 'customer_tickets.json');
 const isLocal = () => getAppEnvironment() === 'local';
@@ -24,6 +26,8 @@ interface LocalData {
   plans: TicketPlan[];
   tickets: CustomerTicket[];
   logs: TicketLog[];
+  /** 店舗 ID → お客様へのお知らせの設定 */
+  settings?: Record<string, TicketNotifySettings>;
 }
 
 function readLocal(): LocalData {
@@ -34,6 +38,7 @@ function readLocal(): LocalData {
       plans: Array.isArray(data?.plans) ? data.plans : [],
       tickets: Array.isArray(data?.tickets) ? data.tickets : [],
       logs: Array.isArray(data?.logs) ? data.logs : [],
+      settings: data?.settings && typeof data.settings === 'object' ? data.settings : {},
     };
   } catch {
     return { plans: [], tickets: [], logs: [] };
@@ -54,9 +59,9 @@ function client(): any {
 /** テーブルが無い（マイグレーション未適用）ときのエラーか */
 export function isMissingTicketSchema(error: { code?: string; message?: string } | null | undefined): boolean {
   if (!error) return false;
-  if (error.code === '42P01' || error.code === 'PGRST205') return true;
+  if (error.code === '42P01' || error.code === '42703' || error.code === 'PGRST205' || error.code === 'PGRST204') return true;
   const msg = (error.message || '').toLowerCase();
-  return [PLANS, TICKETS, LOGS].some((t) => msg.includes(t)) && (msg.includes('does not exist') || msg.includes('could not find') || msg.includes('schema cache'));
+  return [PLANS, TICKETS, LOGS, SETTINGS, 'expiry_notified_for'].some((t) => msg.includes(t)) && (msg.includes('does not exist') || msg.includes('could not find') || msg.includes('schema cache'));
 }
 
 export const TICKET_SCHEMA_MISSING_MESSAGE = '回数券のデータベース更新（マイグレーション）がまだ適用されていません';
@@ -96,6 +101,7 @@ function toTicket(row: any): CustomerTicket {
     status: row.status === 'closed' ? 'closed' : 'active',
     closed_reason: String(row.closed_reason ?? ''),
     closed_at: row.closed_at ? String(row.closed_at) : null,
+    expiry_notified_for: row.expiry_notified_for ? ymd(row.expiry_notified_for) : null,
     created_at: String(row.created_at ?? ''),
     updated_at: String(row.updated_at ?? row.created_at ?? ''),
   };
@@ -376,4 +382,148 @@ export async function getStoreCustomerNames(storeId: string, customerIds: string
     for (const row of data ?? []) map.set(String(row.id), String(row.name ?? ''));
   }
   return map;
+}
+
+// ---------------------------------------------------------------------------
+// LINE 連携（第 2 弾）: お知らせの設定・期限前のお知らせの確保・宛先
+// ---------------------------------------------------------------------------
+
+/** お客様へのお知らせの設定（行が無い・テーブルが未適用なら、すべて OFF） */
+export async function getTicketNotifySettings(storeId: string): Promise<TicketNotifySettings> {
+  if (isLocal()) return normalizeTicketNotifySettings(readLocal().settings?.[storeId]);
+  try {
+    const { data, error } = await client().from(SETTINGS).select('notify_use, notify_expiry, expiry_days').eq('store_id', storeId).maybeSingle();
+    if (error || !data) return { ...TICKET_NOTIFY_DEFAULTS };
+    return normalizeTicketNotifySettings(data);
+  } catch {
+    return { ...TICKET_NOTIFY_DEFAULTS };
+  }
+}
+
+export async function saveTicketNotifySettings(storeId: string, settings: TicketNotifySettings, now: Date = new Date()): Promise<{ ok: true } | { error: string }> {
+  if (isLocal()) {
+    const data = readLocal();
+    data.settings = { ...(data.settings ?? {}), [storeId]: settings };
+    writeLocal(data);
+    return { ok: true };
+  }
+  const { error } = await client().from(SETTINGS).upsert({ store_id: storeId, ...settings, updated_at: now.toISOString() }, { onConflict: 'store_id' });
+  if (error) {
+    if (isMissingTicketSchema(error)) return { error: TICKET_SCHEMA_MISSING_MESSAGE };
+    console.error('[customer-ticket] お知らせの設定の保存エラー:', error.message);
+    return { error: 'お知らせの設定の保存に失敗しました' };
+  }
+  return { ok: true };
+}
+
+/** 期限前のお知らせが ON の店舗の ID */
+export async function listStoresWithExpiryNotice(): Promise<string[]> {
+  if (isLocal()) {
+    return Object.entries(readLocal().settings ?? {}).filter(([, v]) => normalizeTicketNotifySettings(v).notify_expiry).map(([id]) => id);
+  }
+  try {
+    const { data, error } = await client().from(SETTINGS).select('store_id').eq('notify_expiry', true).limit(5000);
+    if (error) return [];
+    return (data ?? []).map((r: { store_id: string }) => String(r.store_id));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * 期限前のお知らせを送る前に、その期限について「知らせた」と記録する（まだ記録していないときだけ。記録できたら true）。
+ * 先に記録してから送るので、見回りが重なっても二重に送らない。列が未適用の環境では false（送らない）
+ */
+export async function claimTicketExpiryNotice(ticket: CustomerTicket): Promise<boolean> {
+  if (!ticket.expires_on) return false;
+  if (isLocal()) {
+    const data = readLocal();
+    const i = data.tickets.findIndex((t) => t.store_id === ticket.store_id && t.id === ticket.id);
+    if (i < 0 || data.tickets[i].expires_on !== ticket.expires_on || data.tickets[i].expiry_notified_for === ticket.expires_on) return false;
+    data.tickets[i] = { ...data.tickets[i], expiry_notified_for: ticket.expires_on };
+    writeLocal(data);
+    return true;
+  }
+  try {
+    const { data, error } = await client()
+      .from(TICKETS)
+      .update({ expiry_notified_for: ticket.expires_on })
+      .eq('store_id', ticket.store_id)
+      .eq('id', ticket.id)
+      .eq('expires_on', ticket.expires_on)
+      .or(`expiry_notified_for.is.null,expiry_notified_for.neq.${ticket.expires_on}`)
+      .select('id')
+      .maybeSingle();
+    if (error) return false;
+    return !!data;
+  } catch {
+    return false;
+  }
+}
+
+export interface TicketLineCustomer {
+  id: string;
+  name: string;
+  line_user_id: string | null;
+  /** 友だちを解除（ブロック）された人には送らない */
+  blocked: boolean;
+}
+
+function toLineCustomer(row: any): TicketLineCustomer {
+  return { id: String(row.id), name: String(row.name ?? ''), line_user_id: row.line_user_id ? String(row.line_user_id) : null, blocked: row.line_friend_flag !== true && !!row.line_blocked_at };
+}
+
+/** 顧客 ID → LINE の宛先（その店舗の顧客だけ） */
+export async function getStoreLineCustomers(storeId: string, customerIds: string[]): Promise<Map<string, TicketLineCustomer>> {
+  const ids = [...new Set(customerIds.filter(Boolean))];
+  const map = new Map<string, TicketLineCustomer>();
+  if (ids.length === 0) return map;
+  if (isLocal()) {
+    for (const c of readLocalCustomers()) {
+      if (c && c.store_id === storeId && ids.includes(c.id)) map.set(String(c.id), toLineCustomer(c));
+    }
+    return map;
+  }
+  const c = client();
+  for (let i = 0; i < ids.length; i += 200) {
+    let res = await c.from('customers').select('id, name, line_user_id, line_friend_flag, line_blocked_at').eq('store_id', storeId).in('id', ids.slice(i, i + 200));
+    // line_blocked_at の列が未適用の環境では、列なしで読み直す
+    if (res.error) res = await c.from('customers').select('id, name, line_user_id, line_friend_flag').eq('store_id', storeId).in('id', ids.slice(i, i + 200));
+    if (res.error) throw new Error(res.error.message);
+    for (const row of res.data ?? []) map.set(String(row.id), toLineCustomer(row));
+  }
+  return map;
+}
+
+/** LINE のユーザー ID → その店舗の顧客の ID（居なければ空） */
+export async function findStoreCustomerIdsByLine(storeId: string, lineUserId: string): Promise<string[]> {
+  if (!lineUserId) return [];
+  if (isLocal()) return readLocalCustomers().filter((c) => c && c.store_id === storeId && c.line_user_id === lineUserId).map((c) => String(c.id));
+  const { data, error } = await client().from('customers').select('id').eq('store_id', storeId).eq('line_user_id', lineUserId).limit(10);
+  if (error) throw new Error(error.message);
+  return (data ?? []).map((r: { id: string }) => String(r.id));
+}
+
+export interface TicketStore {
+  id: string;
+  name: string;
+  line_channel_access_token: string;
+}
+
+/** 店舗の名前と、公式 LINE に送るための鍵（サーバーの中だけで使う。画面・API には返さない） */
+export async function getTicketStore(storeId: string): Promise<TicketStore | null> {
+  if (isLocal()) {
+    try {
+      const file = path.join(DATA_DIR, 'stores.json');
+      if (!fs.existsSync(file)) return null;
+      const rows = JSON.parse(fs.readFileSync(file, 'utf-8'));
+      const s = Array.isArray(rows) ? rows.find((r: any) => r && r.id === storeId) : null;
+      return s ? { id: String(s.id), name: String(s.name ?? ''), line_channel_access_token: String(s.line_channel_access_token ?? '') } : null;
+    } catch {
+      return null;
+    }
+  }
+  const { data, error } = await client().from('stores').select('id, name, line_channel_access_token').eq('id', storeId).maybeSingle();
+  if (error || !data) return null;
+  return { id: String(data.id), name: String(data.name ?? ''), line_channel_access_token: String(data.line_channel_access_token ?? '') };
 }

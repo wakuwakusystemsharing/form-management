@@ -11,7 +11,7 @@
  *   （supabase/functions/send-reminders・send-follow-messages・send-broadcasts の recordChatEvents）
  */
 
-export type ChatEventKind = 'reminder' | 'follow' | 'broadcast' | 'auto_reply' | 'waitlist';
+export type ChatEventKind = 'reminder' | 'follow' | 'broadcast' | 'auto_reply' | 'waitlist' | 'ticket';
 
 export interface ChatSystemEvent {
   line_user_id: string;
