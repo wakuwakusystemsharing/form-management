@@ -6,10 +6,12 @@ import type { CustomerSegment } from '@/types/form';
 /** 顧客詳細を一覧の右に並べる、部品の横幅の下限（px）。これより狭いときは今までどおり重ねて開く */
 export const CUSTOMER_PANE_MIN_WIDTH = 960;
 
-/** 顧客管理の上の切り替え（既定は一覧。知らない値も一覧） */
-export type CustomersView = 'list' | 'analytics';
-export function resolveCustomersView(view: string | null | undefined): CustomersView {
-  return view === 'analytics' ? 'analytics' : 'list';
+/** 顧客管理の上の切り替え（既定は一覧。知らない値も一覧。「回数券」は表示している店舗だけ） */
+export type CustomersView = 'list' | 'analytics' | 'tickets';
+export function resolveCustomersView(view: string | null | undefined, opts: { tickets?: boolean } = {}): CustomersView {
+  if (view === 'analytics') return 'analytics';
+  if (view === 'tickets' && opts.tickets) return 'tickets';
+  return 'list';
 }
 
 /**

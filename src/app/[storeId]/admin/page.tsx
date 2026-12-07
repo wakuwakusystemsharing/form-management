@@ -36,6 +36,7 @@ import ReservationDetail from '@/components/reservations/ReservationDetail';
 import { ManualEntryBadge } from '@/components/reservations/ReservationBadges';
 import { resolveReservationView } from '@/lib/reservation-list';
 import CustomersTab from '@/components/customers/CustomersTab';
+import TicketsPanel from '@/components/tickets/TicketsPanel';
 import { resolveCustomersView } from '@/lib/customer-list-view';
 import SurveysTab from '@/components/surveys/SurveysTab';
 import { resolveSurveysView } from '@/lib/survey-response-list';
@@ -149,7 +150,6 @@ export default function StoreAdminPage() {
       setShowCustomerDetail(true);
     }
   }, [customerIdParam]);
-  const customersView = resolveCustomersView(searchParams.get('customersView'));
 
   // マスター/システム管理者として開いているか（店舗ごとのタブ表示制御を受けない）
   const [isUpperAdminUser, setIsUpperAdminUser] = useState(false);
@@ -171,6 +171,7 @@ export default function StoreAdminPage() {
   const visibleTabIds = resolveVisibleTabs(visibleTabsForUser);
   // タブ内の項目単位の表示（フォーム管理 / 顧客詳細の履歴）。上位管理者はすべて表示
   const adminOptions = resolveAdminVisibleOptions(visibleTabsForUser, store?.admin_visible_options ?? null, !applyStoreSettings);
+  const customersView = resolveCustomersView(searchParams.get('customersView'), { tickets: adminOptions.customer_tickets });
   const reservationView = resolveReservationView(reservationViewParam, adminOptions.reservation_forms);
   const surveysView = resolveSurveysView(searchParams.get('surveysView'), { forms: adminOptions.survey_forms, analytics: adminOptions.survey_analytics });
   // メニューに出す項目（タブ + カレンダー。カレンダーは未設定なら「予約管理」に連動）
@@ -622,6 +623,7 @@ export default function StoreAdminPage() {
             }
           : undefined
       }
+      showTickets={adminOptions.customer_tickets}
     />
   );
 
@@ -655,6 +657,7 @@ export default function StoreAdminPage() {
       showReservationHistory={adminOptions.customer_reservation_history}
       showLotteryHistory={adminOptions.customer_lottery_history}
       showSurveyHistory={adminOptions.customer_survey_history}
+      showTickets={adminOptions.customer_tickets}
       chatHref={showChat ? `/${storeId}/admin?tab=chat&chatCustomer=${encodeURIComponent(selectedCustomerId ?? '')}` : undefined}
       onTagClick={(tag) => {
         setCustomersTagFilter(tag);
@@ -1051,6 +1054,17 @@ export default function StoreAdminPage() {
                     setShowCustomerDetail(true);
                   }}
                   showSurvey={adminOptions.customer_survey_history}
+                />
+              }
+              showTickets={adminOptions.customer_tickets}
+              tickets={
+                <TicketsPanel
+                  key={customersRefreshKey}
+                  storeId={storeId}
+                  onOpenCustomer={(customerId: string) => {
+                    setSelectedCustomerId(customerId);
+                    setShowCustomerDetail(true);
+                  }}
                 />
               }
             />

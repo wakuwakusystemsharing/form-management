@@ -1,5 +1,6 @@
 'use client';
 
+import { ticketBadgeText, type CustomerTicket } from '@/lib/customer-tickets';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { Customer, CustomerSegment } from '@/types/form';
 import { Button } from '@/components/ui/button';
@@ -35,6 +36,8 @@ interface CustomerListProps {
   createSignal?: number;
   /** 検索・絞り込みを、スマホ・タブレットでスクロールしても上に残すか（右に詳細の欄を出す幅では false） */
   stickyFilters?: boolean;
+  /** 回数券の印（「回数券 残り 2 回」）を出すか（回数券を表示している店舗だけ） */
+  showTickets?: boolean;
 }
 
 const PAGE_SIZE = 50;
@@ -87,7 +90,7 @@ export function getSegmentLabel(segment: CustomerSegment): string {
 
 const yenFmt = new Intl.NumberFormat('ja-JP', { style: 'currency', currency: 'JPY', maximumFractionDigits: 0 });
 
-export default function CustomerList({ storeId, onCustomerClick, onTotalChange, tagFilter: tagFilterProp, onTagFilterChange, selectedId = null, reloadSignal = 0, createSignal = 0, stickyFilters = false }: CustomerListProps) {
+export default function CustomerList({ storeId, onCustomerClick, onTotalChange, tagFilter: tagFilterProp, onTagFilterChange, selectedId = null, reloadSignal = 0, createSignal = 0, stickyFilters = false, showTickets = false }: CustomerListProps) {
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -111,6 +114,36 @@ export default function CustomerList({ storeId, onCustomerClick, onTotalChange, 
     })();
     return () => { cancelled = true; };
   }, [storeId]);
+  // 回数券の印（顧客 ID → 「回数券 残り 2 回」）。読めなくても一覧は出す
+  const [ticketBadges, setTicketBadges] = useState<Record<string, string>>({});
+  useEffect(() => {
+    if (!showTickets) {
+      setTicketBadges({});
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetchWithAuth(`/api/stores/${storeId}/tickets`);
+        if (!res.ok || cancelled) return;
+        const json = await res.json();
+        const today = typeof json.today === 'string' ? json.today : '';
+        const byCustomer = new Map<string, CustomerTicket[]>();
+        for (const t of (Array.isArray(json.tickets) ? json.tickets : []) as CustomerTicket[]) {
+          byCustomer.set(t.customer_id, [...(byCustomer.get(t.customer_id) ?? []), t]);
+        }
+        const next: Record<string, string> = {};
+        for (const [id, list] of byCustomer) {
+          const text = ticketBadgeText(list, today);
+          if (text) next[id] = text;
+        }
+        if (!cancelled) setTicketBadges(next);
+      } catch (e) {
+        console.error('Failed to fetch tickets:', e);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [storeId, showTickets, reloadSignal]);
   const tagFilter = tagFilterProp !== undefined ? tagFilterProp : internalTagFilter;
   const setTagFilter = (tag: string | null) => {
     setInternalTagFilter(tag);
@@ -295,6 +328,9 @@ export default function CustomerList({ storeId, onCustomerClick, onTotalChange, 
                             <AlertTriangle className="h-3 w-3" aria-hidden="true" />
                             注意あり
                           </span>
+                        )}
+                        {ticketBadges[customer.id] && (
+                          <span className="shrink-0 rounded-full bg-orange-50 px-2 text-[11px] font-semibold leading-5 text-orange-800" data-slot="customer-ticket-badge">{ticketBadges[customer.id]}</span>
                         )}
                       </span>
                       <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">

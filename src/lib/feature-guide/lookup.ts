@@ -93,6 +93,13 @@ export const GUIDE_REQUESTS: GuideRequest[] = [
     cardIds: ['rsv-list', 'chat-talk'],
   },
   {
+    id: 'req-tickets',
+    request: '回数券の残りの回数を管理したい',
+    verdict: 'partial',
+    answer: '店頭で売った回数券・通い放題の券を記録して、店舗が残りと期限を管理できます。お客様が LINE で残りを見る・オンラインで買うことは、いまはできません。',
+    cardIds: ['cus-tickets'],
+  },
+  {
     id: 'req-payment',
     request: '予約のときに事前決済をしたい / キャンセル料を自動で請求したい',
     verdict: 'cannot',

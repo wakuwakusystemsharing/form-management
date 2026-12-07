@@ -3,7 +3,7 @@
 /**
  * 店舗管理者ページの「顧客管理」タブ（見出し・上の切り替え・一覧・右の欄）
  *
- * - 上の切り替えで「一覧」「分析」を分ける
+ * - 上の切り替えで「一覧」「分析」「回数券」（表示している店舗だけ）を分ける
  * - この部品の横幅が広いとき（CUSTOMER_PANE_MIN_WIDTH 以上）は、顧客詳細を一覧の右に並べる。
  *   狭いときは今までどおり重ねて開く（どちらで開くかは onSelect の inline で親に伝える）
  * - 選んでいる顧客・顧客詳細の中身は親（ページ）が持つ。ここは置き場所だけを決める
@@ -32,12 +32,17 @@ export interface CustomersTabProps {
   reloadSignal: number;
   /** 「分析」の中身 */
   analytics: ReactNode;
+  /** 「回数券」を出すか（回数券を表示している店舗だけ） */
+  showTickets?: boolean;
+  /** 「回数券」の中身 */
+  tickets?: ReactNode;
 }
 
 const VIEWS: Array<{ id: CustomersView; label: string }> = [
   { id: 'list', label: '一覧' },
   { id: 'analytics', label: '分析' },
 ];
+const VIEWS_WITH_TICKETS: Array<{ id: CustomersView; label: string }> = [...VIEWS, { id: 'tickets', label: '回数券' }];
 
 export default function CustomersTab(props: CustomersTabProps) {
   const { view, paneCustomerId } = props;
@@ -80,7 +85,7 @@ export default function CustomersTab(props: CustomersTabProps) {
       </div>
 
       <div className={stickyTabsClass(!wide)} data-slot="customers-view-tabs">
-        <GuidePillTabs items={VIEWS} value={view} onChange={props.onViewChange} label="顧客管理の表示" />
+        <GuidePillTabs items={props.showTickets ? VIEWS_WITH_TICKETS : VIEWS} value={view} onChange={props.onViewChange} label="顧客管理の表示" />
       </div>
 
       {view === 'list' ? (
@@ -95,6 +100,7 @@ export default function CustomersTab(props: CustomersTabProps) {
               reloadSignal={props.reloadSignal}
               createSignal={createSignal}
               stickyFilters={!wide}
+              showTickets={props.showTickets}
             />
           </div>
           {showPane && paneCustomerId && (
@@ -103,6 +109,8 @@ export default function CustomersTab(props: CustomersTabProps) {
             </aside>
           )}
         </div>
+      ) : view === 'tickets' && props.showTickets ? (
+        <section data-slot="customers-tickets">{props.tickets}</section>
       ) : (
         <section data-slot="customers-analytics">{props.analytics}</section>
       )}
