@@ -62,6 +62,8 @@ export interface CustomerTicket {
   status: 'active' | 'closed';
   closed_reason: string;
   closed_at: string | null;
+  /** 期限前のお知らせを送った期限（その期限については、もう知らせない。列が未適用の環境では無い） */
+  expiry_notified_for?: string | null;
   created_at: string;
   updated_at: string;
 }

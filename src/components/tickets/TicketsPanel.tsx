@@ -8,6 +8,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pencil, Plus } from 'lucide-react';
 import { fetchWithAuth } from '@/lib/client-auth';
+import TicketNotifySettingsCard from '@/components/tickets/TicketNotifySettingsCard';
 import {
   TICKET_KINDS,
   TICKET_NAME_MAX,
@@ -288,6 +289,7 @@ export default function TicketsPanel({ storeId, onOpenCustomer }: { storeId: str
           </ul>
         )}
       </section>
+      <TicketNotifySettingsCard storeId={storeId} />
     </div>
   );
 }

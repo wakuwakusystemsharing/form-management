@@ -52,6 +52,7 @@ export const RICH_MENU_KEYWORDS: Array<{ text: string; label: string; descriptio
   { text: '予約を変更', label: '予約を変更', description: '日時・メニューの変更の案内を返します' },
   { text: '予約をキャンセル', label: '予約をキャンセル', description: '予約のキャンセルの案内を返します' },
   { text: '空き待ち確認', label: '空き待ち確認', description: '登録中の空き待ちを一覧で返します' },
+  { text: '回数券確認', label: '回数券確認', description: '回数券の残りの回数と期限を返します（回数券を使っている店舗だけ）' },
 ];
 
 /**
