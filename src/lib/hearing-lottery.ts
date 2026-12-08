@@ -27,6 +27,7 @@ export const LOTTERY_ANIMATIONS: Array<{ id: LotteryHearingData['animation']; la
   { id: 'scratch', label: 'スクラッチ（こすって開く）' },
   { id: 'gacha', label: 'ガチャ（ハンドルを回す）' },
   { id: 'omikuji', label: 'おみくじ（筒を振る）' },
+  { id: 'roulette', label: 'ルーレット（円盤を回す）' },
   { id: 'simple', label: 'シンプル（すぐ結果）' },
 ];
 

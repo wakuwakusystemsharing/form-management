@@ -15,6 +15,7 @@ import type { SurveyQuestion } from '@/types/survey';
 import { computeAccentColor } from './color-utils';
 import { renderColoredTextHtml } from './colored-text';
 import { getLoseProbability } from './lottery-engine';
+import { toPublicPrize } from './lottery-prize-extras';
 
 /** ガチャ演出の画像（public/lottery-assets/。フォームは公開プロキシ経由でアプリと同じオリジンから配信されるので、絶対パスで読める） */
 export const GACHA_MACHINE_IMAGE = '/lottery-assets/gacha-machine.webp';
@@ -47,8 +48,9 @@ export class StaticLotteryGenerator {
       liff_id: config.basic_info.liff_id || '',
       title,
       store_name: config.basic_info.store_name || '',
-      prizes: config.prizes,
-      consolation_prize: config.consolation_prize ?? null,
+      // 顧客に付けるタグ（店舗の中だけで使う設定）は、お客様のフォームに入れない
+      prizes: config.prizes.map((p) => toPublicPrize(p)),
+      consolation_prize: toPublicPrize(config.consolation_prize) ?? null,
       lose_probability: getLoseProbability(config.prizes),
       entry_rules: {
         limit: config.entry_rules.limit,
@@ -265,6 +267,14 @@ export class StaticLotteryGenerator {
                             <div class="omikuji-sparks" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
                         </div>
                         <div class="omikuji-prize" id="omikujiPrize"></div>
+                    </div>
+                    <p class="stage-hint" id="stageHint">${this.escapeHtml(hint)}</p>`;
+      case 'roulette':
+        return `
+                    <div class="roulette" id="roulette">
+                        <div class="roulette-pointer" aria-hidden="true"></div>
+                        <div class="roulette-wheel" id="rouletteWheel"></div>
+                        <div class="roulette-hub" aria-hidden="true">GO</div>
                     </div>
                     <p class="stage-hint" id="stageHint">${this.escapeHtml(hint)}</p>`;
       case 'simple':
@@ -764,6 +774,7 @@ export class StaticLotteryGenerator {
             if (REDUCED_MOTION || isEntry) { revealNow(); return; }
             if (anim === 'gacha') startGacha();
             else if (anim === 'omikuji') startOmikuji();
+            else if (anim === 'roulette') startRoulette();
             else if (anim === 'simple') startDrum();
             else startScratch();
         }
@@ -979,6 +990,94 @@ export class StaticLotteryGenerator {
             setTimeout(shake, 6000);
         }
 
+        // ---- ルーレット ----
+        // 円盤の区切り = 賞品（上から順）+ はずれ（残念賞があれば残念賞。はずれ 0% で残念賞も無ければ出さない）。
+        // どの区切りも同じ大きさ（当たりやすさは見た目に出さない）。結果はサーバーが決めていて、当たった区切りのまん中あたりで止める
+        var ROULETTE_COLORS = ['#f59e0b', '#ef4444', '#3b82f6', '#10b981', '#8b5cf6', '#ec4899', '#14b8a6', '#f97316'];
+        var ROULETTE_SPIN_MS = 4600;
+        var rouletteAngle = 0;
+        function rouletteSegments() {
+            var segs = [];
+            var prizes = FORM_CONFIG.prizes || [];
+            for (var i = 0; i < prizes.length; i++) segs.push({ id: prizes[i].id, name: prizes[i].name || '', kind: 'prize', color: ROULETTE_COLORS[i % ROULETTE_COLORS.length] });
+            var adv = FORM_CONFIG.advanced || {};
+            if (FORM_CONFIG.consolation_prize) segs.push({ id: FORM_CONFIG.consolation_prize.id, name: '残念賞', kind: 'lose', color: '#9ca3af' });
+            else if (!adv.no_lose) segs.push({ id: '', name: 'はずれ', kind: 'lose', color: '#9ca3af' });
+            return segs;
+        }
+        function rouletteLabel(seg, index, count) {
+            if (seg.kind === 'lose') return seg.name;
+            var max = count <= 4 ? 7 : count <= 6 ? 5 : count <= 8 ? 4 : 0;
+            if (max === 0) return String(index + 1) + '等';
+            var chars = Array.from(seg.name);
+            return chars.length > max ? chars.slice(0, max - 1).join('') + '…' : seg.name;
+        }
+        function rouletteTargetIndex(result, segs) {
+            var isPrize = !!(result && result.prize) && !(result.entry && result.entry.is_consolation);
+            for (var i = 0; i < segs.length; i++) {
+                if (isPrize && segs[i].kind === 'prize' && segs[i].id === result.prize.id) return i;
+                if (!isPrize && segs[i].kind === 'lose') return i;
+            }
+            return -1;
+        }
+        function buildRoulette() {
+            var wheel = $('rouletteWheel');
+            if (!wheel) return;
+            var segs = rouletteSegments();
+            var n = segs.length;
+            if (n === 0) return;
+            var step = 360 / n;
+            var stops = [];
+            var html = '';
+            for (var i = 0; i < n; i++) {
+                stops.push(segs[i].color + ' ' + (i * step) + 'deg ' + ((i + 1) * step) + 'deg');
+                var mid = i * step + step / 2;
+                html += '<span class="roulette-label" style="transform: rotate(' + mid + 'deg) translateY(-92px);"><b>' + escapeHtml(rouletteLabel(segs[i], i, n)) + '</b></span>';
+                if (n > 1) html += '<i class="roulette-line" style="transform: rotate(' + (i * step) + 'deg);"></i>';
+            }
+            wheel.style.background = n === 1 ? segs[0].color : 'conic-gradient(' + stops.join(', ') + ')';
+            wheel.innerHTML = html;
+        }
+        function startRoulette() {
+            var box = $('roulette'), wheel = $('rouletteWheel'), hint = $('stageHint');
+            var segs = rouletteSegments();
+            var result = state.result;
+            var target = rouletteTargetIndex(result, segs);
+            if (!box || !wheel || target < 0) { revealNow(); return; }
+            // もう一度抽選するときのために、前の状態を消してから始める
+            box.classList.remove('spinning', 'stopped', 'win');
+            box.classList.add('armed');
+            if (hint) hint.textContent = 'ルーレットをタップして回そう！';
+            var started = false;
+            function spin() {
+                if (started) return;
+                started = true;
+                box.onclick = null;
+                box.classList.remove('armed');
+                box.classList.add('spinning');
+                if (hint) hint.textContent = '';
+                var step = 360 / segs.length;
+                // 針は真上。区切りのまん中から、区切りの幅の 3 割までずらして止める（毎回同じ位置に止まらないように）
+                var offset = (Math.random() - 0.5) * step * 0.6;
+                var stopAt = 360 - (target * step + step / 2 + offset);
+                var base = Math.ceil(rouletteAngle / 360) * 360;
+                rouletteAngle = base + 360 * 6 + stopAt;
+                wheel.style.transform = 'rotate(' + rouletteAngle + 'deg)';
+                setTimeout(function () {
+                    box.classList.remove('spinning');
+                    box.classList.add('stopped');
+                    if (result.prize && !(result.entry && result.entry.is_consolation)) box.classList.add('win');
+                    if (hint) hint.textContent = resultLabel(result);
+                    setTimeout(revealNow, 1100);
+                }, ROULETTE_SPIN_MS);
+            }
+            box.onclick = spin;
+            // タップしないまま 6 秒たったら自動で回す（操作に迷った人向け）
+            setTimeout(spin, 6000);
+        }
+        if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', buildRoulette);
+        else buildRoulette();
+
         // ---- シンプル（ドラムロール） ----
         function startDrum() {
             var text = $('drumText'), drum = $('drum'), hint = $('stageHint');
@@ -1063,8 +1162,12 @@ export class StaticLotteryGenerator {
                     html += '<button type="button" class="result-code" onclick="copyCode(this)" data-code="' + escapeHtml(entry.redeem_code) + '">' + escapeHtml(entry.redeem_code) + '</button>';
                 }
                 var exp = formatDateJst(entry.expires_at);
-                if (exp) html += '<div class="result-row"><span>有効期限</span><strong>' + escapeHtml(exp) + '</strong></div>';
                 var isRedeemed = entry.status === 'redeemed';
+                // 使える日の開始（賞品の設定）: まだ使えない当選には、いつから使えるかを出す
+                var validFrom = result.valid_from ? formatDateJst(result.valid_from) : '';
+                var notYet = !isRedeemed && result.is_before_valid_from === true && !!validFrom;
+                if (notYet) html += '<div class="result-row"><span>ご利用開始</span><strong>' + escapeHtml(validFrom) + ' から</strong></div>';
+                if (exp) html += '<div class="result-row"><span>有効期限</span><strong>' + escapeHtml(exp) + '</strong></div>';
                 var isExpired = !isRedeemed && !!result.is_expired;
                 if (isRedeemed) {
                     html += '<div class="result-used"><span class="result-used-mark">✓</span>この賞品は使用済みです' + (entry.redeemed_at ? '<small>' + escapeHtml(formatDateJst(entry.redeemed_at)) + ' に使用</small>' : '') + '</div>';
@@ -1072,7 +1175,9 @@ export class StaticLotteryGenerator {
                     html += '<div class="result-used expired">有効期限が切れています</div>';
                 } else {
                     html += '<p class="result-note">' + escapeHtml(prize.redeem_note || '店頭でこの画面をご提示ください') + '</p>';
-                    if (pres.allow_self_redeem !== false && entry.id) {
+                    if (notYet) {
+                        html += '<p class="redeem-hint" id="validFromNote">この賞品は ' + escapeHtml(validFrom) + ' からご利用いただけます</p>';
+                    } else if (pres.allow_self_redeem !== false && entry.id) {
                         html += '<button type="button" class="redeem-button" id="selfRedeemButton" onclick="openRedeemConfirm()">この賞品を使用済みにする</button>';
                         html += '<p class="redeem-hint">店頭でスタッフに確認してもらってから押してください。一度使用済みにすると元に戻せません</p>';
                     }
@@ -1711,6 +1816,19 @@ export class StaticLotteryGenerator {
         @keyframes gacha-spark { 0% { opacity: 0; transform: translate(0, 0) scale(.4) rotate(0); } 25% { opacity: 1; } 100% { opacity: 0; transform: translate(var(--sx), var(--sy)) scale(1.5) rotate(120deg); } }
 
         /* ドラムロール */
+        /* ルーレット（画像は使わない。円盤は conic-gradient、区切りの名前は HTML で重ねる） */
+        .roulette { position: relative; width: 264px; height: 264px; max-width: 100%; margin: 6px auto 0; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+        .roulette-wheel { position: absolute; inset: 0; border-radius: 50%; border: 6px solid #fff; box-shadow: 0 0 0 3px rgba(0,0,0,0.18), 0 12px 22px rgba(0,0,0,0.35); background: #9ca3af; transform: rotate(0deg); transition: transform 4.5s cubic-bezier(.12,.72,.08,1); overflow: hidden; }
+        .roulette-label { position: absolute; left: 50%; top: 50%; width: 0; height: 0; pointer-events: none; }
+        .roulette-label b { position: absolute; left: -60px; top: -9px; width: 120px; text-align: center; color: #fff; font-size: 13px; font-weight: 800; line-height: 18px; white-space: nowrap; text-shadow: 0 1px 2px rgba(0,0,0,0.45); }
+        .roulette-line { position: absolute; left: 50%; top: 0; width: 2px; height: 50%; margin-left: -1px; background: rgba(255,255,255,0.75); transform-origin: 50% 100%; pointer-events: none; }
+        .roulette-pointer { position: absolute; left: 50%; top: -12px; width: 0; height: 0; margin-left: -13px; border-left: 13px solid transparent; border-right: 13px solid transparent; border-top: 26px solid #fff; filter: drop-shadow(0 3px 3px rgba(0,0,0,0.4)); z-index: 3; }
+        .roulette-hub { position: absolute; left: 50%; top: 50%; width: 62px; height: 62px; margin: -31px 0 0 -31px; border-radius: 50%; background: #fff; color: var(--primary-color); font-size: 15px; font-weight: 900; letter-spacing: 1px; display: flex; align-items: center; justify-content: center; box-shadow: 0 3px 8px rgba(0,0,0,0.35); z-index: 2; }
+        .roulette.armed .roulette-hub { animation: roulette-pulse 1.4s ease-in-out infinite; }
+        .roulette.stopped .roulette-pointer { animation: roulette-tick .45s ease-out both; }
+        .roulette.stopped.win .roulette-wheel { box-shadow: 0 0 0 3px rgba(0,0,0,0.18), 0 0 26px 8px rgba(255,236,150,0.85); }
+        @keyframes roulette-pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.09); } }
+        @keyframes roulette-tick { 0% { transform: translateY(0); } 40% { transform: translateY(5px); } 100% { transform: translateY(0); } }
         .drum { width: 100%; max-width: 320px; height: 120px; margin: 0 auto; border-radius: 12px; background: rgba(255,255,255,0.12); border: 2px solid rgba(255,255,255,0.5); display: flex; align-items: center; justify-content: center; }
         .drum.rolling { border-color: var(--accent-color); }
         .drum-text { color: var(--white); font-size: 30px; font-weight: 900; letter-spacing: 1px; text-align: center; padding: 0 12px; }
@@ -1851,6 +1969,8 @@ export class StaticLotteryGenerator {
             .omikuji.shown .omikuji-box { opacity: 0; }
             .omikuji.shown .omikuji-stick { opacity: 1; transform: translateY(-176px) scale(1); }
             .omikuji.shown .omikuji-stick-text, .omikuji.shown .omikuji-prize { opacity: 1; }
+            .roulette-wheel { transition: none !important; }
+            .roulette-hub, .roulette-pointer { animation: none !important; }
             .stage-deco span, .gacha-handle img, .gacha-machine, .gacha-capsule, .gacha-rays, .gacha-sparks i { animation: none !important; }
             .gacha-capsule.open { opacity: 0; }
         }

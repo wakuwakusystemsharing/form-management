@@ -8,12 +8,14 @@
  */
 import type { LotteryConfig, LotteryEntry, LotteryPrize } from '@/types/lottery';
 import { formatDateJst } from '@/lib/lottery-engine';
+import { computeValidFrom } from '@/lib/lottery-prize-extras';
 
 export const LOTTERY_TEMPLATE_PLACEHOLDERS: Array<{ key: string; label: string }> = [
   { key: '{抽選名}', label: '抽選フォームのタイトル' },
   { key: '{賞品名}', label: '賞品名（例: A賞「お会計 10% OFF」）' },
   { key: '{引換コード}', label: '引換コード（6 桁）' },
   { key: '{有効期限}', label: '有効期限（例: 2026/10/31。無期限なら行ごと省略）' },
+  { key: '{利用開始日}', label: '使える日の開始（例: 2026/10/02。設定の無い賞品なら行ごと省略）' },
   { key: '{店舗名}', label: '店舗名' },
   { key: '{LINE名}', label: 'LINE の表示名' },
   { key: '{抽選日}', label: '後日抽選の抽選予定日' },
@@ -26,6 +28,7 @@ export interface LotteryMessageContext {
   prizeLabel: string;      // 例: A賞「お会計 10% OFF」。はずれなら ''
   redeemCode: string;      // '' なら行ごと省略
   expiresText: string;     // '' なら行ごと省略
+  validFromText?: string;  // 使える日の開始。'' / 未指定なら行ごと省略
   drawScheduledText: string;
 }
 
@@ -39,6 +42,7 @@ export function renderLotteryTemplate(template: string, ctx: LotteryMessageConte
     '{賞品名}': ctx.prizeLabel,
     '{引換コード}': ctx.redeemCode,
     '{有効期限}': ctx.expiresText,
+    '{利用開始日}': ctx.validFromText || '',
     '{店舗名}': ctx.storeName,
     '{LINE名}': ctx.lineDisplayName,
     '{抽選日}': ctx.drawScheduledText,
@@ -58,6 +62,12 @@ export function renderLotteryTemplate(template: string, ctx: LotteryMessageConte
   return out.join('\n').trim();
 }
 
+/** 使える日の開始の表示（YYYY/MM/DD）。即時抽選で、設定のある賞品だけ */
+export function validFromLabel(config: Pick<LotteryConfig, 'lottery_type'>, prize: Pick<LotteryPrize, 'valid_from_days'> | null, wonAt: string | null | undefined): string {
+  if (config.lottery_type !== 'instant') return '';
+  return formatDateJst(computeValidFrom(prize, wonAt));
+}
+
 export function buildPrizeLabel(prize: Pick<LotteryPrize, 'name' | 'description'> | null): string {
   if (!prize) return '';
   return prize.description ? `${prize.name}「${prize.description}」` : prize.name;
@@ -71,7 +81,7 @@ export function buildPrizeLabel(prize: Pick<LotteryPrize, 'name' | 'description'
  */
 export function buildLotteryResultText(
   config: LotteryConfig,
-  entry: Pick<LotteryEntry, 'status' | 'is_win' | 'is_consolation' | 'redeem_code' | 'expires_at'>,
+  entry: Pick<LotteryEntry, 'status' | 'is_win' | 'is_consolation' | 'redeem_code' | 'expires_at'> & { entered_at?: string | null },
   prize: LotteryPrize | null,
   extra: { storeName: string; lineDisplayName: string }
 ): string {
@@ -82,6 +92,7 @@ export function buildLotteryResultText(
     prizeLabel: buildPrizeLabel(prize),
     redeemCode: entry.redeem_code || '',
     expiresText: formatDateJst(entry.expires_at),
+    validFromText: validFromLabel(config, prize, entry.entered_at),
     drawScheduledText: formatDateJst(config.deferred?.draw_scheduled_at ?? null),
   };
   // 仮当選（provisional）は確定までお客様には応募済みとして扱う
@@ -114,7 +125,7 @@ export function resolvePrizeRankColor(prize: LotteryPrize, prizes: LotteryPrize[
 export interface LotteryFlexParams {
   config: LotteryConfig;
   prize: LotteryPrize;
-  entry: Pick<LotteryEntry, 'redeem_code' | 'qr_token' | 'expires_at' | 'is_consolation'>;
+  entry: Pick<LotteryEntry, 'redeem_code' | 'qr_token' | 'expires_at' | 'is_consolation'> & { entered_at?: string | null };
   storeName: string;
   /** QR 方式のときに QR 画像として貼る URL（PNG）。null ならコードのみ */
   qrImageUrl: string | null;
@@ -154,6 +165,18 @@ export function buildLotteryWinFlex(params: LotteryFlexParams): Record<string, u
       contents: [
         { type: 'text', text: '引換コード', size: 'sm', color: '#888888', flex: 2 },
         { type: 'text', text: entry.redeem_code, size: 'lg', weight: 'bold', align: 'end', flex: 3 },
+      ],
+    });
+  }
+  const validFrom = validFromLabel(config, prize, entry.entered_at);
+  if (validFrom) {
+    bodyContents.push({
+      type: 'box',
+      layout: 'horizontal',
+      margin: 'md',
+      contents: [
+        { type: 'text', text: 'ご利用開始', size: 'sm', color: '#888888', flex: 2 },
+        { type: 'text', text: `${validFrom} から`, size: 'sm', align: 'end', flex: 3 },
       ],
     });
   }

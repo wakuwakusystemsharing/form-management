@@ -10,6 +10,8 @@ const repo = vi.hoisted(() => ({
 const push = vi.hoisted(() => ({ pushLineMessages: vi.fn() }));
 vi.mock('@/lib/lottery-repository', () => repo);
 vi.mock('@/lib/line-push', () => push);
+const tagsApply = vi.hoisted(() => ({ applyLotteryTags: vi.fn() }));
+vi.mock('@/lib/lottery-tags-apply', () => tagsApply);
 
 import { normalizeLotteryForm } from '@/lib/lottery-normalizer';
 import {
@@ -164,6 +166,22 @@ describe('confirmDeferredWinners', () => {
     expect(push.pushLineMessages).toHaveBeenCalledTimes(2);
     expect(JSON.stringify(push.pushLineMessages.mock.calls[0][2])).toContain('https://app/api/lotteries/qr/');
     expect(r.data.unnotified).toBe(1);
+  });
+
+  it('当選を確定したとき、当たった賞品のタグだけを顧客に足す（参加した人のタグは、応募のときに付けている）', async () => {
+    useStore([entry('a', 'provisional', { prize_id: 'gold', prize_name: '金賞' }), entry('c', 'entered')]);
+    push.pushLineMessages.mockResolvedValue({ ok: true, status: 200, body: '' });
+    const form = makeForm({
+      deferred_draw_status: 'drawn',
+      config: {
+        lottery_type: 'deferred',
+        basic_info: { title: 'キャンペーン', liff_id: 'liff', period: { end_at: '2026-09-30T23:59:59+09:00' } },
+        prizes: [{ id: 'gold', name: '金賞', probability: 0, stock: 1, tags: ['金賞当選'] }],
+        entry_rules: { entry_tags: ['応募'] },
+      },
+    });
+    await confirmDeferredWinners(form, store, { baseUrl: 'https://app', now });
+    expect(tagsApply.applyLotteryTags.mock.calls).toEqual([['st1', 'Ua', ['金賞当選']]]);
   });
 
   it('トークンが無い店舗・未抽選は拒否', async () => {

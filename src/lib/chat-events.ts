@@ -11,7 +11,7 @@
  *   （supabase/functions/send-reminders・send-follow-messages・send-broadcasts の recordChatEvents）
  */
 
-export type ChatEventKind = 'reminder' | 'follow' | 'broadcast' | 'auto_reply' | 'waitlist' | 'ticket';
+export type ChatEventKind = 'reminder' | 'follow' | 'broadcast' | 'auto_reply' | 'waitlist' | 'ticket' | 'lottery';
 
 export interface ChatSystemEvent {
   line_user_id: string;
@@ -45,6 +45,12 @@ export function normalizeChatSystemEvent(raw: { line_user_id?: string | null; ki
 export function reminderEventText(dateText: string): string {
   const d = dateText.trim();
   return d ? `リマインダーを送信しました（${d} のご予約）` : 'リマインダーを送信しました';
+}
+
+/** 抽選の当選の、期限前のお知らせ */
+export function lotteryExpiryEventText(prizeName: string | null | undefined): string {
+  const name = (prizeName ?? '').trim();
+  return name ? `抽選の賞品「${clip(name, 40)}」の有効期限のお知らせを送りました` : '抽選の賞品の有効期限のお知らせを送りました';
 }
 
 export function followEventText(): string {
