@@ -12,6 +12,8 @@ import { createAdminClient } from '@/lib/supabase';
 import { fetchAllRows } from '@/lib/supabase-fetch-all';
 import { normalizeAudience, type FactReservation, type FactSurvey, type FactVisit } from '@/lib/broadcast-audience';
 import { normalizeBroadcastItems } from '@/lib/broadcast-items';
+import { listTickets } from '@/lib/customer-ticket-repository';
+import type { CustomerTicket } from '@/lib/customer-tickets';
 import { isBuiltinStickerId, listBuiltinStickers } from '@/lib/broadcast-builtin-stickers';
 import { jstMonthRange, normalizeBroadcastSettings } from '@/lib/broadcast-quota';
 import { normalizeAutomationTrigger, normalizeResendAfterDays } from '@/lib/broadcast-automation';
@@ -429,6 +431,8 @@ export interface AudienceSource {
   reservations: FactReservation[];
   visits: FactVisit[];
   surveys: FactSurvey[];
+  /** お客様の券（need.tickets のときだけ読む。回数券の表が無い環境では空） */
+  tickets: CustomerTicket[];
 }
 
 const CUSTOMER_COLUMNS_BASE = 'id,name,line_user_id,line_display_name,line_friend_flag,line_opt_out_at,tags,gender,birthday,total_visits,total_spent,first_visit_date,last_visit_date';
@@ -457,7 +461,9 @@ function toAudienceCustomer(row: Record<string, unknown>): AudienceCustomer {
  * 店舗の顧客と、条件の判定に使う予約・来店・アンケートを全件読む（1000 件ずつ）。
  * `need` で不要なものは読まない（メニュー / フォーム / 今後の予約の条件が無ければ予約は読まない、など）
  */
-export async function loadAudienceSource(storeId: string, need: { reservations?: boolean; visits?: boolean; surveys?: boolean } = { reservations: true, visits: true, surveys: true }): Promise<AudienceSource> {
+export async function loadAudienceSource(storeId: string, need: { reservations?: boolean; visits?: boolean; surveys?: boolean; tickets?: boolean } = { reservations: true, visits: true, surveys: true, tickets: true }): Promise<AudienceSource> {
+  // 回数券の読み込みに失敗しても、ほかの条件の判定は止めない（回数券の条件には誰も合わなくなる）
+  const tickets = need.tickets ? await listTickets(storeId).catch(() => [] as CustomerTicket[]) : [];
   if (isLocal()) {
     const customers = readJson<Array<Record<string, unknown>>>(path.join(DATA_DIR, 'customers.json'), []).filter((c) => c.store_id === storeId).map(toAudienceCustomer);
     const ids = new Set(customers.map((c) => c.id));
@@ -466,6 +472,7 @@ export async function loadAudienceSource(storeId: string, need: { reservations?:
       reservations: need.reservations ? (readJson<Array<Record<string, unknown>>>(path.join(DATA_DIR, 'reservations.json'), []).filter((r) => r.store_id === storeId) as FactReservation[]) : [],
       visits: need.visits ? (readJson<Array<Record<string, unknown>>>(path.join(DATA_DIR, 'customer_visits.json'), []).filter((v) => typeof v.customer_id === 'string' && ids.has(v.customer_id)) as FactVisit[]) : [],
       surveys: need.surveys ? (readJson<Array<Record<string, unknown>>>(path.join(DATA_DIR, 'survey_responses.json'), []).filter((s) => s.store_id === storeId) as FactSurvey[]) : [],
+      tickets,
     };
   }
   const c = client();
@@ -483,7 +490,7 @@ export async function loadAudienceSource(storeId: string, need: { reservations?:
   const surveys = need.surveys
     ? await fetchAllRows<FactSurvey>((from, to) => c.from('surveys').select('line_user_id,survey_form_id,responses').eq('store_id', storeId).not('line_user_id', 'is', null).order('id').range(from, to))
     : [];
-  return { customers, reservations, visits, surveys };
+  return { customers, reservations, visits, surveys, tickets };
 }
 
 /** 配信停止 / 再開（LINE ユーザー ID で店舗内の顧客を更新）。更新した顧客数を返す */

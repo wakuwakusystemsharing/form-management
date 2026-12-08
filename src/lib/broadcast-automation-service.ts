@@ -158,7 +158,7 @@ async function selectTargets(rule: Pick<BroadcastAutomation, 'id' | 'store_id' |
   const a = rule.audience;
   const [src, sends] = await Promise.all([
     // 「いつもの来店間隔」は、これからの予約がある人を除くので予約を必ず読む
-    loadAudienceSource(rule.store_id, { reservations: rule.trigger.type === 'visit_cycle' || !!a.menus || !!a.forms || a.upcoming_reservation !== undefined, visits: !!a.menus, surveys: !!a.survey }),
+    loadAudienceSource(rule.store_id, { reservations: rule.trigger.type === 'visit_cycle' || !!a.menus || !!a.forms || a.upcoming_reservation !== undefined, visits: !!a.menus, surveys: !!a.survey, tickets: rule.trigger.type === 'ticket' || !!a.tickets }),
     withSends ? listAutomationSends(rule.id) : Promise.resolve([]),
   ]);
   const facts = buildCustomerFacts({ ...src, today: jstDateOf(now) });
@@ -200,7 +200,7 @@ export async function previewAutomation(storeId: string, id: string | null, inpu
   }
   if (trigger.type === 'reservation_cancelled') {
     const audience = normalizeAudience(input.audience ?? {});
-    const src = await loadAudienceSource(storeId, { reservations: !!audience.menus || !!audience.forms || audience.upcoming_reservation !== undefined, visits: !!audience.menus, surveys: !!audience.survey });
+    const src = await loadAudienceSource(storeId, { reservations: !!audience.menus || !!audience.forms || audience.upcoming_reservation !== undefined, visits: !!audience.menus, surveys: !!audience.survey, tickets: !!audience.tickets });
     const facts = buildCustomerFacts({ ...src, today: jstDateOf(now) });
     const list = pickCancelOpeningTargets({ customers: src.customers, facts, audience, excludeLineUserId: null, marker: 'preview', resend_after_days: null, sends: [], now });
     return { ok: true, value: { count: list.length, sample: list.slice(0, 8).map((c) => resolveRecipientName(c)), trigger: describeAutomationTrigger(trigger) } };
@@ -345,7 +345,7 @@ export async function runDueAutomations(now: Date, origin: string, deadline: num
 async function selectBroadcastTargets(rule: Pick<BroadcastAutomation, 'id' | 'store_id' | 'audience' | 'resend_after_days'>, marker: string, now: Date, withSends: boolean): Promise<AudienceCustomer[]> {
   const a = rule.audience;
   const [src, sends] = await Promise.all([
-    loadAudienceSource(rule.store_id, { reservations: !!a.menus || !!a.forms || a.upcoming_reservation !== undefined, visits: !!a.menus, surveys: !!a.survey }),
+    loadAudienceSource(rule.store_id, { reservations: !!a.menus || !!a.forms || a.upcoming_reservation !== undefined, visits: !!a.menus, surveys: !!a.survey, tickets: !!a.tickets }),
     withSends ? listAutomationSends(rule.id) : Promise.resolve([]),
   ]);
   const facts = buildCustomerFacts({ ...src, today: jstDateOf(now) });
@@ -595,7 +595,7 @@ export async function runCancelOpeningAutomations(input: { storeId: string; rese
 
       const a = rule.audience;
       const [src, sends] = await Promise.all([
-        loadAudienceSource(rule.store_id, { reservations: !!a.menus || !!a.forms || a.upcoming_reservation !== undefined, visits: !!a.menus, surveys: !!a.survey }),
+        loadAudienceSource(rule.store_id, { reservations: !!a.menus || !!a.forms || a.upcoming_reservation !== undefined, visits: !!a.menus, surveys: !!a.survey, tickets: !!a.tickets }),
         listAutomationSends(rule.id),
       ]);
       const facts = buildCustomerFacts({ ...src, today: jstDateOf(now) });

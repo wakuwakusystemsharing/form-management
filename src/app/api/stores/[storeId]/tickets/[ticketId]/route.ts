@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { authorizeStoreAccess } from '@/lib/store-access';
 import { applyTicketAction } from '@/lib/customer-ticket-service';
 import { scheduleTicketUsedNotice } from '@/lib/customer-ticket-line-service';
+import { scheduleRichMenuSync } from '@/lib/line-rich-menu-service';
 
 export const dynamic = 'force-dynamic';
 
@@ -20,6 +21,8 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ st
     if (!result.ok) return NextResponse.json({ error: result.error }, { status: result.status });
     // 使ったあとのお知らせ（設定が ON の店舗だけ。レスポンスを返したあとに送る。失敗しても結果は変えない）
     if (body?.action === 'use') scheduleTicketUsedNotice(storeId, result.data);
+    // 回数券の条件でお客様ごとのリッチメニューを出している店舗: 設定を見直す（出していない店舗では何もしない）
+    scheduleRichMenuSync(storeId);
     return NextResponse.json({ ticket: result.data }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {
     console.error('[API] tickets action error:', error);

@@ -28,6 +28,32 @@ export interface BroadcastAudience {
   /** 条件に関係なく追加する / 除外する顧客 */
   customer_ids?: string[];
   exclude_customer_ids?: string[];
+  /** 回数券の状態（src/lib/broadcast-tickets.ts） */
+  tickets?: TicketAudience;
+}
+
+/** 配信先の条件「回数券」 */
+export interface TicketAudience {
+  /** have = 使える券を持っている / none = 持っていない / low = 残りが少ない / expiring = 期限が近い / ended = 使い切った・期限切れ（使える券は無い） */
+  state: 'have' | 'none' | 'low' | 'expiring' | 'ended';
+  /** low: 残りがこの回数以下 */
+  remaining_max?: number;
+  /** expiring: 期限までこの日数以内 */
+  within_days?: number;
+  /** その種類の券だけを見る（無ければすべての種類） */
+  plan_ids?: string[];
+}
+
+/** 判定に使う、お客様の券 1 枚 */
+export interface CustomerTicketFact {
+  id: string;
+  plan_id: string | null;
+  state: 'active' | 'used_up' | 'expired' | 'closed';
+  /** 残りの回数（通い放題は null） */
+  remaining: number | null;
+  expires_on: string | null;
+  /** 最後に変わった日（日本時間の暦日） */
+  updated_on: string | null;
 }
 
 /** 配信の判定に使う顧客の項目（customers の一部） */
@@ -56,6 +82,8 @@ export interface CustomerFacts {
   formIds: string[];
   hasUpcomingReservation: boolean;
   surveyAnswers: Array<{ form_id: string; responses: Record<string, unknown> }>;
+  /** 回数券（回数券の条件・きっかけを使うときだけ読む） */
+  tickets?: CustomerTicketFact[];
 }
 
 /** 配信のメッセージの並び（LINE メッセージの並びから main を除き、スタンプを足したもの） */
@@ -160,6 +188,16 @@ export type AutomationTrigger =
       /** 時間帯の空きがこの枠数以下なら △（残りわずか） */
       few_threshold: number;
       card: { title: string; text: string; button_label: string };
+    }
+  | {
+      // 回数券の残り・期限に合わせて（1 日 1 回の判定の中で動く。src/lib/broadcast-tickets.ts）
+      type: 'ticket';
+      /** low = 残りが少なくなった / expiring = 期限が近づいた / used_up = 使い切った */
+      event: 'low' | 'expiring' | 'used_up';
+      remaining_max: number;
+      within_days: number;
+      /** その種類の券だけ（空 = すべての種類） */
+      plan_ids: string[];
     };
 
 export interface BroadcastAutomation {
