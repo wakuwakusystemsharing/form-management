@@ -92,7 +92,7 @@ function RankingCard({ metric, rows }: { metric: RankingMetric; rows: StoreRanki
 
 /**
  * 全店舗ランキング（全予約一覧 → ランキングタブ）。
- * 予約数 / 売上 / アンケート回答数 / LINE 友だち追加率 / キャンセル率 を店舗ごとに順位付けして表示する。
+ * 予約数 / 売上 / アンケート回答数 / 抽選の参加数 / LINE 友だち追加率 / キャンセル率 を店舗ごとに順位付けして表示する。
  */
 export default function StoreRankingPanel({ hiddenStoreIds = [] }: StoreRankingPanelProps) {
   const [period, setPeriod] = useState<RankingPeriodPreset>('this_month');
@@ -139,8 +139,9 @@ export default function StoreRankingPanel({ hiddenStoreIds = [] }: StoreRankingP
           reservations: acc.reservations + r.reservations,
           sales: acc.sales + r.sales,
           surveys: acc.surveys + r.survey_responses,
+          lotteries: acc.lotteries + (r.lottery_entries || 0),
         }),
-        { reservations: 0, sales: 0, surveys: 0 }
+        { reservations: 0, sales: 0, surveys: 0, lotteries: 0 }
       ),
     [visibleRows]
   );
@@ -162,11 +163,12 @@ export default function StoreRankingPanel({ hiddenStoreIds = [] }: StoreRankingP
         </Card>
       ) : (
         <>
-          <StatGrid cols={4}>
+          <StatGrid cols={4} className="md:grid-cols-5">
             <StatTile label="対象店舗" value={`${visibleRows.length}店舗`} />
             <StatTile label="予約数（合計）" value={formatRankingValue('reservations', totals.reservations)} />
             <StatTile label="売上（合計）" value={formatRankingValue('sales', totals.sales)} size="md" />
             <StatTile label="アンケート回答（合計）" value={formatRankingValue('survey_responses', totals.surveys)} />
+            <StatTile label="抽選の参加（合計）" value={formatRankingValue('lottery_entries', totals.lotteries)} />
           </StatGrid>
           {hiddenStoreIds.length > 0 && (
             <p className="text-xs text-muted-foreground">

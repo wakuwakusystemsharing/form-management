@@ -11,6 +11,7 @@ import { fetchAllRows } from '@/lib/supabase-fetch-all';
 import {
   computeStoreRankings,
   type RankingCustomerInput,
+  type RankingLotteryEntryInput,
   type RankingPeriod,
   type RankingReservationInput,
   type RankingStoreInput,
@@ -62,7 +63,8 @@ export async function GET(request: NextRequest) {
       const reservations = readJsonArray<RankingReservationInput>('reservations.json');
       const surveys = readJsonArray<RankingSurveyInput>('survey_responses.json');
       const customers = readJsonArray<RankingCustomerInput>('customers.json');
-      return NextResponse.json({ rows: computeStoreRankings(stores, reservations, surveys, customers, period), period });
+      const lotteryEntries = readJsonArray<RankingLotteryEntryInput>('lottery_entries.json');
+      return NextResponse.json({ rows: computeStoreRankings(stores, reservations, surveys, customers, period, lotteryEntries), period });
     }
 
     const roleInfo = await getCurrentUserRole(request);
@@ -95,7 +97,22 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ rows: [], period });
     }
 
-    const [reservations, surveys, customers] = await Promise.all([
+    const [lotteryEntries, reservations, surveys, customers] = await Promise.all([
+      // 抽選の参加数（取り消しは除く）。読めなかったとき（表が無い環境など）は 0 件として、ほかの集計は返す
+      fetchAllRows<RankingLotteryEntryInput>((from, to) => {
+        let q = db
+          .from('lottery_entries')
+          .select('store_id, status, entered_at')
+          .in('store_id', storeIds)
+          .neq('status', 'cancelled')
+          .order('id', { ascending: true })
+          .range(from, to);
+        if (period) q = q.gte('entered_at', jstDayStartIso(period.date_from)).lt('entered_at', jstDayStartIso(period.date_to, 1));
+        return q;
+      }).catch((e) => {
+        console.error('[stores/ranking] lottery entries fetch error:', e);
+        return [] as RankingLotteryEntryInput[];
+      }),
       fetchAllRows<RankingReservationInput>((from, to) => {
         let q = db
           .from('reservations')
@@ -138,7 +155,7 @@ export async function GET(request: NextRequest) {
       ),
     ]);
 
-    return NextResponse.json({ rows: computeStoreRankings(stores, reservations, surveys, customers, period), period });
+    return NextResponse.json({ rows: computeStoreRankings(stores, reservations, surveys, customers, period, lotteryEntries), period });
   } catch (error) {
     console.error('[stores/ranking] error:', error);
     return NextResponse.json({ error: 'ランキングの集計に失敗しました' }, { status: 500 });

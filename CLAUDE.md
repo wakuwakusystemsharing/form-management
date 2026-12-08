@@ -434,8 +434,8 @@ EMAIL_FROM_ADDRESS=                     # 例: 予約通知 <noreply@send.your-d
 - Vitest: `reservation-sources.test.ts` / `reservation-sources.local.test.ts`（経路の API・`/s/{code}`・予約への記録）/ `reservation-source-static-form.test.ts`
 
 **全店舗ランキング（全予約一覧 `/tenant/{slug}/admin/reservations` → ランキングタブ）:**
-- `GET /api/stores/ranking?date_from&date_to`（マスター = 全店舗 / システム管理者 = 同テナント。店舗管理者は 403。local は認証スキップで `data/*.json`）。件数・金額だけを返す
-- 純粋ロジック `src/lib/store-ranking.ts`: `computeStoreRankings(stores, reservations, surveys, customers, period)` → 店舗ごとの 予約数（キャンセル除く）/ キャンセル率 / 売上（`reservationAmount`）/ アンケート回答数（回答日時を JST 日付に）/ LINE 友だち追加率（分母 = `line_user_id` あり。期間に依らない現在値）。`rankRows(rows, metric)` が同値同順位で順位付け（null は除外、キャンセル率は低い順）。指標の定義は `RANKING_METRICS`
+- `GET /api/stores/ranking?date_from&date_to`（マスター = 全店舗 / システム管理者 = 同テナント。店舗管理者は 403。local は認証スキップで `data/*.json`）。件数・金額だけを返す。抽選の履歴（`lottery_entries`）を読めなかったときは、抽選の参加数を 0 件としてほかの集計を返す
+- 純粋ロジック `src/lib/store-ranking.ts`: `computeStoreRankings(stores, reservations, surveys, customers, period, lotteryEntries)` → 店舗ごとの 予約数（キャンセル除く）/ キャンセル率 / 売上（`reservationAmount`）/ アンケート回答数（回答日時を JST 日付に）/ 抽選の参加数（`lottery_entries` = 即時抽選の抽選 1 回・後日抽選の応募 1 口を 1 と数える。参加日時 `entered_at` を JST 日付に。`cancelled` は除く）/ LINE 友だち追加率（分母 = `line_user_id` あり。期間に依らない現在値）。`rankRows(rows, metric)` が同値同順位で順位付け（null は除外、キャンセル率は低い順）。指標の定義は `RANKING_METRICS`
 - UI `src/components/StoreRankingPanel.tsx`: 期間チップ（`ANALYTICS_PERIOD_OPTIONS` から期間指定を除く。既定 今月）、合計タイル、指標ごとのカード（上位 10 件 + 「すべて表示」）。予約一覧タブの「テスト店舗の非表示」の店舗はランキングから除外（`hiddenStoreIds`）。Vitest: `store-ranking.test.ts` / `store-ranking-api.local.test.ts`
 
 **公開ページ:**
