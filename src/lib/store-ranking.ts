@@ -1,7 +1,7 @@
 /**
  * 全店舗ランキング（全予約一覧 → ランキングタブ）の純粋ロジック（クライアント / サーバー共用。Vitest 対象）
- * - 予約数（キャンセル除く）/ 売上（メニュー + オプション + 宿泊料金）/ アンケート回答数 / LINE 友だち追加率 / キャンセル率
- * - 期間は予約 = 予約日（YYYY-MM-DD）、アンケート = 回答日時を JST の日付にして判定。友だち追加率は現在の状態（期間に依らない）
+ * - 予約数（キャンセル除く）/ 売上（メニュー + オプション + 宿泊料金）/ アンケート回答数 / 抽選の参加数 / LINE 友だち追加率 / キャンセル率
+ * - 期間は予約 = 予約日（YYYY-MM-DD）、アンケート = 回答日時、抽選 = 参加日時を JST の日付にして判定。友だち追加率は現在の状態（期間に依らない）
  */
 import { isCancelledReservation, reservationAmount, type AnalyticsReservation } from '@/lib/reservation-analytics';
 
@@ -17,6 +17,14 @@ export interface RankingReservationInput extends AnalyticsReservation {
 export interface RankingSurveyInput {
   store_id: string;
   submitted_at?: string | null;
+  created_at?: string | null;
+}
+
+/** 抽選の履歴（1 行 = 1 回の抽選 / 1 口の応募） */
+export interface RankingLotteryEntryInput {
+  store_id: string;
+  status?: string | null;
+  entered_at?: string | null;
   created_at?: string | null;
 }
 
@@ -41,12 +49,13 @@ export interface StoreRankingRow {
   cancel_rate: number | null;  // % （予約 + キャンセルが 0 なら null）
   sales: number;               // 売上（円）
   survey_responses: number;    // アンケート回答数
+  lottery_entries: number;     // 抽選の参加数（即時抽選 = 抽選した回数 / 後日抽選 = 応募の数。取り消しは除く）
   line_linked_customers: number;   // LINE 連携済み顧客数（分母）
   line_friend_connected: number;   // うち友だち追加済み
   line_friend_rate: number | null; // %（連携顧客が 0 なら null）
 }
 
-export type RankingMetricKey = 'reservations' | 'sales' | 'survey_responses' | 'line_friend_rate' | 'cancel_rate';
+export type RankingMetricKey = 'reservations' | 'sales' | 'survey_responses' | 'lottery_entries' | 'line_friend_rate' | 'cancel_rate';
 
 export interface RankingMetric {
   key: RankingMetricKey;
@@ -62,6 +71,7 @@ export const RANKING_METRICS: RankingMetric[] = [
   { key: 'reservations', label: '予約数', description: 'キャンセルを除いた予約件数（予約日が期間内）', higherIsBetter: true, periodic: true },
   { key: 'sales', label: '売上金額', description: 'メニュー + オプション + 宿泊料金の合計（キャンセル除く）', higherIsBetter: true, periodic: true },
   { key: 'survey_responses', label: 'アンケート回答数', description: '回答日時が期間内のアンケート回答件数', higherIsBetter: true, periodic: true },
+  { key: 'lottery_entries', label: '抽選の参加数', description: '抽選フォームで抽選・応募された回数（参加した日時が期間内。取り消しは除く）', higherIsBetter: true, periodic: true },
   { key: 'line_friend_rate', label: 'LINE 友だち追加率', description: 'LINE 連携済み顧客のうち友だち追加済みの割合（現在の状態）', higherIsBetter: true, periodic: false },
   { key: 'cancel_rate', label: 'キャンセル率（低い順）', description: 'キャンセル ÷（予約 + キャンセル）。予約が 1 件も無い店舗は対象外', higherIsBetter: false, periodic: true },
 ];
@@ -90,7 +100,8 @@ export function computeStoreRankings(
   reservations: RankingReservationInput[],
   surveys: RankingSurveyInput[],
   customers: RankingCustomerInput[],
-  period: RankingPeriod | null
+  period: RankingPeriod | null,
+  lotteryEntries: RankingLotteryEntryInput[] = []
 ): StoreRankingRow[] {
   const rows = new Map<string, StoreRankingRow>();
   for (const s of stores) {
@@ -103,6 +114,7 @@ export function computeStoreRankings(
       cancel_rate: null,
       sales: 0,
       survey_responses: 0,
+      lottery_entries: 0,
       line_linked_customers: 0,
       line_friend_connected: 0,
       line_friend_rate: null,
@@ -127,6 +139,13 @@ export function computeStoreRankings(
     if (!row) continue;
     if (!inPeriod(toJstYmd(s.submitted_at || s.created_at), period)) continue;
     row.survey_responses += 1;
+  }
+
+  for (const e of lotteryEntries) {
+    const row = rows.get(e?.store_id);
+    if (!row || e.status === 'cancelled') continue;
+    if (!inPeriod(toJstYmd(e.entered_at || e.created_at), period)) continue;
+    row.lottery_entries += 1;
   }
 
   for (const c of customers) {
@@ -174,6 +193,8 @@ export function formatRankingValue(metric: RankingMetricKey, value: number | nul
     case 'line_friend_rate':
     case 'cancel_rate':
       return `${value}%`;
+    case 'lottery_entries':
+      return `${value.toLocaleString('ja-JP')}回`;
     default:
       return `${value.toLocaleString('ja-JP')}件`;
   }

@@ -36,6 +36,15 @@ const customers = [
   { store_id: 'b', line_user_id: 'U3', line_friend_flag: true },
 ];
 
+const lotteryEntries = [
+  { store_id: 'a', status: 'drawn', entered_at: '2026-10-03T12:00:00+09:00' },
+  { store_id: 'a', status: 'lost', entered_at: '2026-09-30T15:00:00Z' }, // JST 10/1 → 期間内
+  { store_id: 'a', status: 'cancelled', entered_at: '2026-10-04T12:00:00+09:00' }, // 取り消しは数えない
+  { store_id: 'a', status: 'redeemed', entered_at: '2026-11-01T00:00:00+09:00' }, // 期間外
+  { store_id: 'b', status: 'entered', entered_at: null, created_at: '2026-10-20T09:00:00+09:00' }, // entered_at が無ければ created_at
+  { store_id: 'zzz', status: 'drawn', entered_at: '2026-10-03T12:00:00+09:00' }, // 一覧に無い店舗
+];
+
 const period = { date_from: '2026-10-01', date_to: '2026-10-31' };
 
 describe('computeStoreRankings', () => {
@@ -76,6 +85,18 @@ describe('computeStoreRankings', () => {
     expect(byId.c.line_friend_rate).toBeNull();
   });
 
+  it('抽選の参加数は参加日時を JST の日付にして期間で絞り、取り消しは数えない', () => {
+    const withLottery = computeStoreRankings(stores, reservations, surveys, customers, period, lotteryEntries);
+    const m = Object.fromEntries(withLottery.map((r) => [r.store_id, r.lottery_entries]));
+    expect(m).toEqual({ a: 2, b: 1, c: 0 });
+    const all = computeStoreRankings(stores, reservations, surveys, customers, null, lotteryEntries);
+    expect(all.find((r) => r.store_id === 'a')?.lottery_entries).toBe(3);
+  });
+
+  it('抽選の履歴を渡さないときは 0 件', () => {
+    expect(rows.every((r) => r.lottery_entries === 0)).toBe(true);
+  });
+
   it('期間 null は全期間', () => {
     const all = computeStoreRankings(stores, reservations, surveys, customers, null);
     expect(all.find((r) => r.store_id === 'a')?.reservations).toBe(2);
@@ -100,17 +121,18 @@ describe('rankRows', () => {
 
   it('同値は同じ順位で、次の順位は飛ぶ', () => {
     const tie: StoreRankingRow[] = [
-      { store_id: 'x', store_name: 'X', reservations: 3, cancelled: 0, cancel_rate: 0, sales: 0, survey_responses: 0, line_linked_customers: 0, line_friend_connected: 0, line_friend_rate: null },
-      { store_id: 'y', store_name: 'Y', reservations: 3, cancelled: 0, cancel_rate: 0, sales: 0, survey_responses: 0, line_linked_customers: 0, line_friend_connected: 0, line_friend_rate: null },
-      { store_id: 'z', store_name: 'Z', reservations: 1, cancelled: 0, cancel_rate: 0, sales: 0, survey_responses: 0, line_linked_customers: 0, line_friend_connected: 0, line_friend_rate: null },
+      { store_id: 'x', store_name: 'X', reservations: 3, cancelled: 0, cancel_rate: 0, sales: 0, survey_responses: 0, lottery_entries: 0, line_linked_customers: 0, line_friend_connected: 0, line_friend_rate: null },
+      { store_id: 'y', store_name: 'Y', reservations: 3, cancelled: 0, cancel_rate: 0, sales: 0, survey_responses: 0, lottery_entries: 0, line_linked_customers: 0, line_friend_connected: 0, line_friend_rate: null },
+      { store_id: 'z', store_name: 'Z', reservations: 1, cancelled: 0, cancel_rate: 0, sales: 0, survey_responses: 0, lottery_entries: 0, line_linked_customers: 0, line_friend_connected: 0, line_friend_rate: null },
     ];
     expect(rankRows(tie, 'reservations').map((x) => x.rank)).toEqual([1, 1, 3]);
   });
 });
 
 describe('RANKING_METRICS / formatRankingValue', () => {
-  it('5 指標を定義し、表示形式が合う', () => {
-    expect(RANKING_METRICS.map((m) => m.key)).toEqual(['reservations', 'sales', 'survey_responses', 'line_friend_rate', 'cancel_rate']);
+  it('6 指標を定義し、表示形式が合う', () => {
+    expect(RANKING_METRICS.map((m) => m.key)).toEqual(['reservations', 'sales', 'survey_responses', 'lottery_entries', 'line_friend_rate', 'cancel_rate']);
+    expect(formatRankingValue('lottery_entries', 1234)).toBe('1,234回');
     expect(formatRankingValue('reservations', 12)).toBe('12件');
     expect(formatRankingValue('sales', 1234567)).toBe('¥1,234,567');
     expect(formatRankingValue('line_friend_rate', 66.7)).toBe('66.7%');

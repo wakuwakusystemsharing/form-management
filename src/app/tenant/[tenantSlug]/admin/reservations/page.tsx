@@ -458,7 +458,7 @@ export default function AllReservationsPage() {
             </TabsTrigger>
           </TabsList>
 
-          {/* ランキングタブ（全店舗の予約数・売上・アンケート回答数・LINE 友だち追加率・キャンセル率） */}
+          {/* ランキングタブ（全店舗の予約数・売上・アンケート回答数・抽選の参加数・LINE 友だち追加率・キャンセル率） */}
           <TabsContent value="ranking" className="space-y-6">
             <StoreRankingPanel hiddenStoreIds={hideTestStores ? hiddenStoreIds : []} />
           </TabsContent>
