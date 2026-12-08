@@ -9,7 +9,7 @@
  *
  * DB にも LINE にも触らない（Vitest の対象）
  */
-import { isAudienceUnfiltered, isLineBlocked, matchAudience, normalizeAudience } from '@/lib/broadcast-audience';
+import { isAudienceUnfiltered, isLineBlocked, matchAudience, normalizeFilterAudience } from '@/lib/broadcast-audience';
 import type { AudienceCustomer, BroadcastAudience, CustomerFacts } from '@/types/broadcast';
 
 /** LINE の「まとめて設定する」API が 1 回に受け取れる人数 */
@@ -38,7 +38,7 @@ export function normalizeRichMenuRule(raw: unknown): RichMenuRule | null {
   const rec = value as Record<string, unknown>;
   if (rec.enabled === false) return null;
   const order = Number(rec.order);
-  return { audience: normalizeAudience(rec.audience), order: Number.isFinite(order) ? Math.max(0, Math.floor(order)) : 0 };
+  return { audience: normalizeFilterAudience(rec.audience), order: Number.isFinite(order) ? Math.max(0, Math.floor(order)) : 0 };
 }
 
 /** 条件が 1 つも無い（= 全員に当てはまる）か。全員に出すなら全員向けのメニューにするので、お客様ごとのメニューでは保存できない */

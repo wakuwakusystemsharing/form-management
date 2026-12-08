@@ -281,11 +281,17 @@ export async function listBroadcastRecipients(broadcastId: string, opts: { statu
 export async function countMonthlySent(storeId: string, now: Date = new Date()): Promise<number> {
   const { start, end } = jstMonthRange(now);
   if (isLocal()) {
-    return readLocal().recipients.filter((r) => r.store_id === storeId && r.status === 'sent' && !!r.sent_at && r.sent_at >= start && r.sent_at < end).length;
+    const db = readLocal();
+    const allFriends = db.broadcasts.filter((b) => b.store_id === storeId && b.status === 'sent' && b.audience.all_friends === true && !!b.finished_at && b.finished_at >= start && b.finished_at < end).reduce((n, b) => n + Math.max(0, b.sent_count || 0), 0);
+    return db.recipients.filter((r) => r.store_id === storeId && r.status === 'sent' && !!r.sent_at && r.sent_at >= start && r.sent_at < end).length + allFriends;
   }
   const { count, error } = await client().from('broadcast_recipients').select('id', { count: 'exact', head: true }).eq('store_id', storeId).eq('status', 'sent').gte('sent_at', start).lt('sent_at', end);
   if (error) throw new Error(`配信通数の集計に失敗しました: ${error.message}`);
-  return count ?? 0;
+  // 「友だち追加している全員」の配信は宛先の行が無いので、配信に記録した人数（目安）を足す。読めなくても宛先のぶんは返す
+  let allFriends = 0;
+  const af = await client().from('broadcasts').select('sent_count').eq('store_id', storeId).eq('status', 'sent').eq('audience->>all_friends', 'true').gte('finished_at', start).lt('finished_at', end);
+  if (!af.error) for (const r of (af.data ?? []) as Array<{ sent_count: number | null }>) allFriends += Math.max(0, Number(r.sent_count) || 0);
+  return (count ?? 0) + allFriends;
 }
 
 // ---------------------------------------------------------------------------

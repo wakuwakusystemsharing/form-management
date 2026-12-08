@@ -30,6 +30,11 @@ export interface BroadcastAudience {
   exclude_customer_ids?: string[];
   /** 回数券の状態（src/lib/broadcast-tickets.ts） */
   tickets?: TicketAudience;
+  /**
+   * 友だち追加している全員に送る（1 回の配信だけ。ほかの条件とは一緒に使えない）。
+   * 顧客の台帳を使わず、LINE の一斉送信（broadcast）で送る = 台帳に載っていない友だち・配信停止の人にも届く
+   */
+  all_friends?: true;
 }
 
 /** 配信先の条件「回数券」 */
