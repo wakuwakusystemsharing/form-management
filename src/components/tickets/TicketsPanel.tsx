@@ -10,6 +10,7 @@ import { Pencil, Plus } from 'lucide-react';
 import { fetchWithAuth } from '@/lib/client-auth';
 import TicketNotifySettingsCard from '@/components/tickets/TicketNotifySettingsCard';
 import TicketMismatchCard from '@/components/tickets/TicketMismatchCard';
+import TicketAnalyticsCard from '@/components/tickets/TicketAnalyticsCard';
 import { menuNamesFromForms } from '@/lib/broadcast-options';
 import {
   TICKET_KINDS,
@@ -361,6 +362,7 @@ export default function TicketsPanel({ storeId, onOpenCustomer }: { storeId: str
         )}
       </section>
       <TicketMismatchCard storeId={storeId} onOpenCustomer={onOpenCustomer} />
+      {plans.length > 0 && <TicketAnalyticsCard storeId={storeId} />}
       <TicketNotifySettingsCard storeId={storeId} />
     </div>
   );
