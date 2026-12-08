@@ -12,7 +12,7 @@ import { randomUUID } from 'crypto';
 import { formAvailabilityCalendarIds } from '@/lib/form-calendar';
 import type { Broadcast, BroadcastAutomation, BroadcastAutomationInput, BroadcastSettings, BroadcastSticker, LineQuotaInfo } from '@/types/broadcast';
 import type { LineFlexMessage } from '@/types/line-flex';
-import { buildCustomerFacts, jstDateOf, normalizeAudience } from '@/lib/broadcast-audience';
+import { buildCustomerFacts, jstDateOf, normalizeFilterAudience } from '@/lib/broadcast-audience';
 import { describeAutomationTrigger, isAutomationTimeReached, normalizeAutomationTrigger, normalizeResendAfterDays, pickAutomationTargets, type AutomationTarget } from '@/lib/broadcast-automation';
 import { BROADCAST_NAME_MAX, buildBroadcastPayloads, normalizeBroadcastItems, resolveRecipientName, validateBroadcastItems } from '@/lib/broadcast-items';
 import { evaluateQuota, normalizeBroadcastSettings } from '@/lib/broadcast-quota';
@@ -125,7 +125,7 @@ export function prepareAutomation(storeId: string, input: BroadcastAutomationInp
       name,
       enabled,
       trigger,
-      audience: normalizeAudience(input.audience ?? existing?.audience ?? {}),
+      audience: normalizeFilterAudience(input.audience ?? existing?.audience ?? {}),
       items,
       payloads: null,
       has_personalization: built.has_personalization,
@@ -181,7 +181,7 @@ export async function previewAutomation(storeId: string, id: string | null, inpu
   const trigger = normalizeAutomationTrigger(input.trigger);
   if (!trigger) return { ok: true, value: { count: 0, sample: [], trigger: '' } };
   if (trigger.type === 'weekly_availability') {
-    const audience = normalizeAudience(input.audience ?? {});
+    const audience = normalizeFilterAudience(input.audience ?? {});
     const [list, avail] = await Promise.all([
       selectBroadcastTargets({ id: id ?? '', store_id: storeId, audience, resend_after_days: normalizeResendAfterDays(input.resend_after_days) }, weeklyAvailabilityMarker(now), now, !!id),
       computeWeeklyAvailability(storeId, trigger, now),
@@ -199,13 +199,13 @@ export async function previewAutomation(storeId: string, id: string | null, inpu
     };
   }
   if (trigger.type === 'reservation_cancelled') {
-    const audience = normalizeAudience(input.audience ?? {});
+    const audience = normalizeFilterAudience(input.audience ?? {});
     const src = await loadAudienceSource(storeId, { reservations: !!audience.menus || !!audience.forms || audience.upcoming_reservation !== undefined, visits: !!audience.menus, surveys: !!audience.survey, tickets: !!audience.tickets });
     const facts = buildCustomerFacts({ ...src, today: jstDateOf(now) });
     const list = pickCancelOpeningTargets({ customers: src.customers, facts, audience, excludeLineUserId: null, marker: 'preview', resend_after_days: null, sends: [], now });
     return { ok: true, value: { count: list.length, sample: list.slice(0, 8).map((c) => resolveRecipientName(c)), trigger: describeAutomationTrigger(trigger) } };
   }
-  const targets = await selectTargets({ id: id ?? '', store_id: storeId, trigger, audience: normalizeAudience(input.audience ?? {}), resend_after_days: normalizeResendAfterDays(input.resend_after_days) }, now, !!id);
+  const targets = await selectTargets({ id: id ?? '', store_id: storeId, trigger, audience: normalizeFilterAudience(input.audience ?? {}), resend_after_days: normalizeResendAfterDays(input.resend_after_days) }, now, !!id);
   return { ok: true, value: { count: targets.length, sample: targets.slice(0, 8).map((t) => resolveRecipientName(t.customer)), trigger: describeAutomationTrigger(trigger) } };
 }
 

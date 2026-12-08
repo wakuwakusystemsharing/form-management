@@ -287,7 +287,7 @@ export default function BroadcastPanel({ storeId, showGuide = true }: { storeId:
             <div className="mt-3 space-y-2 text-sm">
               <p className="text-muted-foreground">公式 LINE の友だちのうち、タグや予約したメニュー・最終来店日などで絞り込んだお客様にだけメッセージを送れます。</p>
               <ol className="list-decimal space-y-1 pl-5">
-                <li>「新しい配信」で<span className="font-medium">配信先</span>を選ぶ（条件を足すたびに人数が出ます。条件なし = すべての友だち）。</li>
+                <li>「新しい配信」で<span className="font-medium">配信先</span>を選ぶ（条件を足すたびに人数が出ます。条件なし = このシステムに登録のある友だち全員。「友だち追加している全員に送る」を選ぶと、登録の無い友だちにも届きます）。</li>
                 <li><span className="font-medium">メッセージ</span>を追加（保存済みの LINE メッセージ・テキスト・画像・動画・スタンプ。最大 5 通）。</li>
                 <li>「テスト送信」で自分の LINE に送って確認してから、<span className="font-medium">今すぐ送る</span> か <span className="font-medium">日時を指定</span>して予約。</li>
               </ol>
@@ -356,8 +356,9 @@ export default function BroadcastPanel({ storeId, showGuide = true }: { storeId:
                         <p className="text-xs text-muted-foreground">内容: {describeBroadcastItems(b.items)}</p>
                         {b.status !== 'draft' && (
                           <p className="text-xs tabular-nums">
-                            対象 {b.recipient_count} 人
-                            {(b.status === 'sending' || b.status === 'sent' || b.status === 'failed') && ` ・ 送信 ${b.sent_count} ・ 失敗 ${b.failed_count}`}
+                            {b.audience.all_friends
+                              ? `対象 友だち追加している全員${b.recipient_count > 0 ? `（約 ${b.recipient_count} 人）` : ''}${b.status === 'sent' ? ' ・ 送信済み' : ''}`
+                              : `対象 ${b.recipient_count} 人${b.status === 'sending' || b.status === 'sent' || b.status === 'failed' ? ` ・ 送信 ${b.sent_count} ・ 失敗 ${b.failed_count}` : ''}`}
                             {b.status === 'sent' && b.track_taps && Object.keys(b.links ?? {}).length > 0 && ` ・ ボタンタップ ${totalTaps(b)} 回`}
                           </p>
                         )}
@@ -379,7 +380,7 @@ export default function BroadcastPanel({ storeId, showGuide = true }: { storeId:
                       <div className="flex shrink-0 flex-wrap items-center gap-1">
                         {b.status === 'draft' && <Button size="sm" onClick={() => { setEditing(b); setEditorOpen(true); }}>編集</Button>}
                         {b.status === 'scheduled' && <Button size="sm" variant="outline" onClick={() => setCancelling(b)}>予約を取り消す</Button>}
-                        {b.status !== 'draft' && b.status !== 'cancelled' && <Button size="sm" variant="outline" onClick={() => toggleDetail(b)}>{detailId === b.id ? '閉じる' : '宛先と結果'}</Button>}
+                        {b.status !== 'draft' && b.status !== 'cancelled' && !b.audience.all_friends && <Button size="sm" variant="outline" onClick={() => toggleDetail(b)}>{detailId === b.id ? '閉じる' : '宛先と結果'}</Button>}
                         <Button size="sm" variant="outline" onClick={() => post(`${base}/broadcasts/${b.id}/duplicate`, '複製しました（下書き）', '複製に失敗しました')}>複製</Button>
                         {b.status !== 'scheduled' && b.status !== 'sending' && <Button size="sm" variant="ghost" className="text-destructive" onClick={() => setDeleting(b)}>削除</Button>}
                       </div>

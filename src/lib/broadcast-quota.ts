@@ -75,6 +75,33 @@ export function buildSendSummary(input: { recipients: number; messages: number; 
   return lines;
 }
 
+/**
+ * 「友だち追加している全員に送る」の、送信前の確認に出す文。
+ * friendCount = 公式 LINE の友だちの数の目安（分からなければ null）、optOut = 配信停止中の人数
+ */
+export function buildAllFriendsSummary(input: { friendCount: number | null; messages: number; quota: QuotaEvaluation; optOut: number }): string[] {
+  const { friendCount, messages, quota, optOut } = input;
+  const each = `${messages} 通${messages > 1 ? 'ずつ' : ''}`;
+  const lines = [
+    friendCount === null
+      ? `公式 LINE に友だち追加している全員に ${each}送ります（人数は確認できませんでした。無料通数は、届いた人数ぶん使います）。`
+      : `公式 LINE に友だち追加している全員（約 ${friendCount} 人）に ${each}送ります（無料通数の消費: 約 ${friendCount} 通）。`,
+  ];
+  if (optOut > 0) lines.push(`配信停止中の ${optOut} 人にも届きます。`);
+  lines.push('だれに届いたかの一覧・予約につながった数は出ません。');
+  if (friendCount !== null && quota.limit !== null) {
+    if (quota.exceeds) {
+      lines.push(`今月の上限 ${quota.limit} 通を約 ${Math.abs(quota.after ?? 0)} 通超えます（配信済み ${quota.used} 通）。`);
+      if (quota.blocked) lines.push('上限を超える配信はできない設定です。設定で上限を変更してください。');
+    } else {
+      lines.push(`今月の残り: ${quota.remaining} 通 → 送信後 約 ${quota.after} 通`);
+    }
+  } else {
+    lines.push(quota.limit === null ? `今月の配信: ${quota.used} 通（上限なし）` : `今月の配信: ${quota.used} 通（上限 ${quota.limit} 通）`);
+  }
+  return lines;
+}
+
 /** サーバー側の最終判定: 送ってよいか。confirmed = 上限超過の確認済み、double_confirmed = 2 段階確認済み */
 export function canSendBroadcast(quota: QuotaEvaluation, flags: { confirmed?: boolean; double_confirmed?: boolean }): { ok: true } | { ok: false; code: 'over_limit' | 'needs_confirm' | 'needs_double_confirm'; error: string } {
   if (quota.blocked) return { ok: false, code: 'over_limit', error: `今月の配信上限（${quota.limit} 通）を超えるため送れません` };

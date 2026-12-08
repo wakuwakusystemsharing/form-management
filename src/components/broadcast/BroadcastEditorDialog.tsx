@@ -16,7 +16,7 @@ import AudienceEditor, { type AudienceOptions } from './AudienceEditor';
 import BroadcastItemsEditor, { type ItemJsonState } from './BroadcastItemsEditor';
 import { describeAudience, normalizeAudience } from '@/lib/broadcast-audience';
 import { BROADCAST_NAME_MAX, broadcastItemsToPreview, validateBroadcastItems } from '@/lib/broadcast-items';
-import { buildSendSummary, type QuotaEvaluation } from '@/lib/broadcast-quota';
+import { buildAllFriendsSummary, buildSendSummary, type QuotaEvaluation } from '@/lib/broadcast-quota';
 import { composeLocalScheduleValue, defaultScheduleValue, parseLocalScheduleValue, SCHEDULE_HOUR_OPTIONS, SCHEDULE_MINUTE_OPTIONS, SCHEDULE_STEP_MINUTES, toLocalScheduleValue } from '@/lib/broadcast-schedule';
 import { payloadsToPreview } from '@/lib/line-flex-items';
 import { validateFlexContents } from '@/lib/line-flex-templates';
@@ -44,6 +44,10 @@ interface Estimate {
   sample: Array<{ id: string; name: string }>;
   quota: QuotaEvaluation;
   unfiltered: boolean;
+  all_friends?: boolean;
+  friend_count?: number | null;
+  opt_out_count?: number;
+  friend_import?: { imported: number; remaining: boolean };
 }
 
 interface CustomerOption {
@@ -278,7 +282,7 @@ export default function BroadcastEditorDialog({ storeId, open, initial, options,
         return;
       }
       setEstimate(fresh);
-      if (fresh.count === 0) {
+      if (fresh.count === 0 && !fresh.all_friends) {
         toast({ title: '配信先が 0 人です。条件を見直してください', variant: 'destructive' });
         return;
       }
@@ -298,7 +302,8 @@ export default function BroadcastEditorDialog({ storeId, open, initial, options,
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
-        body: JSON.stringify({ scheduled_at: timing === 'later' ? new Date(scheduledLocal).toISOString() : null, confirmed: confirmOver, double_confirmed: confirmDouble }),
+        // 全員に送るときは確認のチェックが 1 つなので、上限を超える確認もそのチェックに含める
+        body: JSON.stringify({ scheduled_at: timing === 'later' ? new Date(scheduledLocal).toISOString() : null, confirmed: allFriends ? confirmDouble : confirmOver, double_confirmed: confirmDouble }),
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(json.error || '配信の予約に失敗しました');
@@ -351,8 +356,15 @@ export default function BroadcastEditorDialog({ storeId, open, initial, options,
   const messageCount = previewMessages.length;
   // 送信日時は 5 分刻み（日付 + 時 + 分）で選ぶ
   const schedule = parseLocalScheduleValue(scheduledLocal);
-  const summary = estimate ? buildSendSummary({ recipients: estimate.count, messages: Math.max(messageCount, 1), quota: estimate.quota }) : [];
-  const canConfirm = !!estimate && !estimate.quota.blocked && (!estimate.quota.needs_confirm || confirmOver) && (!estimate.quota.double_confirm || confirmDouble);
+  // 友だち追加している全員に送る（LINE の一斉送信）
+  const allFriends = normalizeAudience(audience).all_friends === true;
+  const usesName = allFriends && JSON.stringify(items).includes('{name}');
+  const summary = !estimate
+    ? []
+    : allFriends
+      ? buildAllFriendsSummary({ friendCount: estimate.friend_count ?? null, messages: Math.max(messageCount, 1), quota: estimate.quota, optOut: estimate.opt_out_count ?? 0 })
+      : buildSendSummary({ recipients: estimate.count, messages: Math.max(messageCount, 1), quota: estimate.quota });
+  const canConfirm = !!estimate && !estimate.quota.blocked && (allFriends ? confirmDouble && !!estimate.all_friends : (!estimate.quota.needs_confirm || confirmOver) && (!estimate.quota.double_confirm || confirmDouble));
 
   return (
     <Dialog open={open} onOpenChange={(o) => { if (!o) onClose(); }}>
@@ -372,9 +384,21 @@ export default function BroadcastEditorDialog({ storeId, open, initial, options,
 
               <section className="space-y-3 rounded-lg border p-3">
                 <h4 className="text-sm font-medium">① 配信先</h4>
-                <AudienceEditor key={audienceKey} value={audience} onChange={(a) => { setAudience(a); touch(); }} options={options} />
+                <AudienceEditor key={audienceKey} value={audience} onChange={(a) => { setAudience(a); touch(); }} options={options} allowAllFriends />
                 <div className="rounded-md bg-muted/50 px-3 py-2 text-sm" data-slot="audience-estimate">
-                  {estimate ? (
+                  {allFriends ? (
+                    <span data-slot="audience-estimate-all-friends">
+                      <span className="font-semibold">友だち追加している全員</span>
+                      <span className="text-muted-foreground"> に送ります</span>
+                      {estimate?.all_friends && !estimating && (
+                        <span className="block text-[11px] text-muted-foreground">
+                          {estimate.friend_count != null ? `いまの友だちは 約 ${estimate.friend_count} 人です（LINE の前の日までの集計。ブロックした人を除く）` : '友だちの人数は確認できませんでした（LINE の集計がまだ無いか、取得できませんでした）'}
+                          {(estimate.opt_out_count ?? 0) > 0 && ` ／ 配信停止中の ${estimate.opt_out_count} 人にも届きます`}
+                        </span>
+                      )}
+                      {usesName && <span className="block text-[11px] text-destructive">メッセージに {'{name}'} が入っています。全員に送る配信では使えないので、外してください</span>}
+                    </span>
+                  ) : estimate && !estimate.all_friends ? (
                     <>
                       <span className="font-semibold tabular-nums">{estimating ? '…' : estimate.count} 人</span>
                       <span className="text-muted-foreground"> に送ります</span>
@@ -392,6 +416,12 @@ export default function BroadcastEditorDialog({ storeId, open, initial, options,
                       {(estimate.unverified ?? 0) > 0 && (
                         <span className="block text-[11px] text-muted-foreground">
                           うち {estimate.unverified} 人は友だち追加の記録がありません。送信するときに LINE へ確認し、友だちでない人は自動で外します
+                        </span>
+                      )}
+                      {estimate.friend_import && (
+                        <span className="block text-[11px] text-muted-foreground" data-slot="audience-friend-import">
+                          {estimate.friend_import.imported > 0 && `公式 LINE の友だちを新しく ${estimate.friend_import.imported} 人取り込みました。`}
+                          {estimate.friend_import.remaining && 'まだ取り込んでいない友だちがいます（続きは、次に人数を計算するときに取り込みます）。'}
                         </span>
                       )}
                       {estimate.sample.length > 0 && (
@@ -460,10 +490,13 @@ export default function BroadcastEditorDialog({ storeId, open, initial, options,
               ))}
               <li>{timing === 'later' ? `送信日時: ${new Date(scheduledLocal).toLocaleString('ja-JP', { dateStyle: 'medium', timeStyle: 'short' })}` : '今すぐ送信します（取り消せません）'}</li>
             </ul>
-            {estimate.quota.needs_confirm && (
+            {allFriends && !estimate.quota.blocked && (
+              <label className="flex items-center gap-2 text-xs" data-slot="broadcast-confirm-all-friends"><input type="checkbox" checked={confirmDouble} onChange={(e) => setConfirmDouble(e.target.checked)} />友だち追加している全員に送ることを確認しました{estimate.quota.needs_confirm ? '（今月の上限を超えます）' : ''}</label>
+            )}
+            {!allFriends && estimate.quota.needs_confirm && (
               <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={confirmOver} onChange={(e) => setConfirmOver(e.target.checked)} />今月の上限を超えることを確認しました</label>
             )}
-            {estimate.quota.double_confirm && (
+            {!allFriends && estimate.quota.double_confirm && (
               <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={confirmDouble} onChange={(e) => setConfirmDouble(e.target.checked)} />{estimate.count} 人に送ることを確認しました</label>
             )}
             <div className="flex flex-wrap items-center gap-2">

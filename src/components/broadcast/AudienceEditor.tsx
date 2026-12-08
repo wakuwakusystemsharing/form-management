@@ -79,7 +79,7 @@ function NumberField({ value, onChange, suffix, placeholder }: { value: number |
   );
 }
 
-export default function AudienceEditor({ value, onChange, options, disabled }: { value: BroadcastAudience; onChange: (a: BroadcastAudience) => void; options: AudienceOptions; disabled?: boolean }) {
+export default function AudienceEditor({ value, onChange, options, disabled, allowAllFriends }: { value: BroadcastAudience; onChange: (a: BroadcastAudience) => void; options: AudienceOptions; disabled?: boolean; /** 「友だち追加している全員に送る」を選べるようにする（1 回の配信だけ） */ allowAllFriends?: boolean }) {
   // 追加したがまだ値が空の条件も行として出しておく
   const [opened, setOpened] = useState<ConditionKey[]>(() => activeKeys(value));
   const [surveyDraft, setSurveyDraft] = useState<{ form_id: string; question: string }>({ form_id: value.survey?.form_id ?? '', question: value.survey?.question ?? '' });
@@ -347,11 +347,31 @@ export default function AudienceEditor({ value, onChange, options, disabled }: {
     }
   };
 
+  // 友だち追加している全員に送る: ほかの条件は使えないので、この案内だけを出す
+  if (value.all_friends) {
+    return (
+      <div className="space-y-2" data-slot="audience-editor">
+        <div className="rounded border border-amber-300 bg-amber-50 p-3 text-xs" data-slot="audience-all-friends">
+          <div className="mb-1 flex items-center gap-2">
+            <span className="text-sm font-medium">友だち追加している全員に送る</span>
+            <button type="button" disabled={disabled} className="ml-auto text-xs text-destructive hover:underline disabled:opacity-50" onClick={() => { setOpened([]); onChange({}); }}>やめる</button>
+          </div>
+          <ul className="list-disc space-y-0.5 pl-4 text-amber-900">
+            <li>公式 LINE に友だち追加している人、全員に届きます（予約やアンケートをしていない人も含みます）。</li>
+            <li>「配信停止」と送った人にも届きます。</li>
+            <li>タグなどの条件では絞り込めません。お名前の差し込み（{'{name}'}）も使えません。</li>
+            <li>だれに届いたかの一覧と、予約につながった数は出ません（ボタンが押された回数は出ます）。</li>
+          </ul>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-3" data-slot="audience-editor">
       {shown.length === 0 ? (
         <p className="rounded-md bg-muted/50 px-3 py-2 text-xs">
-          条件なし = <span className="font-medium">LINE 連携済みのすべての友だち</span>に送ります。絞り込むには下の「条件を追加」から選んでください。
+          条件なし = <span className="font-medium">LINE 連携済みのすべての友だち</span>（このシステムに登録のある友だち）に送ります。絞り込むには下の「条件を追加」から選んでください。
         </p>
       ) : (
         <div className="space-y-2">
@@ -374,6 +394,12 @@ export default function AudienceEditor({ value, onChange, options, disabled }: {
           <Chip key={c.key} active={false} disabled={disabled} onClick={() => add(c.key)}>＋ {c.label}</Chip>
         ))}
       </div>
+      {allowAllFriends && (
+        <div className="flex flex-wrap items-center gap-2 border-t pt-2" data-slot="audience-all-friends-add">
+          <Chip active={false} disabled={disabled} onClick={() => { setOpened([]); onChange({ all_friends: true }); }}>友だち追加している全員に送る</Chip>
+          <span className="text-[11px] text-muted-foreground">予約などをしていない友だちにも届きます。{shown.length > 0 ? '選ぶと、上の条件は外れます。' : 'ほかの条件とは一緒に使えません。'}</span>
+        </div>
+      )}
     </div>
   );
 }

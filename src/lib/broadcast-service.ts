@@ -10,7 +10,7 @@
  */
 import type { AudienceCustomer, Broadcast, BroadcastAudience, BroadcastInput, BroadcastSettings, BroadcastSticker } from '@/types/broadcast';
 import type { LineFlexMessage } from '@/types/line-flex';
-import { buildCustomerFacts, isAudienceUnfiltered, jstDateOf, normalizeAudience, selectAudience, type AudienceSelection } from '@/lib/broadcast-audience';
+import { buildCustomerFacts, isAllFriendsAudience, isAudienceUnfiltered, jstDateOf, normalizeAudience, selectAudience, type AudienceSelection } from '@/lib/broadcast-audience';
 import { BROADCAST_NAME_MAX, buildBroadcastPayloads, fillRecipientLinks, normalizeBroadcastItems, personalizePayloads, resolveRecipientName, validateBroadcastItems } from '@/lib/broadcast-items';
 import { canSendBroadcast, evaluateQuota, type QuotaEvaluation } from '@/lib/broadcast-quota';
 import {
@@ -29,7 +29,8 @@ import {
   updateBroadcast,
   updateLineFriendStatus,
 } from '@/lib/broadcast-repository';
-import { verifyLineFriends } from '@/lib/line-friend-customers';
+import { fetchLineFriendCount, importLineFriends, verifyLineFriends } from '@/lib/line-friend-customers';
+import { createAdminClient } from '@/lib/supabase';
 import { lineFlexSendMessages, listLineFlexMessages } from '@/lib/line-flex-repository';
 import { pushLineMessages } from '@/lib/line-push';
 import { getAppEnvironment } from '@/lib/env';
@@ -38,6 +39,43 @@ export type ServiceResult<T> = { ok: true; value: T } | { ok: false; status: num
 
 /** 送信前の友だち確認に使える時間（これを過ぎたら残りは未確認のまま送る） */
 const FRIEND_VERIFY_BUDGET_MS = 10 * 1000;
+
+/** 見積りのときの、友だちの自動の取り込みに使える時間（過ぎたら続きは次の見積りで） */
+const FRIEND_IMPORT_BUDGET_MS = 4 * 1000;
+/** 取り込みが終わった店舗は、しばらく取り込み直さない（条件を変えるたびに LINE へ問い合わせないように） */
+const FRIEND_IMPORT_INTERVAL_MS = 5 * 60 * 1000;
+const lastFriendImport = new Map<string, number>();
+
+export interface FriendAutoImport {
+  /** この見積りで新しく取り込んだ人数 */
+  imported: number;
+  /** 時間切れで残りがある（次の見積りで続きを取り込む） */
+  remaining: boolean;
+}
+
+/**
+ * 公式 LINE の友だちのうち、顧客の台帳に載っていない人を取り込む（配信先の見積りの前に自動で行う）。
+ * - 認証済みアカウントだけ（未認証は LINE が一覧を返さないので、何もしないのと同じ）
+ * - 例外を投げない（取り込めなくても、見積りは今の台帳で出す）。local では何もしない
+ */
+export async function autoImportLineFriends(storeId: string, now: number = Date.now()): Promise<FriendAutoImport | null> {
+  if (getAppEnvironment() === 'local') return null;
+  const last = lastFriendImport.get(storeId);
+  if (last !== undefined && now - last < FRIEND_IMPORT_INTERVAL_MS) return null;
+  try {
+    const token = await getStoreLineToken(storeId);
+    const adminClient = createAdminClient();
+    if (!token || !adminClient) return null;
+    const r = await importLineFriends(adminClient, storeId, token, Date.now() + FRIEND_IMPORT_BUDGET_MS);
+    // 途中で終わったときは、次の見積りですぐ続きを取り込む。終わった・使えない（未認証など）ときは、しばらく問い合わせない
+    if (!r.remaining) lastFriendImport.set(storeId, now);
+    if (r.error) return null;
+    return { imported: r.imported, remaining: r.remaining };
+  } catch (e) {
+    console.warn('[broadcast] 友だちの自動の取り込みに失敗しました:', e);
+    return null;
+  }
+}
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const isBroadcastId = (v: unknown): v is string => typeof v === 'string' && UUID_RE.test(v);
@@ -168,6 +206,25 @@ export interface AudienceEstimate {
   sample: Array<{ id: string; name: string }>;
   quota: QuotaEvaluation;
   unfiltered: boolean;
+  /** 「友だち追加している全員に送る」の見積り（count = 友だちの数の目安。分からなければ 0） */
+  all_friends?: boolean;
+  /** 公式 LINE の友だちの数の目安（分からなければ null） */
+  friend_count?: number | null;
+  /** 配信停止中の人数（全員に送るときは、この人たちにも届く） */
+  opt_out_count?: number;
+  /** この見積りの前に、友だちを自動で取り込んだ結果（取り込んでいなければ無い） */
+  friend_import?: FriendAutoImport;
+}
+
+/** 公式 LINE の友だちの数の目安（local・トークン無し・取得できないときは null） */
+async function loadFriendCount(storeId: string, now: Date): Promise<number | null> {
+  if (getAppEnvironment() === 'local') return null;
+  try {
+    const token = await getStoreLineToken(storeId);
+    return token ? await fetchLineFriendCount(token, now) : null;
+  } catch {
+    return null;
+  }
 }
 
 function displayName(c: AudienceCustomer): string {
@@ -176,8 +233,27 @@ function displayName(c: AudienceCustomer): string {
 
 export async function estimateAudience(storeId: string, rawAudience: unknown, now: Date = new Date()): Promise<AudienceEstimate> {
   const audience = normalizeAudience(rawAudience);
+  if (isAllFriendsAudience(audience)) {
+    const [friendCount, settings, used, optOut] = await Promise.all([loadFriendCount(storeId, now), getBroadcastSettings(storeId), countMonthlySent(storeId, now), countOptedOutCustomers(storeId)]);
+    return {
+      count: friendCount ?? 0,
+      excluded_opt_out: 0,
+      excluded_blocked: 0,
+      excluded_no_line: 0,
+      unverified: 0,
+      sample: [],
+      quota: evaluateQuota({ limit: settings.monthly_limit, used, recipients: friendCount ?? 0, over_limit: settings.over_limit }),
+      unfiltered: true,
+      all_friends: true,
+      friend_count: friendCount,
+      opt_out_count: optOut,
+    };
+  }
+  // 認証済みアカウントでは、台帳に載っていない友だちを先に取り込む（友だち追加しただけの人にも届くように）
+  const friendImport = await autoImportLineFriends(storeId);
   const [sel, settings, used] = await Promise.all([selectRecipients(storeId, audience, now), getBroadcastSettings(storeId), countMonthlySent(storeId, now)]);
   return {
+    ...(friendImport && (friendImport.imported > 0 || friendImport.remaining) ? { friend_import: friendImport } : {}),
     count: sel.recipients.length,
     excluded_opt_out: sel.excluded_opt_out,
     excluded_blocked: sel.excluded_blocked,
@@ -191,7 +267,10 @@ export async function estimateAudience(storeId: string, rawAudience: unknown, no
 
 /** 条件に合う人の一覧（ページング。「対象者を見る」用） */
 export async function listAudience(storeId: string, rawAudience: unknown, offset = 0, limit = 50, now: Date = new Date()): Promise<{ total: number; customers: Array<{ id: string; name: string }> }> {
-  const sel = await selectRecipients(storeId, normalizeAudience(rawAudience), now);
+  const audience = normalizeAudience(rawAudience);
+  // 全員に送るときは、だれに届くかをこのシステムは持っていない
+  if (isAllFriendsAudience(audience)) return { total: 0, customers: [] };
+  const sel = await selectRecipients(storeId, audience, now);
   const start = Math.max(0, offset);
   return { total: sel.recipients.length, customers: sel.recipients.slice(start, start + Math.min(Math.max(limit, 1), 200)).map((c) => ({ id: c.id, name: displayName(c) })) };
 }
@@ -231,6 +310,37 @@ export async function scheduleBroadcast(storeId: string, id: string, opts: Sched
   // 送信用メッセージを作り直す（保存済み LINE メッセージ・スタンプが保存後に変わっていても最新で送る）
   const built = buildPayloads(existing.items, await loadBuildContext(storeId), origin, id, existing.track_taps, true);
   if (built.error) return { ok: false, status: 400, error: built.error };
+
+  // 友だち追加している全員に送る: 宛先を作らず、LINE の一斉送信に任せる（送るのは Edge Function）
+  if (isAllFriendsAudience(existing.audience)) {
+    if (built.has_personalization) return { ok: false, status: 400, error: '「友だち追加している全員に送る」配信では、お名前の差し込み（{name}）は使えません。メッセージから {name} を外してください' };
+    const [friendCount, settings, used] = await Promise.all([loadFriendCount(storeId, now), getBroadcastSettings(storeId), countMonthlySent(storeId, now)]);
+    const quota = evaluateQuota({ limit: settings.monthly_limit, used, recipients: friendCount ?? 0, over_limit: settings.over_limit });
+    if (quota.blocked) return { ok: false, status: 409, error: `今月の配信上限（${quota.limit} 通）を超えるため送れません`, code: 'over_limit' };
+    if (quota.needs_confirm && !opts.confirmed) return { ok: false, status: 409, error: `今月の配信上限（${quota.limit} 通）を超えます。確認のうえ送信してください`, code: 'needs_confirm' };
+    // 全員に送るので、人数に関係なく必ず確認してもらう
+    if (!opts.double_confirmed) return { ok: false, status: 409, error: '友だち追加している全員に送る配信です。もう一度確認してください', code: 'needs_double_confirm' };
+    await clearBroadcastRecipients(id);
+    const saved = await updateBroadcast(storeId, id, {
+      status: 'scheduled',
+      scheduled_at: scheduledAt.toISOString(),
+      // だれがタップしたかは記録できないので、計測リンクの「宛先の印」は外す（タップ数の合計は数える）
+      payloads: fillRecipientLinks(built.payloads, null),
+      links: built.links,
+      has_personalization: false,
+      // 友だちの数の目安（分からなければ 0）。送れたら、この数を送信した人数として記録する
+      recipient_count: friendCount ?? 0,
+      sent_count: 0,
+      failed_count: 0,
+      error: null,
+      claimed_at: null,
+      started_at: null,
+      finished_at: null,
+    });
+    if (!saved) return { ok: false, status: 404, error: '配信が見つかりません' };
+    if (immediate) await triggerBroadcastSender();
+    return { ok: true, value: { broadcast: saved, immediate } };
+  }
 
   const [sel, settings, used] = await Promise.all([selectRecipients(storeId, existing.audience, now), getBroadcastSettings(storeId), countMonthlySent(storeId, now)]);
   if (sel.recipients.length === 0) return { ok: false, status: 400, error: '配信先が 0 人です。条件を見直してください' };
