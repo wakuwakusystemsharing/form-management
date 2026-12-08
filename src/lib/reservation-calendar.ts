@@ -8,6 +8,7 @@
  */
 
 import type { BusyEventInfo } from '@/lib/calendar-events';
+import { isTicketReservation } from '@/lib/ticket-booking';
 
 export type CalendarView = 'month' | 'week' | 'day';
 export const CALENDAR_VIEWS: { id: CalendarView; label: string }[] = [
@@ -243,6 +244,8 @@ export interface CalendarEvent {
   formId: string | null;
   status: string;
   cancelled: boolean;
+  /** 予約フォームで回数券を使った予約（帯に「券」の印を出す） */
+  ticket?: boolean;
 }
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -299,6 +302,7 @@ export function toCalendarEvent(r: CalendarReservationInput): CalendarEvent | nu
     formId: typeof r.form_id === 'string' && r.form_id ? r.form_id : null,
     status,
     cancelled: status === 'cancelled',
+    ...(isTicketReservation(r) ? { ticket: true } : {}),
   };
   // 宿泊（数日にまたがる）
   if (isValidYmd(r.checkout_date) && r.checkout_date > date) {

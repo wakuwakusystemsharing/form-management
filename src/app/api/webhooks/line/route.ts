@@ -142,7 +142,10 @@ function parseReservationForm(text: string) {
     stayNights?: string;
     stayGuests?: string;
     stayPrice?: string;
+    // 予約フォームで回数券を使った予約（《回数券》）
+    ticket: string[];
   } = {
+    ticket: [],
     menus: [],
   };
 
@@ -167,6 +170,7 @@ function parseReservationForm(text: string) {
       else if (line === '《泊数》') { pendingLabel = 'stayNights'; }
       else if (line === '《宿泊人数》') { pendingLabel = 'stayGuests'; }
       else if (line === '《宿泊料金》') { pendingLabel = 'stayPrice'; }
+      else if (line === '《回数券》') { pendingLabel = 'ticket'; }
       else if (line.startsWith('【') || line.startsWith('《')) {
         pendingLabel = '';
       } else if (pendingLabel) {
@@ -186,6 +190,8 @@ function parseReservationForm(text: string) {
           case 'stayNights': details.stayNights = line; pendingLabel = ''; break;
           case 'stayGuests': details.stayGuests = line; pendingLabel = ''; break;
           case 'stayPrice': details.stayPrice = line; pendingLabel = ''; break;
+          // 2 行まで（「〇〇を 1 回使用」「回数券ぶんを除く金額: …」）
+          case 'ticket': if (details.ticket.length < 2) details.ticket.push(line); break;
         }
       }
     }
@@ -1211,6 +1217,17 @@ async function handleLineWebhook(req: NextRequest): Promise<NextResponse> {
             const text = t.startsWith('└') ? `　${t}` : (isFormatted ? t : `・${t}`);
             return { type: 'text', text, size: 'sm', wrap: true };
           })
+        ]
+      });
+    }
+
+    // 回数券セクション（フォームが、回数を減らせた予約にだけ《回数券》を載せる）
+    if (details.ticket.length > 0) {
+      bodyContents.push({
+        type: 'box', layout: 'vertical', margin: 'lg', spacing: 'sm',
+        contents: [
+          { type: 'text', text: '🎫 回数券', size: 'sm', color: themeColor, weight: 'bold' },
+          ...details.ticket.map((t) => ({ type: 'text', text: t.slice(0, 120), size: 'sm', wrap: true })),
         ]
       });
     }
