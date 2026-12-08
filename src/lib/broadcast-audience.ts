@@ -73,6 +73,8 @@ function posInt(v: unknown, max = 100000): number | undefined {
 /** 保存データ（未知の形も含む）を条件に整える。空の条件はキーごと落とす */
 export function normalizeAudience(raw: unknown): BroadcastAudience {
   const o = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+  // 「友だち追加している全員」は、ほかの条件と一緒に使えない（絞り込めないので、ほかの条件は捨てる）
+  if (o.all_friends === true) return { all_friends: true };
   const out: BroadcastAudience = {};
 
   const tags = o.tags && typeof o.tags === 'object' ? (o.tags as Record<string, unknown>) : null;
@@ -139,6 +141,20 @@ export function normalizeAudience(raw: unknown): BroadcastAudience {
 
   return out;
 }
+
+/** 「友だち追加している全員に送る」（LINE の一斉送信）か */
+export function isAllFriendsAudience(a: BroadcastAudience | null | undefined): boolean {
+  return a?.all_friends === true;
+}
+
+/** 絞り込み用の条件（自動配信の追加の絞り込み・リッチメニューの出す相手）。「友だち追加している全員」は 1 回の配信だけなので外す */
+export function normalizeFilterAudience(raw: unknown): BroadcastAudience {
+  const a = normalizeAudience(raw);
+  return a.all_friends ? {} : a;
+}
+
+/** 一覧・確認に出す「友だち追加している全員」の言い方 */
+export const ALL_FRIENDS_LABEL = '友だち追加している全員';
 
 /** 絞り込みが 1 つも無い（= すべての友だち）か。追加 / 除外の個別指定は絞り込みに数えない */
 export function isAudienceUnfiltered(a: BroadcastAudience): boolean {
@@ -401,6 +417,7 @@ export function selectAudience(customers: AudienceCustomer[], facts: Map<string,
 
 /** 一覧・確認ダイアログに出す条件の要約（例: タグ「カラー」/ 最終来店 60 日以上前） */
 export function describeAudience(a: BroadcastAudience, opts: { formName?: (id: string) => string; planName?: (id: string) => string } = {}): string {
+  if (a.all_friends) return ALL_FRIENDS_LABEL;
   const parts: string[] = [];
   if (a.tags) parts.push(`タグ ${a.tags.values.map((t) => `「${t}」`).join(a.tags.mode === 'all' ? ' かつ ' : ' または ')}`);
   if (a.exclude_tags) parts.push(`タグ ${a.exclude_tags.map((t) => `「${t}」`).join('・')} を除く`);

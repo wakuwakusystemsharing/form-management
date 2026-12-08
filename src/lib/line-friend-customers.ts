@@ -35,6 +35,24 @@ async function lineGet(path: string, token: string, fetchImpl: typeof fetch): Pr
   }
 }
 
+/**
+ * 公式 LINE の、いま届く友だちの数の目安（友だち追加した人 − ブロックした人）。分からなければ null。
+ * LINE の集計（insight/followers）は前の日までのぶんしか出ないので、きのう → おとといの順に見る
+ */
+export async function fetchLineFriendCount(token: string, now: Date = new Date(), fetchImpl: typeof fetch = fetch): Promise<number | null> {
+  for (const back of [1, 2]) {
+    const d = new Date(now.getTime() + 9 * 60 * 60 * 1000 - back * 24 * 60 * 60 * 1000).toISOString().slice(0, 10).replace(/-/g, '');
+    const r = await lineGet(`/insight/followers?date=${d}`, token, fetchImpl);
+    if (!r.ok || !r.json) return null;
+    if (r.json.status !== 'ready') continue;
+    const followers = Number(r.json.followers);
+    const blocks = Number(r.json.blocks);
+    if (!Number.isFinite(followers)) return null;
+    return Math.max(0, Math.floor(followers - (Number.isFinite(blocks) ? blocks : 0)));
+  }
+  return null;
+}
+
 /** LINE のプロフィール（取得できなければ null。ブロック中のユーザーは 404） */
 export async function fetchLineProfile(token: string, userId: string, fetchImpl: typeof fetch = fetch): Promise<LineProfile | null> {
   const r = await lineGet(`/profile/${encodeURIComponent(userId)}`, token, fetchImpl);

@@ -17,6 +17,9 @@
  *   src/lib/broadcast-items.ts の fillRecipientLinks と同じ規則。変更時は両方を合わせること）
  * - 401 / 403（トークン無効）は配信全体を failed。429 / 5xx / 通信エラーは pending のまま次の回に回す
  *   （開始から 6 時間たっても終わらなければ残りを failed にして打ち切る）
+ * - 「友だち追加している全員に送る」（audience.all_friends = true）: 宛先の行を持たず、LINE の一斉送信（broadcast）を 1 回呼ぶ。
+ *   X-Line-Retry-Key = 配信の ID（送ったあと記録前に落ちても、次の回は LINE 側が 409 で止める）。
+ *   送れたら、予約時に記録した友だちの数の目安（recipient_count）を送信した人数として残す
  * - payloads は保存時にサーバーで組み立て済み。ここでは {name} の置き換えだけを行う
  *   （src/lib/broadcast-items.ts の personalizePayloads と同じ規則。変更時は両方を合わせること）
  */
@@ -43,7 +46,7 @@ function json(payload: unknown, status = 200) {
   return new Response(JSON.stringify(payload), { status, headers: { "Content-Type": "application/json" } });
 }
 
-async function callLine(path: "push" | "multicast", accessToken: string, body: Record<string, unknown>, retryKey: string | null) {
+async function callLine(path: "push" | "multicast" | "broadcast", accessToken: string, body: Record<string, unknown>, retryKey: string | null) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), LINE_TIMEOUT_MS);
   try {
@@ -144,6 +147,35 @@ async function finalize(broadcastId: string, opts: { error?: string | null; forc
   const { error } = await supabase.from("broadcasts").update(patch).eq("id", broadcastId);
   if (error) console.error("配信の更新エラー:", error.message);
   return { sent, failed, pending, done };
+}
+
+/** 友だち追加している全員に送る配信（LINE の一斉送信。宛先の行は無い） */
+async function processAllFriends(b, token: string, now: Date, totals) {
+  const stamp = () => new Date().toISOString();
+  const fail = async (message: string) => {
+    await supabase.from("broadcasts").update({ status: "failed", error: message, finished_at: stamp(), claimed_at: null, updated_at: stamp() }).eq("id", b.id);
+    totals.failed += 1;
+  };
+  const payloads: Record<string, unknown>[] = Array.isArray(b.payloads) ? b.payloads.slice(0, 5) : [];
+  if (payloads.length === 0) return fail("メッセージが空のため送信できませんでした");
+  if (b.started_at && now.getTime() - Date.parse(b.started_at) > GIVE_UP_MS) return fail("時間内に送信できませんでした");
+
+  const res = await callLine("broadcast", token, { messages: payloads }, b.id);
+  const kind = classify(res);
+  if (kind === "sent") {
+    const count = Math.max(0, Number(b.recipient_count) || 0);
+    await supabase.from("broadcasts").update({ status: "sent", sent_count: count, failed_count: 0, error: null, finished_at: stamp(), claimed_at: null, updated_at: stamp() }).eq("id", b.id);
+    totals.sent += count;
+    return;
+  }
+  if (kind === "auth") return fail(`LINE のチャネルアクセストークンが無効です（${res.status}）。店舗編集で設定を確認してください`);
+  if (kind === "retry") {
+    // 確保を外して、次の回にもう一度（同じ Retry-Key なので二重には送られない）
+    console.warn(`配信 ${b.id}: broadcast 再試行待ち (${res.status}) ${res.body.slice(0, 200)}`);
+    await supabase.from("broadcasts").update({ claimed_at: null, error: `一時的に送信できませんでした（${res.status || "通信エラー"}）。自動で再試行します` }).eq("id", b.id);
+    return;
+  }
+  return fail(`LINE エラー ${res.status}: ${res.body.slice(0, 200)}`);
 }
 
 /** 1 つの配信を、時間の許す限り送る。戻り値 = この回で送れた / 失敗した人数 */
@@ -260,7 +292,7 @@ Deno.serve(async () => {
     // 1. 送信時刻を過ぎた配信（予約済み + 送信途中のもの）
     const { data: due, error: dueError } = await supabase
       .from("broadcasts")
-      .select("id,store_id,name,status,payloads,has_personalization,started_at,claimed_at")
+      .select("id,store_id,name,status,payloads,has_personalization,started_at,claimed_at,audience,recipient_count")
       .in("status", ["scheduled", "sending"])
       .lte("scheduled_at", nowIso)
       .order("scheduled_at", { ascending: true })
@@ -298,6 +330,19 @@ Deno.serve(async () => {
         const token = tokenMap.get(b.store_id) || "";
         if (!token) {
           await finalize(b.id, { error: "店舗の LINE チャネルアクセストークンが未設定のため送信できませんでした", forceFailed: true });
+          continue;
+        }
+        // 友だち追加している全員に送る配信は、宛先の行を使わない
+        let audience = b.audience;
+        if (typeof audience === "string") {
+          try {
+            audience = JSON.parse(audience);
+          } catch {
+            audience = null;
+          }
+        }
+        if (audience && typeof audience === "object" && audience.all_friends === true) {
+          await processAllFriends(b, token, now, totals);
           continue;
         }
         // 開始から長時間たっても終わらない配信は、残りを失敗にして打ち切る

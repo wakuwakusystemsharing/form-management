@@ -185,6 +185,52 @@ describe('予約・取り消し・複製・削除', () => {
   });
 });
 
+describe('友だち追加している全員に送る', () => {
+  const text = [{ key: 'a', type: 'text' as const, text: 'お知らせです' }];
+
+  it('見積り: 台帳の人数ではなく「全員」。配信停止中の人数を添える（local は友だちの数が分からない）', async () => {
+    const e = await service.estimateAudience('st0001', { all_friends: true, tags: { mode: 'any', values: ['カラー'] } });
+    expect(e).toMatchObject({ all_friends: true, friend_count: null, count: 0, sample: [], excluded_blocked: 0 });
+    expect(typeof e.opt_out_count).toBe('number');
+    expect(await service.listAudience('st0001', { all_friends: true })).toEqual({ total: 0, customers: [] });
+  });
+
+  it('予約: 必ず確認が要る。宛先は作らず、計測リンクの宛先の印を外す', async () => {
+    const c = await service.createBroadcast('st0001', { name: '全員へ', audience: { all_friends: true }, items: [{ key: 'b', type: 'ref', message_id: 'abcdefghij12' }, ...text] }, origin, null);
+    expect(c).toMatchObject({ ok: true, value: { audience: { all_friends: true } } });
+    if (!c.ok) return;
+    const at = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+    expect(await service.scheduleBroadcast('st0001', c.value.id, { scheduled_at: at }, origin)).toMatchObject({ ok: false, status: 409, code: 'needs_double_confirm' });
+    const r = await service.scheduleBroadcast('st0001', c.value.id, { scheduled_at: at, double_confirmed: true }, origin);
+    expect(r).toMatchObject({ ok: true, value: { immediate: false, broadcast: { status: 'scheduled', recipient_count: 0, has_personalization: false } } });
+    if (!r.ok) return;
+    expect(JSON.stringify(r.value.broadcast.payloads)).not.toContain('__RID__');
+    expect(await repo.listBroadcastRecipients(c.value.id)).toMatchObject({ recipients: [], total: 0 });
+    // 取り消すと下書きに戻る
+    expect(await service.cancelBroadcast('st0001', c.value.id)).toMatchObject({ ok: true, value: { status: 'draft', audience: { all_friends: true } } });
+    await service.removeBroadcast('st0001', c.value.id);
+  });
+
+  it('お名前の差し込み（{name}）は使えない', async () => {
+    const c = await service.createBroadcast('st0001', { name: '全員へ（名前入り）', audience: { all_friends: true }, items: [{ key: 'a', type: 'text', text: '{name}さんへ' }] }, origin, null);
+    if (!c.ok) throw new Error('create failed');
+    expect(await service.scheduleBroadcast('st0001', c.value.id, { double_confirmed: true }, origin)).toMatchObject({ ok: false, status: 400, error: expect.stringContaining('{name}') });
+    await service.removeBroadcast('st0001', c.value.id);
+  });
+
+  it('月間上限: 送った配信は、記録した人数ぶん今月の通数に数える', async () => {
+    const before = await repo.countMonthlySent('st0001');
+    const c = await service.createBroadcast('st0001', { name: '全員へ（送信済み）', audience: { all_friends: true }, items: text }, origin, null);
+    if (!c.ok) throw new Error('create failed');
+    await repo.updateBroadcast('st0001', c.value.id, { status: 'sent', sent_count: 40, finished_at: new Date().toISOString() });
+    expect(await repo.countMonthlySent('st0001')).toBe(before + 40);
+    // ほかの店舗には数えない
+    expect(await repo.countMonthlySent('st0002')).toBe(0);
+    await service.removeBroadcast('st0001', c.value.id);
+    expect(await repo.countMonthlySent('st0001')).toBe(before);
+  });
+});
+
 describe('配信停止 / 再開コマンド（Webhook）', () => {
   it('キーワードが完全一致したときだけ処理し、返信文を返す', async () => {
     expect(await optOut.handleBroadcastOptCommand('st0001', lineId(1), 'こんにちは')).toBeNull();
