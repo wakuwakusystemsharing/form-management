@@ -37,6 +37,10 @@ export interface TicketPlan {
   valid_months: number | null;
   /** 使えるメニューなどのメモ（任意。判定には使わない） */
   usable_menus: string;
+  /** 予約フォームでこの回数券を使えるメニューの名前（「メニュー」か「メニュー > サブメニュー」。空 = どのメニューにも使える） */
+  menu_names: string[];
+  /** 回数券で予約したメニューの料金を売上に入れるか（既定 true） */
+  count_sales: boolean;
   /** false = 停止（新しく渡せない。渡し済みの券はそのまま使える） */
   active: boolean;
   created_at: string;
@@ -169,6 +173,18 @@ function cleanText(value: unknown, max: number): string {
   return typeof value === 'string' ? value.trim().slice(0, max) : '';
 }
 
+/** 使えるメニューの名前（重複なし・50 個まで。src/lib/ticket-booking.ts の normalizeTicketMenuNames と同じ規則） */
+function cleanMenuNames(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const out: string[] = [];
+  for (const v of value) {
+    const name = cleanText(v, 120);
+    if (name && !out.includes(name)) out.push(name);
+    if (out.length >= 50) break;
+  }
+  return out;
+}
+
 function toInt(value: unknown): number | null {
   if (value === null || value === undefined || value === '') return null;
   const n = typeof value === 'number' ? value : Number(String(value).trim());
@@ -182,6 +198,8 @@ export interface TicketPlanInput {
   price: number;
   valid_months: number | null;
   usable_menus: string;
+  menu_names: string[];
+  count_sales: boolean;
 }
 
 /** 回数券の種類の入力を確かめて、保存する形にする */
@@ -205,7 +223,7 @@ export function validateTicketPlanInput(input: Record<string, unknown> | null | 
   if (months !== null && (months < 1 || months > TICKET_VALID_MONTHS_MAX)) return { ok: false, error: `有効期限は 1〜${TICKET_VALID_MONTHS_MAX} か月で入力してください` };
   if (kind === 'period' && months === null) return { ok: false, error: '期間型（通い放題）は、有効期限を入力してください' };
 
-  return { ok: true, value: { name, kind, count, price, valid_months: months, usable_menus: cleanText(raw.usable_menus, TICKET_NOTE_MAX) } };
+  return { ok: true, value: { name, kind, count, price, valid_months: months, usable_menus: cleanText(raw.usable_menus, TICKET_NOTE_MAX), menu_names: cleanMenuNames(raw.menu_names), count_sales: raw.count_sales !== false } };
 }
 
 export interface TicketIssueInput {

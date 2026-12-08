@@ -5,6 +5,7 @@
 import { createAdminClient } from '@/lib/supabase';
 import { getAppEnvironment } from '@/lib/env';
 import { reservationNominationFee } from '@/lib/nomination-fee';
+import { reservationTicketSalesExclude } from '@/lib/ticket-booking';
 import {
   Customer,
   CustomerInsert,
@@ -647,6 +648,9 @@ export function calculateTotalAmount(
       }
     }
   }
+
+  // 回数券で予約したメニュー（「売上に入れない」種類の回数券のときだけ）
+  total = Math.max(0, total - reservationTicketSalesExclude({ customer_info: customerInfo }));
 
   return total;
 }

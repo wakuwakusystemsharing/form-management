@@ -24,6 +24,8 @@ import { scheduleRichMenuSync } from '@/lib/line-rich-menu-service';
 import { scheduleReservationNotify } from '@/lib/reservation-notify-service';
 import { applyReservationCustomFieldTags } from '@/lib/reservation-tags-apply';
 import { attachReservationSource, resolveActiveSourceCode } from '@/lib/reservation-source-repository';
+import { stripTicketUse } from '@/lib/ticket-booking';
+import { consumeTicketForReservation, prepareTicketForBooking } from '@/lib/ticket-booking-service';
 import { applyNominationFeeToCustomerInfo } from '@/lib/nomination-fee';
 import { isStayMode, prepareStayReservation, type StayPrepared } from '@/lib/stay-reservation';
 import { sanitizeStaySettings } from '@/lib/stay-pricing';
@@ -433,7 +435,7 @@ export async function POST(request: Request) {
     const body = await request.json();
     // 「予定を作ったカレンダー」はサーバーだけが記録する（フォームから届いた値は使わない）
     if (body && body.customer_info && typeof body.customer_info === 'object' && !Array.isArray(body.customer_info)) {
-      body.customer_info = stripServerOnlyCustomerInfo(body.customer_info);
+      body.customer_info = stripTicketUse(stripServerOnlyCustomerInfo(body.customer_info));
     }
 
     // バリデーション
@@ -591,6 +593,30 @@ export async function POST(request: Request) {
       applyNominationFeeToCustomerInfo(body.customer_info, staffSelectionForFee, body.staff_id);
     }
 
+    // 回数券を使う予約（予約フォームで「回数券を使う」を選んだとき。src/lib/ticket-booking.ts）:
+    // 保存の前に、その券をこの予約に使えるかを確かめる。使えなければ予約を作らない（お客様が選び直せるように）。
+    // 回数を減らすのは、予約を保存したあと
+    if (!isManualEntry && body.use_ticket_id) {
+      let ticketFormConfig: any = null;
+      try {
+        ticketFormConfig = await getFormConfig(body.form_id);
+      } catch {
+        ticketFormConfig = null;
+      }
+      const prepared = await prepareTicketForBooking({
+        storeId: body.store_id,
+        formConfig: ticketFormConfig,
+        ticketId: body.use_ticket_id,
+        lineUserId: body.line_user_id || null,
+        reservationDate: body.reservation_date,
+        selectedMenus: body.selected_menus,
+      });
+      if (!prepared.ok) {
+        return NextResponse.json({ error: prepared.error, code: 'ticket_unavailable' }, { status: 409 });
+      }
+      body.customer_info = { ...(body.customer_info || {}), ticket_use: prepared.use };
+    }
+
     const env = getAppEnvironment();
 
     // ローカル環境: JSON に保存
@@ -722,6 +748,11 @@ export async function POST(request: Request) {
 
       reservations.push(newReservation);
       writeReservations(reservations);
+      // 回数券を使う予約: ここで 1 回減らす（減らせなくても予約は成功のまま。予約詳細に出す）
+      if ((await consumeTicketForReservation(body.store_id, newReservation)) === 'failed' && body.customer_info?.ticket_use) {
+        // このあとの来店履歴の金額に、売上から引く額を使わない
+        Object.assign(body.customer_info.ticket_use, { status: 'failed', sales_exclude: 0 });
+      }
 
       // 3. 来店履歴を作成 → 統計を再計算
       if (customerId) {
@@ -1235,6 +1266,12 @@ export async function POST(request: Request) {
         );
       }
       reservation = data;
+    }
+
+    // 回数券を使う予約: ここで 1 回減らす（減らせなくても予約は成功のまま。予約詳細に出す）
+    if ((await consumeTicketForReservation(body.store_id, reservation)) === 'failed' && body.customer_info?.ticket_use) {
+      // このあとの来店履歴の金額に、売上から引く額を使わない
+      Object.assign(body.customer_info.ticket_use, { status: 'failed', sales_exclude: 0 });
     }
 
     // 3. 来店履歴を作成 → 統計を再計算

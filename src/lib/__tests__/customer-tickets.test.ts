@@ -76,7 +76,8 @@ describe('日付', () => {
 describe('種類の入力', () => {
   it('回数型: 名前と回数が要る。期限は空でもよい', () => {
     const v = validateTicketPlanInput({ name: ' カット 5 回券 ', kind: 'count', count: '5', price: '20000', valid_months: '' });
-    expect(v).toEqual({ ok: true, value: { name: 'カット 5 回券', kind: 'count', count: 5, price: 20000, valid_months: null, usable_menus: '' } });
+    expect(v).toEqual({ ok: true, value: { name: 'カット 5 回券', kind: 'count', count: 5, price: 20000, valid_months: null, usable_menus: '', menu_names: [], count_sales: true } });
+    expect(validateTicketPlanInput({ name: 'a', kind: 'count', count: 5, menu_names: [' カット ', 'カット', 3], count_sales: false })).toMatchObject({ ok: true, value: { menu_names: ['カット'], count_sales: false } });
     expect(validateTicketPlanInput({ name: '', kind: 'count', count: 5 }).ok).toBe(false);
     expect(validateTicketPlanInput({ name: 'x', kind: 'count', count: 0 }).ok).toBe(false);
     expect(validateTicketPlanInput({ name: 'x', kind: 'count', count: 2.5 }).ok).toBe(false);

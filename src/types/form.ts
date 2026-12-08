@@ -557,6 +557,8 @@ export interface FormConfig {
     // 予約が一定数で△で表示する（カレンダー表示モード・同時刻に埋まるイベント数が 2 以上のとき）。
     // 重なる予定が count 件以上・max_concurrent_events 件未満の時間帯を △（予約はできる）で表示。src/lib/slot-mark.ts
     few_left_mark?: { enabled: boolean; count: number; label?: string };
+    // 予約フォームで回数券を使う（未設定 = OFF。LINE フォーム × カレンダー表示モードだけ。src/lib/ticket-booking.ts）
+    ticket_booking?: { enabled: boolean };
     // 空き待ち（キャンセル待ち）。未設定 = OFF。LINE フォーム × カレンダー表示モードだけ（src/lib/waitlist.ts）
     waitlist?: {
       enabled: boolean;

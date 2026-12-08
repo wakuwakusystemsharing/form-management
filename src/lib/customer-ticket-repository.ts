@@ -78,6 +78,8 @@ function toPlan(row: any): TicketPlan {
     price: Number(row.price) || 0,
     valid_months: row.valid_months === null || row.valid_months === undefined ? null : Number(row.valid_months),
     usable_menus: String(row.usable_menus ?? ''),
+    menu_names: Array.isArray(row.menu_names) ? row.menu_names.filter((v: unknown) => typeof v === 'string') : [],
+    count_sales: row.count_sales !== false,
     active: row.active !== false,
     created_at: String(row.created_at ?? ''),
     updated_at: String(row.updated_at ?? row.created_at ?? ''),
@@ -127,8 +129,23 @@ function toLog(row: any): TicketLog {
 // 種類
 // ---------------------------------------------------------------------------
 
+/**
+ * 第 3 弾の列（menu_names / count_sales）は、既定の値（空・売上に入れる）のときは送らない
+ * = 列が未適用の環境でも、種類の作成・変更が今までどおり動く。外すものが無ければ、渡したものをそのまま返す
+ */
+function planColumns<T extends object>(row: T): T {
+  const r = row as { menu_names?: unknown; count_sales?: unknown };
+  const emptyMenus = Array.isArray(r.menu_names) && r.menu_names.length === 0;
+  const defaultSales = r.count_sales === true;
+  if (!emptyMenus && !defaultSales) return row;
+  const out = { ...row } as Record<string, unknown>;
+  if (emptyMenus) delete out.menu_names;
+  if (defaultSales) delete out.count_sales;
+  return out as T;
+}
+
 export async function listTicketPlans(storeId: string): Promise<TicketPlan[]> {
-  if (isLocal()) return readLocal().plans.filter((p) => p.store_id === storeId).sort((a, b) => a.created_at.localeCompare(b.created_at));
+  if (isLocal()) return readLocal().plans.filter((p) => p.store_id === storeId).map(toPlan).sort((a, b) => a.created_at.localeCompare(b.created_at));
   const { data, error } = await client().from(PLANS).select('*').eq('store_id', storeId).order('created_at', { ascending: true }).order('id', { ascending: true }).limit(1000);
   if (error) {
     if (isMissingTicketSchema(error)) return [];
@@ -138,7 +155,10 @@ export async function listTicketPlans(storeId: string): Promise<TicketPlan[]> {
 }
 
 export async function getTicketPlan(storeId: string, id: string): Promise<TicketPlan | null> {
-  if (isLocal()) return readLocal().plans.find((p) => p.store_id === storeId && p.id === id) ?? null;
+  if (isLocal()) {
+    const found = readLocal().plans.find((p) => p.store_id === storeId && p.id === id);
+    return found ? toPlan(found) : null;
+  }
   const { data, error } = await client().from(PLANS).select('*').eq('store_id', storeId).eq('id', id).maybeSingle();
   if (error) {
     if (isMissingTicketSchema(error) || error.code === '22P02') return null;
@@ -155,7 +175,7 @@ export async function insertTicketPlan(input: Omit<TicketPlan, 'id' | 'created_a
     writeLocal(data);
     return { plan: row };
   }
-  const { data, error } = await client().from(PLANS).insert(row).select('*').single();
+  const { data, error } = await client().from(PLANS).insert(planColumns(row)).select('*').single();
   if (error || !data) {
     if (isMissingTicketSchema(error)) return { error: TICKET_SCHEMA_MISSING_MESSAGE };
     console.error('[customer-ticket] 種類の作成エラー:', error?.message);
@@ -172,11 +192,16 @@ export async function updateTicketPlan(storeId: string, id: string, patch: Parti
     if (i < 0) return null;
     data.plans[i] = { ...data.plans[i], ...clean };
     writeLocal(data);
-    return data.plans[i];
+    return toPlan(data.plans[i]);
   }
-  const { data, error } = await client().from(PLANS).update(clean).eq('store_id', storeId).eq('id', id).select('*').maybeSingle();
+  let { data, error } = await client().from(PLANS).update(clean).eq('store_id', storeId).eq('id', id).select('*').maybeSingle();
+  // 第 3 弾の列（menu_names / count_sales）が未適用の環境: 既定の値のままなら、その列を外して保存し直す
+  if (error && isMissingTicketSchema(error) && planColumns(clean) !== clean) {
+    ({ data, error } = await client().from(PLANS).update(planColumns(clean)).eq('store_id', storeId).eq('id', id).select('*').maybeSingle());
+  }
   if (error) {
     if (error.code === '22P02') return null;
+    if (isMissingTicketSchema(error)) throw new Error(TICKET_SCHEMA_MISSING_MESSAGE);
     throw new Error(error.message);
   }
   return data ? toPlan(data) : null;
@@ -526,4 +551,107 @@ export async function getTicketStore(storeId: string): Promise<TicketStore | nul
   const { data, error } = await client().from('stores').select('id, name, line_channel_access_token').eq('id', storeId).maybeSingle();
   if (error || !data) return null;
   return { id: String(data.id), name: String(data.name ?? ''), line_channel_access_token: String(data.line_channel_access_token ?? '') };
+}
+
+// ---------------------------------------------------------------------------
+// 予約フォームで回数券を使う（第 3 弾）: 予約とのひも付け
+// ---------------------------------------------------------------------------
+
+const reservationsFile = () => path.join(DATA_DIR, 'reservations.json');
+
+function readLocalReservations(): any[] {
+  try {
+    if (!fs.existsSync(reservationsFile())) return [];
+    const rows = JSON.parse(fs.readFileSync(reservationsFile(), 'utf-8'));
+    return Array.isArray(rows) ? rows : [];
+  } catch {
+    return [];
+  }
+}
+
+const RESERVATION_TICKET_COLUMNS = 'id, store_id, form_id, status, reservation_date, reservation_time, customer_id, customer_name, line_user_id, selected_menus, customer_info, updated_at';
+
+/** 回数券の処理に使う予約の項目（その店舗の予約だけ） */
+export async function getReservationForTicket(storeId: string, reservationId: string): Promise<any | null> {
+  if (!reservationId) return null;
+  if (isLocal()) return readLocalReservations().find((r) => r && r.id === reservationId && r.store_id === storeId) ?? null;
+  const { data, error } = await client().from('reservations').select(RESERVATION_TICKET_COLUMNS).eq('store_id', storeId).eq('id', reservationId).maybeSingle();
+  if (error) return null;
+  return data ?? null;
+}
+
+export async function listReservationsForTickets(storeId: string, reservationIds: string[]): Promise<Map<string, any>> {
+  const ids = [...new Set(reservationIds.filter(Boolean))];
+  const map = new Map<string, any>();
+  if (ids.length === 0) return map;
+  if (isLocal()) {
+    for (const r of readLocalReservations()) if (r && r.store_id === storeId && ids.includes(r.id)) map.set(String(r.id), r);
+    return map;
+  }
+  const c = client();
+  for (let i = 0; i < ids.length; i += 200) {
+    const { data, error } = await c.from('reservations').select(RESERVATION_TICKET_COLUMNS).eq('store_id', storeId).in('id', ids.slice(i, i + 200));
+    if (error) throw new Error(error.message);
+    for (const row of data ?? []) map.set(String(row.id), row);
+  }
+  return map;
+}
+
+/**
+ * 予約の customer_info.ticket_use を書き換える（ほかの項目はそのまま）。
+ * 予約の updated_at が変わるので、新しい updated_at を返す（画面が持っている予約が「古い」と判定されないように、呼ぶ側が入れ直す）
+ */
+export async function saveReservationTicketUse(storeId: string, reservationId: string, ticketUse: Record<string, unknown> | null): Promise<{ customer_info: Record<string, unknown>; updated_at: string } | null> {
+  const merge = (info: unknown): Record<string, unknown> => {
+    const base: Record<string, unknown> = info && typeof info === 'object' && !Array.isArray(info) ? { ...(info as Record<string, unknown>) } : {};
+    if (ticketUse) base.ticket_use = ticketUse;
+    else delete base.ticket_use;
+    return base;
+  };
+  try {
+    if (isLocal()) {
+      const rows = readLocalReservations();
+      const i = rows.findIndex((r) => r && r.id === reservationId && r.store_id === storeId);
+      if (i < 0) return null;
+      rows[i] = { ...rows[i], customer_info: merge(rows[i].customer_info) };
+      fs.writeFileSync(reservationsFile(), JSON.stringify(rows, null, 2));
+      return { customer_info: rows[i].customer_info, updated_at: String(rows[i].updated_at ?? '') };
+    }
+    const c = client();
+    const { data: current, error: readError } = await c.from('reservations').select('customer_info').eq('store_id', storeId).eq('id', reservationId).maybeSingle();
+    if (readError || !current) return null;
+    const { data, error } = await c.from('reservations').update({ customer_info: merge(current.customer_info) }).eq('store_id', storeId).eq('id', reservationId).select('customer_info, updated_at').maybeSingle();
+    if (error || !data) return null;
+    return { customer_info: data.customer_info ?? {}, updated_at: String(data.updated_at ?? '') };
+  } catch (e) {
+    console.error('[customer-ticket] 予約への記録エラー:', e);
+    return null;
+  }
+}
+
+/** 予約とひも付いた「使った」の記録のうち、取り消していないもの（食い違いの確認用） */
+export async function listActiveReservationUseLogs(storeId: string): Promise<TicketLog[]> {
+  if (isLocal()) return readLocal().logs.filter((l) => l.store_id === storeId && l.action === 'use' && !l.undone_at && !!l.reservation_id);
+  try {
+    const rows = await fetchAllRows<any>((from, to) =>
+      client().from(LOGS).select('*').eq('store_id', storeId).eq('action', 'use').is('undone_at', null).not('reservation_id', 'is', null).order('created_at', { ascending: false }).order('id', { ascending: true }).range(from, to)
+    );
+    return rows.map(toLog);
+  } catch {
+    return [];
+  }
+}
+
+/** 今日から先の予約のうち、回数券を使う予約（customer_info.ticket_use がある）。食い違いの確認用 */
+export async function listUpcomingTicketReservations(storeId: string, today: string): Promise<any[]> {
+  if (isLocal()) {
+    return readLocalReservations().filter((r) => r && r.store_id === storeId && String(r.reservation_date ?? '') >= today && r.customer_info && typeof r.customer_info === 'object' && r.customer_info.ticket_use);
+  }
+  try {
+    return await fetchAllRows<any>((from, to) =>
+      client().from('reservations').select(RESERVATION_TICKET_COLUMNS).eq('store_id', storeId).gte('reservation_date', today).not('customer_info->ticket_use', 'is', null).order('reservation_date', { ascending: true }).order('id', { ascending: true }).range(from, to)
+    );
+  } catch {
+    return [];
+  }
 }
