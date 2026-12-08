@@ -134,6 +134,35 @@ export function reservationTicketSalesExclude(reservation: { customer_info?: unk
   return use && use.status === 'used' ? use.sales_exclude : 0;
 }
 
+/** 回数券を使っている予約か（回数を減らした予約だけ。カレンダーの帯・朝のまとめの印に使う） */
+export function isTicketReservation(reservation: { customer_info?: unknown } | null | undefined): boolean {
+  return readReservationTicketUse(reservation?.customer_info)?.status === 'used';
+}
+
+/** 予約フォームに出す「回数券でまかなうメニュー」（フォームの tbCover と同じ規則。直すときは両方） */
+export interface TicketCover {
+  /** 「カット」「カット > ロング」 */
+  menu: string;
+  price: number;
+  /** 幅のある料金の上限（幅が無ければ price と同じ） */
+  price_max: number;
+}
+
+export function ticketCover(menuNames: string[], selectedMenus: unknown): TicketCover | null {
+  const m = findTicketMenu(menuNames, selectedMenus);
+  if (!m) return null;
+  const labels = selectedMenuLabels(m);
+  if (labels.length === 0) return null;
+  const n = (v: unknown) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Math.floor(Number(v)) : 0);
+  const price = n(m.price);
+  return { menu: labels[labels.length - 1], price, price_max: Math.max(price, n(m.price_max)) };
+}
+
+/** LINE メッセージの《回数券》と、ご予約内容に出す文 */
+export function ticketUseCustomerText(ticketName: string): string {
+  return `${ticketName || '回数券'}を 1 回使用`;
+}
+
 /** フォームから届いた ticket_use は捨てる（サーバーだけが書く） */
 export function stripTicketUse<T>(info: T): T {
   if (info && typeof info === 'object' && !Array.isArray(info) && 'ticket_use' in (info as Record<string, unknown>)) {

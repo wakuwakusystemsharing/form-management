@@ -30,8 +30,8 @@ export interface CalendarPrintDay {
 
 function reservationNote(ev: CalendarEvent): string {
   if (ev.cancelled) return 'キャンセル';
-  if (ev.status === 'pending') return '保留中';
-  return '';
+  if (ev.status === 'pending') return ev.ticket ? '保留中・回数券' : '保留中';
+  return ev.ticket ? '回数券' : '';
 }
 
 /**

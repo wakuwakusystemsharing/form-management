@@ -15,6 +15,7 @@ export const TICKET_BOOKING_CSS = `
         .ticket-booking-name { font-size: 15px; font-weight: 700; color: #111827; line-height: 1.4; }
         .ticket-booking-meta { font-size: 13px; color: #4b5563; line-height: 1.5; }
         .ticket-booking-reason { font-size: 12px; color: #b45309; line-height: 1.5; }
+        .ticket-booking-summary-note { margin-top: 2px; font-size: 12px; color: #4b5563; line-height: 1.5; }
         .ticket-booking-note { margin-top: 6px; font-size: 12px; color: #4b5563; line-height: 1.6; }
         body.menu-change-mode #ticket-booking-field { display: none !important; }
 `;
@@ -118,19 +119,74 @@ function tbRender(form) {
     for (var j = 0; j < inputs.length; j++) {
         inputs[j].addEventListener('change', function (ev) {
             tbState.selected = ev.target.value || '';
-            tbRender(form);
+            // ご予約内容（回数券の行・回数券ぶんを除く金額）も描き直す。updateSummary が tbRender を呼ぶ
+            if (form && typeof form.updateSummary === 'function') form.updateSummary();
+            else tbRender(form);
         });
     }
 }
 
-// 送信するときの、使う券の ID（選んでいない・使えないときは null）
-function tbSelectedId(form) {
+// いま選んでいて、使える券（選んでいない・使えないときは null）
+function tbSelectedTicket(form) {
     if (!tbActive(form) || !tbState.selected) return null;
     var labels = tbMenuLabels(form);
     for (var i = 0; i < tbState.tickets.length; i++) {
-        if (tbState.tickets[i].id === tbState.selected) return tbBlocker(form, tbState.tickets[i], labels) ? null : tbState.selected;
+        if (tbState.tickets[i].id === tbState.selected) return tbBlocker(form, tbState.tickets[i], labels) ? null : tbState.tickets[i];
     }
     return null;
+}
+
+// 送信するときの、使う券の ID（選んでいない・使えないときは null）
+function tbSelectedId(form) {
+    var t = tbSelectedTicket(form);
+    return t ? t.id : null;
+}
+
+// 回数券でまかなうメニュー（使えるメニューに合う最初のメニュー。未設定なら最初のメニュー。ticket-booking.ts の ticketCover と同じ規則）
+function tbCover(ticket, selectedMenus) {
+    var names = ticket && Array.isArray(ticket.menu_names) ? ticket.menu_names : [];
+    var menus = Array.isArray(selectedMenus) ? selectedMenus : [];
+    for (var i = 0; i < menus.length; i++) {
+        var name = String(menus[i].menu_name || menus[i].name || '').trim();
+        if (!name) continue;
+        var sub = String(menus[i].submenu_name || '').trim();
+        var full = sub ? name + ' > ' + sub : name;
+        if (names.length > 0 && names.indexOf(name) === -1 && names.indexOf(full) === -1) continue;
+        var price = Math.max(0, Math.floor(Number(menus[i].price) || 0));
+        var priceMax = Math.max(price, Math.floor(Number(menus[i].price_max) || 0));
+        return { menu: full, price: price, price_max: priceMax };
+    }
+    return null;
+}
+
+// ご予約内容・LINE メッセージに出す内容（券を選んでいなければ null）
+// showPrice = 合計金額を出すフォームのときだけ、金額（回数券ぶん・回数券ぶんを除く金額）も出す
+function tbUseInfo(form, payload, showPrice) {
+    var t = tbSelectedTicket(form);
+    if (!t) return null;
+    var info = { name: String(t.name || '回数券'), text: String(t.name || '回数券') + 'を 1 回使用', cover: '', rest: '' };
+    var c = tbCover(t, payload && payload.selectedMenus);
+    if (showPrice && c && c.price > 0 && payload && payload.totalPrice > 0) {
+        info.cover = '「' + c.menu + '」の料金（' + prRange(c.price, c.price_max) + '）は回数券ぶんです';
+        info.rest = prRange(Math.max(0, payload.totalPrice - c.price), Math.max(0, (payload.totalPriceMax || payload.totalPrice) - c.price_max));
+    }
+    return info;
+}
+
+// ご予約内容の「回数券」の行
+function tbSummaryHtml(form, payload, showPrice) {
+    var info = tbUseInfo(form, payload, showPrice);
+    if (!info) return '';
+    var html = '<div class="summary-item ticket-booking-summary" style="align-items:flex-start;"><div><strong>回数券:</strong> ' + tbEsc(info.text);
+    if (info.cover) html += '<div class="ticket-booking-summary-note">' + tbEsc(info.cover) + '</div>';
+    if (info.rest) html += '<div style="margin-top:0.25rem;"><strong style="font-size:1rem;">回数券ぶんを除く金額: ' + tbEsc(info.rest) + '</strong></div>';
+    return html + '</div><button class="summary-edit-button" data-field="ticket-booking-field">修正</button></div>';
+}
+
+// LINE メッセージの《回数券》の中身
+function tbMessageText(info) {
+    if (!info) return '';
+    return info.text + (info.rest ? String.fromCharCode(10) + '回数券ぶんを除く金額: ' + info.rest : '');
 }
 
 `;

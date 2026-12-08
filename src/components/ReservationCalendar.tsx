@@ -176,8 +176,17 @@ function eventTimeLabel(ev: CalendarEvent): string {
   return minutesToTime(ev.startMin);
 }
 
+/** 予約フォームで回数券を使った予約の印 */
+function TicketMark() {
+  return (
+    <span data-slot="reservation-calendar-ticket-mark" title="回数券を使う予約" className="ml-1 inline-block rounded-sm border border-current px-0.5 text-[10px] font-semibold leading-3 opacity-80">
+      券
+    </span>
+  );
+}
+
 function eventAriaLabel(ev: CalendarEvent): string {
-  return [eventTimeLabel(ev), ev.title, ev.subtitle, ev.staffName ? `担当 ${ev.staffName}` : '', ev.cancelled ? 'キャンセル済み' : ''].filter(Boolean).join(' ');
+  return [eventTimeLabel(ev), ev.title, ev.subtitle, ev.staffName ? `担当 ${ev.staffName}` : '', ev.ticket ? '回数券を使う予約' : '', ev.cancelled ? 'キャンセル済み' : ''].filter(Boolean).join(' ');
 }
 
 /** 予定（予約以外の予定）の色。外部の予約サイトから入った予約は紫 */
@@ -1219,6 +1228,7 @@ function MonthView({ anchor, today, events, busy, onOpenEvent, onOpenDay, onEven
                       )}
                     >
                       <span className="font-medium tabular-nums">{eventTimeLabel(ev)}</span> {ev.title}
+                      {ev.ticket && <TicketMark />}
                     </button>
                   ))}
                   {more > 0 && (
@@ -1376,6 +1386,7 @@ function TimeGridView({
                     className={cn('block w-full truncate rounded border px-1 py-0.5 text-left text-[11px] leading-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring', eventColor(ev))}
                   >
                     <span className="font-medium">{eventTimeLabel(ev)}</span> {ev.title}
+                    {ev.ticket && <TicketMark />}
                   </button>
                 ))}
               </div>
@@ -1467,6 +1478,7 @@ function TimeGridView({
                   >
                     <span className="block truncate font-medium">
                       <span className="tabular-nums">{eventTimeLabel(ev)}</span> {ev.title}
+                      {ev.ticket && <TicketMark />}
                     </span>
                     {height >= 34 && ev.subtitle && <span className="block truncate opacity-80">{ev.subtitle}</span>}
                     {!staff && height >= 50 && ev.staffName && <span className="block truncate opacity-80">担当: {ev.staffName}</span>}
