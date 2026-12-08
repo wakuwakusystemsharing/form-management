@@ -467,8 +467,8 @@ EMAIL_FROM_ADDRESS=                     # 例: 予約通知 <noreply@send.your-d
 - `?tab=customers&customerId=...` で顧客詳細を直接開ける
 - **この節の「PC は Card・テーブル」「スマホだけチップ」は、下の「店舗管理者ページの『顧客管理』タブ」で置き換えた**（一覧はスマホ・パソコンとも同じ 1 人 1 行。`MobileSheet`・固定の「追加」ボタン・`?customerId=` はそのまま）
 
-**回数券（第 1 弾 = 店舗側の台帳（種類・渡す・使う・履歴・残りの表示）、第 2 弾 = LINE での残り確認・使ったあと / 期限前のお知らせ。予約フォームで使う・オンライン購入・分析・配信の条件 は未実装）:**
-- 店頭で売った回数券を、お客様ごとに記録して残りと期限を管理する。**支払いは扱わない**（金額は記録だけ。売上・分析には入れない）。**回数は店舗が手で減らす**（予約のキャンセルでも自動では戻さない。戻すときは履歴の「取り消す」）
+**回数券（第 1 弾 = 店舗側の台帳（種類・渡す・使う・履歴・残りの表示）、第 2 弾 = LINE での残り確認・使ったあと / 期限前のお知らせ、第 3 弾 = 予約フォームで回数券を使う（予約した時点で減らす・キャンセルで戻す）。オンライン購入・分析・配信の条件 は未実装）:**
+- 店頭で売った回数券を、お客様ごとに記録して残りと期限を管理する。**支払いは扱わない**（金額は記録だけ。売上・分析には入れない）。**店舗が手で減らした回数**は、予約のキャンセルでも自動では戻さない（戻すときは履歴の「取り消す」。予約フォームでお客様が使った回数は自動で戻る = 下の「第 3 弾」）
 - 券の形は 2 つ（`TicketKind`）: `count` = 回数型（使うたびに 1 回減る。残り = `total_count − used_count`）/ `period` = 期間型（通い放題。期限まで何回でも。`used_count` は使った回数の記録で、止めない）。**券は渡した時点の名前・回数・金額を持つ**（あとで種類を変えても、渡し済みの券は変わらない）
 - 状態は保存せずに毎回出す（`ticketState(ticket, today)` → `active` / `used_up` / `expired` = 期限の日を過ぎた（期限の日はまだ使える）/ `closed` = 終了（途中解約など。`status` 列はこれだけを持つ））。使える券だけ「回数券を使う」を押せる（`ticketUseBlocker`）
 - 純粋ロジック `src/lib/customer-tickets.ts`（**日付は文字列のまま**。`addMonthsYmd` / `defaultTicketExpiry` = 買ってから n か月 = n か月後の前の日 / `validateTicketPlanInput` / `validateTicketIssueInput` / `validateTicketAdjustInput` = 手直しは「残り」を受け取り、全部の回数を「使った回数 + 残り」に直す（使った回数は変えない = 履歴と食い違わせない）/ `ticketStatusText` = 「残り 2 回 / 期限 3/31」/ `ticketBadgeText` = 顧客一覧の印 / `isTicketExpiringSoon` = 30 日以内 / `sortTickets` / `findReservationUse`）、保存 `src/lib/customer-ticket-repository.ts`（local は `data/customer_tickets.json` = `{ plans, tickets, logs }`）、業務ロジック `src/lib/customer-ticket-service.ts`（`createTicketPlan` / `editTicketPlan` = 形は変えられない・削除は無く「停止」/ `issueTicket` / `consumeTicket` = 1 回使う / `undoTicketUse` / `adjustTicket` / `closeTicket` = 理由が必須 / `reopenTicket` / `applyTicketAction`）
@@ -486,6 +486,20 @@ EMAIL_FROM_ADDRESS=                     # 例: 予約通知 <noreply@send.your-d
   - 設定の画面は `TicketNotifySettingsCard.tsx`（「回数券」の画面の下。`GET/PUT /api/stores/{storeId}/ticket-settings`。店舗管理者も変えられる）。サーバーが送るたびに設定を読むので、保存するだけで効く
   - マイグレーション `20261208000000_add_customer_ticket_line.sql`（`ticket_settings` と `customer_tickets.expiry_notified_for`。**staging / production へは Dashboard の SQL Editor で手動適用**。未適用でも台帳と「回数券確認」は動き、お知らせは OFF のまま・設定を保存しようとすると理由が出る）。**券を新しく作るときの INSERT に `expiry_notified_for` を入れない**（列が未適用の環境で渡せなくなるため）
   - Vitest: `customer-ticket-line.test.ts` / `customer-ticket-line.local.test.ts`
+- **予約フォームで回数券を使う（第 3 弾）**: 純粋ロジック `src/lib/ticket-booking.ts`、サーバー `src/lib/ticket-booking-service.ts`、フォームの部品 `src/lib/ticket-booking-runtime-js.ts`
+  - **ON / OFF はフォームごと**: `calendar_settings.ticket_booking = { enabled }`（営業時間・ルール → 「回数券で予約（予約フォームで回数券を使う）」= `TicketBookingSettingsEditor.tsx`。未設定 = OFF = キーを持たない）。使えるのは **LINE フォーム × カレンダー表示モード**だけ（`isTicketBookingActive(config)`。Web・第三希望日時・宿泊・店舗側手動予約フォーム・プレビューでは動かない）。**変更したら保存＆デプロイが必要**
+  - **回数券の種類に 2 つの項目**（`ticket_plans.menu_names` = 予約フォームで使えるメニューの名前（「メニュー」か「メニュー > サブメニュー」。空 = どのメニューにも使える）/ `count_sales` = 回数券で予約したメニューの料金を売上に入れるか（既定 true））。**この 2 つは券に写さず、使うたびに種類から読む** = 渡し済みの券にもすぐ効く（名前・回数・期限は今までどおり、渡した時点のもの）。前からある `usable_menus` はメモのまま（判定に使わない）。編集は `TicketsPanel` の種類の入力欄の「予約フォームで使うとき」（メニューの選択肢は `menuNamesFromForms`）
+  - **フォーム**: `tbInit` が公開 API `GET /api/tickets/available?store_id&form_id&line_user_id`（本人確認 = LINE ユーザー ID。そのフォームが ON のときだけ返す。返すのは 名前・残り・期限・使えるメニュー だけ）から使える券を取り、あれば「ご予約内容」の下に「回数券」の欄（`#ticket-booking-field`。「回数券を使わない」+ 券ごとのラジオ）を出す。**券を持っていないお客様には何も出ない**。選んでいるメニュー・日付で使えない券は押せなくして理由を出す（`tbBlocker`。`ticketBookingBlocker` と同じ規則。**直すときは両方**）。送信に `use_ticket_id` を付ける。メニュー変更フォーム（`?change=`）では出さない。**欄は「ご予約内容」より後ろに置く**（アプリ風ステップ式のデザインで、確認のステップに入るように）。**合計金額の表示・LINE メッセージ・【ご予約確認】の返信は変えていない**
+  - **予約の受付**（`POST /api/reservations`）: 保存の前に `prepareTicketForBooking`（フォームが ON・その LINE ユーザーの顧客の券・使える状態・予約の日が期限内・使えるメニュー）→ だめなら予約を作らず `409 { code: 'ticket_unavailable' }`（フォームは理由を出して、券を取り直す）→ `customer_info.ticket_use = { ticket_id, name, status: 'used', sales_exclude }` を入れて保存 → 保存のあと `consumeTicketForReservation`（`consumeTicket` に予約の ID と予約の日。履歴の「操作した人」は `TICKET_BOOKING_BY_NAME` = 「予約フォーム（自動）」。第 2 弾の「使ったあとに知らせる」も送る）。**減らせなかったときは、予約は成功のまま `status: 'failed'` にする**。**`ticket_use` はサーバーだけが書く**（フォームから届いた値は `stripTicketUse` で捨てる）。手動予約（`manual_entry`）では `use_ticket_id` を見ない
+  - **キャンセル・復元・メニューの変更** = `syncReservationTicket(reservation, { previousStatus, menusChanged })`（例外を投げない。予約の `customer_info` / `updated_at` を入れ直す = **来店履歴の金額より先に呼ぶ**）: キャンセル → 予約の ID で「使った」の記録を探して `undoTicketUse`、`status: 'returned'` / キャンセルの取り消し → もう一度使えるかを確かめて減らす（使えなければ `failed`）/ メニューの変更 → 使えるメニューでなくなったら回数を戻す、使えるままなら `sales_exclude` を計算し直す。呼ぶ場所: `PATCH /api/reservations/{id}`（local / Supabase）・LINE Webhook のキャンセル。LINE のメニュー変更（`changeReservationMenu`）は `ticketUseAfterMenuChange` → 保存 → `returnTicketForReservation`
+  - **お客様の日付の変更**（LINE の「予約を変更」・メニュー変更フォームの日時の選び直し）: 回数券の期限より後の日には変えられない（`ticketDateChangeBlocker`）。**店舗が管理画面・カレンダーで動かすのは止めない**（食い違いの確認に出る）
+  - **売上**: `sales_exclude` = 「売上に入れない」種類のとき、券を当てたメニュー 1 つ（使えるメニューに合う最初のメニュー。未設定なら最初のメニュー）の料金。`reservationAmount`（分析・月次レポート・ランキング・流入経路・配信の成果）と `calculateTotalAmount`（来店履歴の金額 → 顧客の利用金額・VIP の判定）が、`status: 'used'` の予約からこの額を引く（`reservationTicketSalesExclude`。オプション・指名料は引かない）。**予約の `total_price` は変えない**
+  - **予約の `updated_at`**: 予約の行には `updated_at` を書き換えるトリガーがあるので、`ticket_use` を書いたあとは新しい `updated_at` を予約に入れ直す（`saveReservationTicketUse` の戻り値。入れ直さないと、次のドラッグ・編集が「ほかの人が変更しました」になる）
+  - **食い違いの確認** `findTicketMismatches`（`GET /api/stores/{storeId}/tickets/check`。画面は `TicketMismatchCard.tsx` = 「回数券」の画面を開いたときに確かめ、あれば黄色で出す）: 回数を使ったままのキャンセル（`cancelled`）/ 見つからない予約（`missing`）/ 回数券を外したのに戻っていない（`not_returned`）/ 減っていない（`not_used`）/ 期限より後の日の予約（`after_expiry`）。**直すのは店舗**（お客様を押して、回数券の欄の「回数券を使う」「取り消す」）
+  - 予約詳細の基本情報に「回数券」の行（`ticketUseRowText`）。回数券の欄には、今までどおり「この予約で使用済み」と出る（履歴に予約の ID があるため）
+  - マイグレーション `20261209000000_add_ticket_booking.sql`（`ticket_plans.menu_names` / `count_sales`。**staging / production へは Dashboard の SQL Editor で手動適用**。未適用でも、既定の値（どのメニューにも使える・売上に入れる）のままなら種類の作成・変更も予約フォームでの利用も動く = `planColumns` が既定の値の列を送らない。使えるメニューを選ぶ・売上に入れない を保存しようとすると理由が出る）。**予約側は DB の変更なし**（`customer_info` の JSONB）
+  - **まだ無いもの**: カレンダーの帯・朝の「今日の予約まとめ」に「回数券を使う予約」の印、【ご予約確認】の返信への表示
+  - Vitest: `ticket-booking.test.ts` / `ticket-booking.local.test.ts` / `ticket-booking-static-form.test.ts`
 - **注意（機能ガイドの「つまずきやすい所」にも書いた）**: 有効期限が 6 か月を超える回数券は届出が必要になることがあり、長期・高額のコースにはクーリングオフ・途中解約の決まりがある。システムは記録までで、売り方の判断は店舗に確認してもらう
 - Vitest: `customer-tickets.test.ts` / `customer-tickets.local.test.ts` / `customer-tickets-view.test.ts`（jsdom）/ `admin-api-auth.test.ts`
 
@@ -922,6 +936,9 @@ export async function GET(req, { params }) {
 - `GET/PUT /api/stores/{storeId}/ticket-settings` - お客様へのお知らせ（LINE）の設定（`{ notify_use, notify_expiry, expiry_days }`）
 - `POST /api/stores/{storeId}/ticket-settings/run` - その店舗の期限前のお知らせを、いま見回る
 - `POST /api/cron/ticket-notices` - 期限前のお知らせの見回り（pg_cron から。Service Role Key の Bearer）
+- `GET /api/tickets/available?store_id&form_id&line_user_id` - 予約フォームの「回数券を使う」欄に出す、お客様の使える回数券（公開。フォームが ON のときだけ）
+- `GET /api/stores/{storeId}/tickets/check` - 食い違いの確認（回数券の記録と予約が合っていないもの）
+- `POST /api/reservations` に `use_ticket_id`（予約フォームで回数券を選んだとき。使えなければ `409 ticket_unavailable`）
 
 ### 機能ガイド API:
 - `GET /api/stores/{storeId}/feature-guide` - 店舗管理者向けの機能ガイドの内容（店舗管理者に見せる欄だけ。店舗ごとの絞り込みは画面側）
@@ -1116,6 +1133,7 @@ export async function GET(req, { params }) {
 - `20261204000000_add_hearing_sheets.sql` - ヒアリングシート: hearing_sheets
 - `20261207000000_add_customer_tickets.sql` - 回数券: ticket_plans / customer_tickets / customer_ticket_logs
 - `20261208000000_add_customer_ticket_line.sql` - 回数券の LINE 連携: ticket_settings、customer_tickets.expiry_notified_for
+- `20261209000000_add_ticket_booking.sql` - 予約フォームで回数券を使う: ticket_plans.menu_names / count_sales
 - `20261201000000_add_customer_address.sql` - customers.address（顧客の住所。アンケートの回答を顧客情報に入れる機能で使う）
 - `20261130000000_add_chat_events_usage.sql` - 1 対 1 トークの自動の記録と利用量: chat_usage_monthly、DB 関数 `chat_add_usage` / `chat_record_system_events`、`chat_record_inbound` の差し替え
 - `20261009000000_add_wall.sql` - 寄せ書きウォールの 5 テーブル・RLS・DB 関数 `wall_insert_post_checked` / `wall_add_report`

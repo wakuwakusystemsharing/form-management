@@ -420,6 +420,12 @@ export async function handleChangePostback(adminClient: any, store: ChangeStore,
       buildChangeTimesMessage({ storeName: store.name, reservation, date: action.date, slots }),
     ];
   }
+  // 回数券を使っている予約: 回数券の期限より後の日には変えられない
+  {
+    const { ticketDateChangeBlocker } = await import('@/lib/ticket-booking-service');
+    const ticketBlocker = await ticketDateChangeBlocker(store.id, reservation, action.date);
+    if (ticketBlocker) return simple('予約の変更', ticketBlocker);
+  }
   if (action.kind === 'confirm') {
     return [buildChangeConfirmMessage(store.name, reservation, action.date, action.time)];
   }
@@ -697,11 +703,23 @@ export async function changeReservationMenu(input: MenuChangeInput): Promise<Men
     };
   }
 
+  // 回数券を使っている予約: 期限より後の日には変えられない。メニューを変えて使えるメニューでなくなったら、回数を戻して回数券なしの予約にする
+  const ticketService = await import('@/lib/ticket-booking-service');
+  if (slotChanged) {
+    const ticketBlocker = await ticketService.ticketDateChangeBlocker(input.storeId, reservation, date);
+    if (ticketBlocker) return { ok: false, status: 409, error: ticketBlocker, code: 'change_not_allowed' };
+  }
+  const nextTicketUse = await ticketService.ticketUseAfterMenuChange(input.storeId, reservation, menus).catch(() => null);
+  const returnTicket = async () => {
+    if (nextTicketUse?.status === 'returned') await ticketService.returnTicketForReservation(input.storeId, reservation.id, nextTicketUse.ticket_id, 'メニューの変更で戻しました');
+  };
+
   const first = menus[0] || {};
   const oldInfo = asRecord(reservation.customer_info);
   const keptNominationFee = reservationNominationFee(reservation);
   const customerInfo = {
     ...oldInfo,
+    ...(nextTicketUse ? { ticket_use: nextTicketUse } : {}),
     total_duration: duration,
     // 指名料のある予約は、指名料（予約時のまま）を必ず含めた金額にする（古い HTML のフォームは指名料を知らないため）
     total_price: keptNominationFee > 0
@@ -727,6 +745,7 @@ export async function changeReservationMenu(input: MenuChangeInput): Promise<Men
     if (i < 0) return { ok: false, status: 404, error: '予約が見つかりません' };
     all[i] = { ...all[i], ...patch, updated_at: new Date().toISOString() };
     fs.writeFileSync(RESERVATIONS_FILE, JSON.stringify(all, null, 2));
+    await returnTicket();
     return { ok: true, fits: true, reservation: all[i] };
   }
 
@@ -734,6 +753,7 @@ export async function changeReservationMenu(input: MenuChangeInput): Promise<Men
   if (!adminClient || !store || !config) return { ok: false, status: 500, error: 'メニューを変更できませんでした。時間をおいてもう一度お試しください。' };
   const updated = await applyReservationChange(adminClient, store, reservation, config, patch);
   if (!updated) return { ok: false, status: 500, error: 'メニューを変更できませんでした。時間をおいてもう一度お試しください。' };
+  await returnTicket();
   return { ok: true, fits: true, reservation: updated };
 }
 

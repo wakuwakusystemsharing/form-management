@@ -9,6 +9,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pencil, Plus } from 'lucide-react';
 import { fetchWithAuth } from '@/lib/client-auth';
 import TicketNotifySettingsCard from '@/components/tickets/TicketNotifySettingsCard';
+import TicketMismatchCard from '@/components/tickets/TicketMismatchCard';
+import { menuNamesFromForms } from '@/lib/broadcast-options';
 import {
   TICKET_KINDS,
   TICKET_NAME_MAX,
@@ -36,9 +38,13 @@ interface PlanForm {
   price: string;
   valid_months: string;
   usable_menus: string;
+  /** 予約フォームで使えるメニュー（空 = どのメニューにも使える） */
+  menu_names: string[];
+  limit_menus: boolean;
+  count_sales: boolean;
 }
 
-const EMPTY_FORM: PlanForm = { id: null, name: '', kind: 'count', count: '5', price: '', valid_months: '6', usable_menus: '' };
+const EMPTY_FORM: PlanForm = { id: null, name: '', kind: 'count', count: '5', price: '', valid_months: '6', usable_menus: '', menu_names: [], limit_menus: false, count_sales: true };
 
 const pill = 'dash-press inline-flex min-h-9 items-center gap-1 rounded-full px-3.5 text-[13px] font-semibold disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
 const pillDark = `${pill} bg-foreground text-background`;
@@ -61,6 +67,25 @@ export default function TicketsPanel({ storeId, onOpenCustomer }: { storeId: str
   const lock = useRef(false);
   const [form, setForm] = useState<PlanForm | null>(null);
   const [filter, setFilter] = useState<HolderFilter>('all');
+  // 予約フォームのメニューの名前（「使えるメニュー」の選択肢。読めなかったときは空）
+  const [menuOptions, setMenuOptions] = useState<string[]>([]);
+
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      try {
+        const res = await fetchWithAuth(`/api/stores/${storeId}/forms`, { credentials: 'include' });
+        const json = await res.json().catch(() => null);
+        const forms = Array.isArray(json) ? json : Array.isArray(json?.forms) ? json.forms : [];
+        if (alive) setMenuOptions(menuNamesFromForms(forms));
+      } catch {
+        /* 選択肢が出ないだけ */
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [storeId]);
 
   const load = useCallback(async () => {
     try {
@@ -124,7 +149,7 @@ export default function TicketsPanel({ storeId, onOpenCustomer }: { storeId: str
 
   const savePlan = async () => {
     if (!form) return;
-    const body = { name: form.name, kind: form.kind, count: form.kind === 'count' ? form.count : null, price: form.price, valid_months: form.valid_months, usable_menus: form.usable_menus };
+    const body = { name: form.name, kind: form.kind, count: form.kind === 'count' ? form.count : null, price: form.price, valid_months: form.valid_months, usable_menus: form.usable_menus, menu_names: form.limit_menus ? form.menu_names : [], count_sales: form.count_sales };
     const ok = form.id ? await send(`/api/stores/${storeId}/ticket-plans/${form.id}`, 'PUT', body) : await send(`/api/stores/${storeId}/ticket-plans`, 'POST', body);
     if (ok) setForm(null);
   };
@@ -196,7 +221,51 @@ export default function TicketsPanel({ storeId, onOpenCustomer }: { storeId: str
               使えるメニュー（任意・メモ）
               <input type="text" className={`${field} mt-1`} value={form.usable_menus} maxLength={TICKET_NOTE_MAX} placeholder="例: カット・カラー" onChange={(e) => setForm({ ...form, usable_menus: e.target.value })} />
             </label>
-            {form.id && <p className="text-xs text-muted-foreground">変更は、これから渡す回数券に使われます。すでに渡した回数券は変わりません。</p>}
+            <fieldset className="rounded-lg border px-3 py-2.5" data-slot="ticket-plan-booking">
+              <legend className="px-1 text-xs font-semibold">予約フォームで使うとき</legend>
+              <p className="text-xs text-muted-foreground">予約フォームの「回数券で予約」を ON にしているフォームで使われます。</p>
+              <div className="mt-2 grid gap-1.5 text-sm">
+                <label className="flex cursor-pointer items-center gap-2">
+                  <input type="radio" name="ticket-menu-limit" checked={!form.limit_menus} onChange={() => setForm({ ...form, limit_menus: false })} />
+                  どのメニューにも使える
+                </label>
+                <label className="flex cursor-pointer items-center gap-2">
+                  <input type="radio" name="ticket-menu-limit" checked={form.limit_menus} onChange={() => setForm({ ...form, limit_menus: true })} data-slot="ticket-plan-limit-menus" />
+                  使えるメニューを選ぶ
+                </label>
+              </div>
+              {form.limit_menus && (
+                <div className="mt-2 max-h-48 space-y-1 overflow-y-auto rounded-lg border p-2" data-slot="ticket-plan-menus">
+                  {[...menuOptions, ...form.menu_names.filter((n) => !menuOptions.includes(n))].length === 0 ? (
+                    <p className="text-xs text-muted-foreground">予約フォームにメニューがありません。</p>
+                  ) : (
+                    [...menuOptions, ...form.menu_names.filter((n) => !menuOptions.includes(n))].map((name) => (
+                      <label key={name} className="flex cursor-pointer items-start gap-2 text-sm">
+                        <input
+                          type="checkbox"
+                          className="mt-1"
+                          checked={form.menu_names.includes(name)}
+                          onChange={(e) => setForm({ ...form, menu_names: e.target.checked ? [...form.menu_names, name] : form.menu_names.filter((n) => n !== name) })}
+                        />
+                        <span className="break-words">
+                          {name}
+                          {!menuOptions.includes(name) && <span className="ml-1 text-xs text-muted-foreground">（いまのフォームに無いメニュー）</span>}
+                        </span>
+                      </label>
+                    ))
+                  )}
+                </div>
+              )}
+              {form.limit_menus && form.menu_names.length === 0 && <p className="mt-1 text-xs text-amber-800">メニューを 1 つも選ばないと、どのメニューにも使える回数券になります。</p>}
+              <label className="mt-3 flex cursor-pointer items-start gap-2 text-sm">
+                <input type="checkbox" className="mt-1" checked={form.count_sales} onChange={(e) => setForm({ ...form, count_sales: e.target.checked })} data-slot="ticket-plan-count-sales" />
+                <span>
+                  回数券で予約したメニューの料金を、売上に入れる
+                  <span className="block text-xs text-muted-foreground">外すと、回数券を使った予約では、メニュー 1 つぶんの料金を売上・利用金額に数えません（オプション・指名料は数えます）。</span>
+                </span>
+              </label>
+            </fieldset>
+            {form.id && <p className="text-xs text-muted-foreground">名前・回数・期限・金額の変更は、これから渡す回数券に使われます（すでに渡した回数券は変わりません）。「予約フォームで使うとき」の設定は、渡し済みの回数券にもすぐ効きます。</p>}
             <div className="flex justify-end gap-2">
               <button type="button" className={pillLight} disabled={busy} onClick={() => setForm(null)}>
                 やめる
@@ -222,6 +291,8 @@ export default function TicketsPanel({ storeId, onOpenCustomer }: { storeId: str
                     </p>
                     <p className="text-xs text-muted-foreground tabular-nums">{planSummary(plan)}</p>
                     {plan.usable_menus && <p className="text-xs text-muted-foreground">使えるメニュー: {plan.usable_menus}</p>}
+                    {(plan.menu_names ?? []).length > 0 && <p className="text-xs text-muted-foreground break-words">予約フォームで使えるメニュー: {plan.menu_names.join('、')}</p>}
+                    {plan.count_sales === false && <p className="text-xs text-muted-foreground">回数券で予約したメニューの料金は、売上に入れない</p>}
                   </div>
                   <div className="flex shrink-0 gap-1.5">
                     <button
@@ -229,7 +300,7 @@ export default function TicketsPanel({ storeId, onOpenCustomer }: { storeId: str
                       className={pillLight}
                       disabled={busy}
                       onClick={() => {
-                        setForm({ id: plan.id, name: plan.name, kind: plan.kind, count: plan.count ? String(plan.count) : '', price: plan.price ? String(plan.price) : '', valid_months: plan.valid_months ? String(plan.valid_months) : '', usable_menus: plan.usable_menus });
+                        setForm({ id: plan.id, name: plan.name, kind: plan.kind, count: plan.count ? String(plan.count) : '', price: plan.price ? String(plan.price) : '', valid_months: plan.valid_months ? String(plan.valid_months) : '', usable_menus: plan.usable_menus, menu_names: plan.menu_names ?? [], limit_menus: (plan.menu_names ?? []).length > 0, count_sales: plan.count_sales !== false });
                         setError('');
                       }}
                     >
@@ -289,6 +360,7 @@ export default function TicketsPanel({ storeId, onOpenCustomer }: { storeId: str
           </ul>
         )}
       </section>
+      <TicketMismatchCard storeId={storeId} onOpenCustomer={onOpenCustomer} />
       <TicketNotifySettingsCard storeId={storeId} />
     </div>
   );

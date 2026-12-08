@@ -11,6 +11,7 @@
  */
 
 import { reservationNominationFee } from './nomination-fee';
+import { reservationTicketSalesExclude } from './ticket-booking';
 
 export interface AnalyticsReservation {
   id?: string;
@@ -116,6 +117,8 @@ export function reservationAmount(r: AnalyticsReservation): number {
   if (typeof r.stay_price_total === 'number' && Number.isFinite(r.stay_price_total)) total += r.stay_price_total;
   // スタッフの指名料（指名した予約だけ customer_info.nomination_fee に入っている）
   total += reservationNominationFee(r);
+  // 回数券で予約したメニュー（「売上に入れない」種類の回数券のときだけ。src/lib/ticket-booking.ts）
+  total = Math.max(0, total - reservationTicketSalesExclude(r));
   return total;
 }
 

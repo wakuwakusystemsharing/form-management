@@ -25,6 +25,7 @@ import { occupiedCountByNight } from '@/lib/stay-availability';
 import { buildEventParamsFromReservation } from '@/lib/reservation-event-params';
 import { checkStayNightsFree } from '@/lib/stay-service';
 import { scheduleWaitlistCheck } from '@/lib/waitlist-service';
+import { syncReservationTicket } from '@/lib/ticket-booking-service';
 import { scheduleCancelOpeningBroadcast } from '@/lib/broadcast-automation-service';
 import { authorizeRecordStoreAccess } from '@/lib/store-access';
 import { isReservationStale } from '@/lib/reservation-calendar';
@@ -401,6 +402,9 @@ export async function PATCH(
       reservations[index] = existing;
       writeReservations(reservations);
 
+      // 回数券を使っている予約: キャンセルで回数を戻す・復元でもう一度減らす・メニューの変更に合わせる（来店履歴の金額より先に行う）
+      await syncReservationTicket(existing, { previousStatus, menusChanged: body.selected_menus !== undefined });
+
       // CRM 統計の補正
       try {
         if (status !== undefined) {
@@ -519,6 +523,9 @@ export async function PATCH(
         { status: error?.code === 'PGRST116' ? 404 : 500 }
       );
     }
+
+    // 回数券を使っている予約: キャンセルで回数を戻す・復元でもう一度減らす・メニューの変更に合わせる（来店履歴の金額より先に行う）
+    await syncReservationTicket(reservation, { previousStatus, menusChanged: body.selected_menus !== undefined });
 
     // CRM 統計の補正
     try {
