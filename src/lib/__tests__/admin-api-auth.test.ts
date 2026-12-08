@@ -111,6 +111,7 @@ const CASES: Case[] = [
   { name: '回数券のお知らせの設定の保存', load: () => import('@/app/api/stores/[storeId]/ticket-settings/route'), method: 'PUT', url: '/api/stores/storea/ticket-settings', params: { storeId: 'storea' }, body: { notify_use: true, notify_expiry: false, expiry_days: 14 } },
   { name: '回数券の期限のお知らせの確認', load: () => import('@/app/api/stores/[storeId]/ticket-settings/run/route'), method: 'POST', url: '/api/stores/storea/ticket-settings/run', params: { storeId: 'storea' } },
   { name: '回数券の食い違いの確認', load: () => import('@/app/api/stores/[storeId]/tickets/check/route'), method: 'GET', url: '/api/stores/storea/tickets/check', params: { storeId: 'storea' } },
+  { name: '回数券の分析', load: () => import('@/app/api/stores/[storeId]/tickets/analytics/route'), method: 'GET', url: '/api/stores/storea/tickets/analytics', params: { storeId: 'storea' } },
   { name: '回数券の種類の作成', load: () => import('@/app/api/stores/[storeId]/ticket-plans/route'), method: 'POST', url: '/api/stores/storea/ticket-plans', params: { storeId: 'storea' }, body: { name: 'x', kind: 'count', count: 5 } },
   { name: '回数券の種類の変更', load: () => import('@/app/api/stores/[storeId]/ticket-plans/[id]/route'), method: 'PUT', url: '/api/stores/storea/ticket-plans/p1', params: { storeId: 'storea', id: 'p1' }, body: { active: false } },
   { name: 'フォームの一覧', load: () => import('@/app/api/stores/[storeId]/forms/route'), method: 'GET', url: '/api/stores/storea/forms', params: { storeId: 'storea' } },

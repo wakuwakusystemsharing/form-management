@@ -629,6 +629,19 @@ export async function saveReservationTicketUse(storeId: string, reservationId: s
   }
 }
 
+/** 取り消していない「使った」の記録を全件（分析用。読めなかったときは空） */
+export async function listTicketUseLogs(storeId: string): Promise<TicketLog[]> {
+  if (isLocal()) return readLocal().logs.filter((l) => l.store_id === storeId && l.action === 'use' && !l.undone_at);
+  try {
+    const rows = await fetchAllRows<any>((from, to) =>
+      client().from(LOGS).select('*').eq('store_id', storeId).eq('action', 'use').is('undone_at', null).order('created_at', { ascending: false }).order('id', { ascending: true }).range(from, to)
+    );
+    return rows.map(toLog);
+  } catch {
+    return [];
+  }
+}
+
 /** 予約とひも付いた「使った」の記録のうち、取り消していないもの（食い違いの確認用） */
 export async function listActiveReservationUseLogs(storeId: string): Promise<TicketLog[]> {
   if (isLocal()) return readLocal().logs.filter((l) => l.store_id === storeId && l.action === 'use' && !l.undone_at && !!l.reservation_id);
