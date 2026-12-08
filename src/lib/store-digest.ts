@@ -7,6 +7,7 @@
  *   アレルギー・既往歴（要配慮個人情報）は中身を載せず「注意あり」とだけ出す（中身は管理画面で見る）
  * - 月次レポート … 予約数・売上・新規・リピート率・キャンセル率・前月比・人気メニュー・配信の成果
  */
+import { isTicketReservation } from './ticket-booking';
 import { RESERVATION_NOTIFY_DEFAULTS, normalizeReservationNotifySettings, type ReservationNotifySettings } from './reservation-notify';
 import { computeReservationAnalytics, isCancelledReservation, menuDisplayName, type AnalyticsReservation } from './reservation-analytics';
 
@@ -200,9 +201,9 @@ export interface DigestCustomer {
   medical_history?: string | null;
 }
 
-export type DigestMark = 'new' | 'vip' | 'birthday';
+export type DigestMark = 'new' | 'vip' | 'birthday' | 'ticket';
 
-export const DIGEST_MARK_LABELS: Record<DigestMark, string> = { new: '新規', vip: 'VIP', birthday: '誕生月' };
+export const DIGEST_MARK_LABELS: Record<DigestMark, string> = { new: '新規', vip: 'VIP', birthday: '誕生月', ticket: '回数券' };
 
 export interface MorningDigestRow {
   reservation_id: string;
@@ -269,6 +270,8 @@ export function buildMorningDigest(input: {
       if (!c || (c.total_visits ?? 0) <= 1) marks.push('new');
       else if ((c.total_spent ?? 0) >= 50000 || (c.total_visits ?? 0) >= 10) marks.push('vip');
       if (c && /^\d{4}-\d{2}-\d{2}/.test(text(c.birthday)) && Number(text(c.birthday).slice(5, 7)) === month) marks.push('birthday');
+      // 予約フォームで回数券を使った予約
+      if (isTicketReservation(r)) marks.push('ticket');
       return {
         reservation_id: r.id,
         time: text(r.reservation_time).slice(0, 5),

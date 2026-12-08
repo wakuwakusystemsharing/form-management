@@ -40,7 +40,7 @@ export function ReservationStatusChip({ status }: { status: string }) {
   return <span className={`shrink-0 whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-semibold ${tone}`}>{RESERVATION_STATUS_LABELS[status] ?? '確認済み'}</span>;
 }
 
-const MARK_TONES: Record<DigestMark, string> = { new: 'bg-blue-50 text-blue-700', vip: 'bg-purple-50 text-purple-700', birthday: 'bg-pink-50 text-pink-700' };
+const MARK_TONES: Record<DigestMark, string> = { new: 'bg-blue-50 text-blue-700', vip: 'bg-purple-50 text-purple-700', birthday: 'bg-pink-50 text-pink-700', ticket: 'bg-emerald-50 text-emerald-700' };
 
 const TODO_ICONS: Record<DashboardTodoId, { icon: LucideIcon; tone: string }> = {
   pending: { icon: Clock, tone: 'bg-amber-50 text-amber-700' },

@@ -3252,6 +3252,12 @@ class BookingForm {
                 if (showTotalDuration && payload.totalDuration > 0) totalText += \`<div style="margin-top:0.25rem;"><strong style="font-size:1rem;">合計時間: \${payload.totalDuration}分</strong></div>\`;
                 if (totalText) items.push(\`<div class="summary-item" style="align-items:flex-start;"><div>\${totalText}</div></div>\`);
             }
+            // 回数券を選んでいるとき: 「回数券」の行と、回数券ぶんを除く金額（合計金額を出すフォームだけ）
+            if (TICKET_BOOKING.enabled) {
+                let ticketSummary = '';
+                try { ticketSummary = tbSummaryHtml(this, payload, showTotalPrice); } catch (e) {}
+                if (ticketSummary) items.push(ticketSummary);
+            }
         }
         if (this.state.selectedDate || this.state.selectedTime) {
             const bMode = this.config.calendar_settings?.booking_mode || 'calendar';
@@ -3699,6 +3705,8 @@ class BookingForm {
             let apiSuccess = false;
             let blockReason = null;
             let assignedStaffName = null;
+            // 回数券: サーバーが回数を減らせた予約だけ、LINE メッセージに《回数券》を載せる
+            let ticketUsed = false;
             try {
                 const apiUrl = window.location.origin + '/api/reservations';
                 const response = await fetch(apiUrl, {
@@ -3719,6 +3727,8 @@ class BookingForm {
                         if (created && created.staff_name && this.state.selectedStaffId === 'none') {
                             assignedStaffName = created.staff_name;
                         }
+                        const createdTicket = created && created.customer_info && created.customer_info.ticket_use;
+                        ticketUsed = !!(createdTicket && createdTicket.status === 'used');
                     } catch (parseError) {
                         // レスポンス解析失敗は無視（メッセージは「指名なし」のまま送信）
                     }
@@ -3870,6 +3880,12 @@ class BookingForm {
 
             if (totalPrice > 0 && showLineItem('total_price')) addMsgSegment('menu', '《合計金額》\\n' + prRange(totalPrice, payload.totalPriceMax), true);
             if (totalDuration > 0 && showLineItem('total_duration')) addMsgSegment('menu', '《合計時間》\\n' + totalDuration + '分', true);
+            // 回数券を使った予約（【ご予約確認】の返信にも出る）
+            if (ticketUsed && TICKET_BOOKING.enabled) {
+                let ticketMsg = '';
+                try { ticketMsg = tbMessageText(tbUseInfo(this, payload, totalPrice > 0 && showLineItem('total_price'))); } catch (e) {}
+                if (ticketMsg) addMsgSegment('menu', '《回数券》\\n' + ticketMsg, true);
+            }
 
             // メニュー/オプションの追加質問（フォーム上はメニュー欄の直後に表示される）
             if (showLineItem('custom_fields')) {
