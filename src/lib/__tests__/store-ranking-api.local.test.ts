@@ -1,6 +1,6 @@
 /**
  * GET /api/stores/ranking の local（JSON）環境での動作確認
- * - data/ の stores / reservations / survey_responses / customers を読んで店舗ごとに集計する
+ * - data/ の stores / reservations / survey_responses / customers / lottery_entries を読んで店舗ごとに集計する
  * - 期間パラメータの検証（不正なら 400）
  */
 import fs from 'fs';
@@ -35,6 +35,11 @@ beforeAll(async () => {
     { id: 'c1', store_id: 'st0001', line_user_id: 'U1', line_friend_flag: true },
     { id: 'c2', store_id: 'st0001', line_user_id: 'U2', line_friend_flag: false },
   ]));
+  fs.writeFileSync(dataFile('lottery_entries.json'), JSON.stringify([
+    { id: 'e1', store_id: 'st0001', status: 'drawn', entered_at: '2026-10-05T10:00:00+09:00', line_user_id: 'U1' },
+    { id: 'e2', store_id: 'st0001', status: 'cancelled', entered_at: '2026-10-05T11:00:00+09:00', line_user_id: 'U1' },
+    { id: 'e3', store_id: 'st0002', status: 'lost', entered_at: '2026-09-05T10:00:00+09:00', line_user_id: 'U9' },
+  ]));
   route = await import('@/app/api/stores/ranking/route');
 }, 120000);
 
@@ -53,8 +58,9 @@ describe('GET /api/stores/ranking (local)', () => {
     expect(json.period).toEqual({ date_from: '2026-10-01', date_to: '2026-10-31' });
     const a = json.rows.find((r: { store_id: string }) => r.store_id === 'st0001');
     const b = json.rows.find((r: { store_id: string }) => r.store_id === 'st0002');
-    expect(a).toMatchObject({ store_name: 'A店', reservations: 1, cancelled: 1, cancel_rate: 50, sales: 5000, survey_responses: 0, line_friend_rate: 50 });
-    expect(b).toMatchObject({ store_name: 'B店', reservations: 0, sales: 0, survey_responses: 1, line_friend_rate: null });
+    expect(a).toMatchObject({ store_name: 'A店', reservations: 1, cancelled: 1, cancel_rate: 50, sales: 5000, survey_responses: 0, lottery_entries: 1, line_friend_rate: 50 });
+    expect(b).toMatchObject({ store_name: 'B店', reservations: 0, sales: 0, survey_responses: 1, lottery_entries: 0, line_friend_rate: null });
+    expect(JSON.stringify(json)).not.toContain('U1');
   });
 
   it('期間なしは全期間', async () => {
