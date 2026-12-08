@@ -123,6 +123,9 @@ describe('lottery-repository (local JSON)', () => {
 
   it('在庫カウント・ユーザー履歴・引換コード検索', async () => {
     expect(await repo.countPrizeEntries('f1')).toEqual({ a: 1 });
+    // since を渡すと、その時刻から後に参加した分だけを数える（賞品ごとの 1 日の上限）
+    expect(await repo.countPrizeEntries('f1', new Date(Date.now() - 60 * 60 * 1000))).toEqual({ a: 1 });
+    expect(await repo.countPrizeEntries('f1', new Date(Date.now() + 60 * 60 * 1000))).toEqual({});
     const latest = await repo.findLatestUserEntry('f1', 'U1');
     expect(latest?.redeem_code).toBe('ABC234');
     expect(await repo.redeemCodeExists('st1', 'abc234')).toBe(true); // 大文字小文字を吸収

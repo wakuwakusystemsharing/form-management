@@ -1,7 +1,9 @@
 import { NextResponse } from 'next/server';
 import { authorizeStoreAccess } from '@/lib/store-access';
 import { getCurrentUserId } from '@/lib/auth-helper';
-import { getEffectiveStatus } from '@/lib/lottery-engine';
+import { formatDateJst, getEffectiveStatus } from '@/lib/lottery-engine';
+import { isBeforeValidFrom } from '@/lib/lottery-prize-extras';
+import { entryValidFrom } from '@/lib/lottery-service';
 import {
   getLotteryEntry,
   getLotteryForm,
@@ -13,7 +15,7 @@ import {
 /**
  * PATCH /api/stores/[storeId]/lotteries/entries/[entryId] - 引換 / 取り消し
  *   body: { action: 'redeem' | 'unredeem' | 'cancel' | 'restore', note?: string }
- *   - redeem:   drawn → redeemed（期限切れは不可）
+ *   - redeem:   drawn → redeemed（期限切れ・使える日の開始より前は不可）
  *   - unredeem: redeemed → drawn（誤操作の戻し）
  *   - cancel:   任意 → cancelled（在庫・回数のカウントから外す）
  *   - restore:  cancelled → 元のステータス（当選なら drawn、はずれなら lost、応募なら entered）
@@ -53,6 +55,12 @@ export async function PATCH(
         }
         if (getEffectiveStatus(entry, now) === 'expired') {
           return NextResponse.json({ error: '有効期限が切れているため引換できません' }, { status: 400 });
+        }
+        // 使える日の開始（賞品の設定）より前は引換できない
+        const redeemForm = await getLotteryForm(entry.lottery_form_id);
+        const validFrom = redeemForm ? entryValidFrom(redeemForm.config, entry) : null;
+        if (isBeforeValidFrom(validFrom, now)) {
+          return NextResponse.json({ error: `この賞品は ${formatDateJst(validFrom)} から使えます（まだ引換できません）` }, { status: 400 });
         }
         patch = { status: 'redeemed', redeemed_at: now.toISOString(), redeemed_by: userId, redeemed_note: note };
         break;

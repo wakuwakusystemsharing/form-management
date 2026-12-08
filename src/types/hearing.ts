@@ -136,7 +136,7 @@ export interface LotteryHearingData {
   require_friend: boolean;
   pre_questions: LotteryHearingQuestion[];
   // ---- 見せ方 ----
-  animation: 'scratch' | 'gacha' | 'omikuji' | 'simple';
+  animation: 'scratch' | 'gacha' | 'omikuji' | 'roulette' | 'simple';
   show_probability: boolean;
   show_stock: boolean;
   auto_send: boolean;

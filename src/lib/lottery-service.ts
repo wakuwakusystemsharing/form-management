@@ -9,6 +9,8 @@ import path from 'path';
 import { getAppEnvironment } from '@/lib/env';
 import { createAdminClient } from '@/lib/supabase';
 import { createCustomer, findCustomerByLineOrPhone } from '@/lib/customer-utils';
+import { applyLotteryTags } from '@/lib/lottery-tags-apply';
+import { collectLotteryTags, computeValidFrom, isBeforeValidFrom, toPublicPrize } from '@/lib/lottery-prize-extras';
 import {
   computeExpiresAt,
   generateQrToken,
@@ -28,9 +30,23 @@ import {
   isEntryExpired,
   secureRandomUnit,
   selectPrize,
+  startOfDayJst,
 } from '@/lib/lottery-engine';
+import {
+  applyDrawRuleBlocks,
+  blockedPrizeIds,
+  dailyStockCap,
+  hasDailyMax,
+  isGuaranteedDraw,
+  needsUserHistory,
+  selectGuaranteedPrize,
+  LOTTERY_DAILY_CLOSED_MESSAGE,
+  LOTTERY_USER_CLOSED_MESSAGE,
+  type BlockedPrizes,
+} from '@/lib/lottery-draw-rules';
 import { findMissingRequiredAnswers } from '@/lib/lottery-validation';
 import { buildLotteryResultText, buildLotteryWinFlex } from '@/lib/lottery-line-message';
+import { formatDateJst } from '@/lib/lottery-engine';
 import { pushLineMessages } from '@/lib/line-push';
 import { resolveLineChannelId, verifyLineIdToken } from '@/lib/line-verify';
 import {
@@ -146,12 +162,19 @@ export function findPrizeById(config: LotteryConfig, prizeId: string | null): Lo
   return null;
 }
 
+/** その当選が使えるようになる時刻（ISO）。即時抽選で、使える日の開始を決めた賞品に当たったときだけ */
+export function entryValidFrom(config: LotteryConfig, entry: Pick<LotteryEntry, 'prize_id' | 'entered_at'>): string | null {
+  if (config.lottery_type !== 'instant' || !entry.prize_id) return null;
+  return computeValidFrom(findPrizeById(config, entry.prize_id), entry.entered_at);
+}
+
 export function toDrawResponse(
   form: LotteryForm,
   entry: LotteryEntry,
   storeName: string,
   isExisting: boolean,
-  remainingEntries: number | null = null
+  remainingEntries: number | null = null,
+  now: Date = new Date()
 ): LotteryDrawResponse {
   // 仮当選（provisional）は確定までお客様に賞品を見せない（応募済みとして返す）
   const isProvisional = entry.status === 'provisional';
@@ -162,6 +185,7 @@ export function toDrawResponse(
     lineDisplayName: entry.line_display_name || '',
   });
   const second = form.config.basic_info.second_message;
+  const validFrom = entryValidFrom(form.config, entry);
   return {
     entry: {
       id: entry.id,
@@ -176,8 +200,10 @@ export function toDrawResponse(
       entered_at: entry.entered_at,
       redeemed_at: entry.redeemed_at,
     },
-    is_expired: isEntryExpired(entry, new Date()),
-    prize,
+    is_expired: isEntryExpired(entry, now),
+    valid_from: validFrom,
+    is_before_valid_from: entry.status === 'drawn' && isBeforeValidFrom(validFrom, now),
+    prize: toPublicPrize(prize),
     message_text: messageText,
     second_message: second && second.enabled && second.text ? { enabled: true, text: second.text } : null,
     is_existing: isExisting,
@@ -195,7 +221,7 @@ async function toDrawResponseWithRemaining(
   now: Date
 ): Promise<LotteryDrawResponse> {
   const entries = (await listUserEntries(form.id, lineUserId)) || [];
-  return toDrawResponse(form, entry, storeName, isExisting, computeRemainingEntries(form.config, entries, now));
+  return toDrawResponse(form, entry, storeName, isExisting, computeRemainingEntries(form.config, entries, now), now);
 }
 
 /** 直近の結果（再訪時の再表示用）。残り参加回数付き */
@@ -208,7 +234,7 @@ export async function getLatestUserResult(
   const entries = (await listUserEntries(form.id, lineUserId)) || [];
   const latest = entries[0];
   if (!latest) return null;
-  return toDrawResponse(form, latest, store.name, true, computeRemainingEntries(form.config, entries, now));
+  return toDrawResponse(form, latest, store.name, true, computeRemainingEntries(form.config, entries, now), now);
 }
 
 /**
@@ -226,7 +252,7 @@ export async function getUserWinResults(
   const wins = entries
     .filter((e) => !!e.prize_id && (e.status === 'drawn' || e.status === 'redeemed'))
     .sort((a, b) => (a.entered_at < b.entered_at ? 1 : a.entered_at > b.entered_at ? -1 : 0))
-    .map((e) => toDrawResponse(form, e, store.name, true, remaining));
+    .map((e) => toDrawResponse(form, e, store.name, true, remaining, now));
   return { wins, remaining_entries: remaining };
 }
 
@@ -263,7 +289,7 @@ export async function getPrizeStockStatus(form: LotteryForm): Promise<LotteryPri
 }
 
 /** 在庫状況 + 現在の当選確率（詳細設定の再配分 / はずれ 0% を反映）+ 抽選終了かどうか */
-export async function getLotteryLiveStatus(form: LotteryForm): Promise<{
+export async function getLotteryLiveStatus(form: LotteryForm, now: Date = new Date()): Promise<{
   prizes: LotteryPrizeStockStatus[];
   odds: ReturnType<typeof computeEffectiveOdds>;
   all_sold_out: boolean;
@@ -272,9 +298,21 @@ export async function getLotteryLiveStatus(form: LotteryForm): Promise<{
   const prizes = await getPrizeStockStatus(form);
   const counts: Record<string, number> = {};
   prizes.forEach((p) => { counts[p.id] = p.issued; });
-  const odds = computeEffectiveOdds(form.config, counts);
+  const baseOdds = computeEffectiveOdds(form.config, counts);
+  let odds = baseOdds;
+  // 賞品ごとの 1 日の上限: 今日の当選数を付け、上限に達した賞品は「いまは出ない」として確率を出す
+  if (hasDailyMax(form.config)) {
+    const today = await countPrizeEntries(form.id, startOfDayJst(now));
+    prizes.forEach((p) => { p.issued_today = today[p.id] ?? 0; });
+    const blocked = blockedPrizeIds(form.config, { todayCounts: today, userPrizeIds: [] });
+    if (blocked.all.size > 0) {
+      // 抽選できる合計回数（在庫の合計）は、1 日の上限では変わらない
+      odds = { ...computeEffectiveOdds(applyDrawRuleBlocks(form.config, blocked.all), counts), total_draws: baseOdds.total_draws };
+    }
+  }
   const closed = form.config.lottery_type === 'instant' && form.config.advanced?.no_lose === true && odds.all_sold_out;
-  return { prizes, odds, all_sold_out: closed, closed_message: closed ? LOTTERY_CLOSED_MESSAGE : null };
+  const message = baseOdds.all_sold_out ? LOTTERY_CLOSED_MESSAGE : LOTTERY_DAILY_CLOSED_MESSAGE;
+  return { prizes, odds, all_sold_out: closed, closed_message: closed ? message : null };
 }
 
 // ---------------------------------------------------------------------------
@@ -334,6 +372,39 @@ async function linkCustomer(entry: LotteryEntry, user: ResolvedLineUser, lineFri
     console.warn('[lottery] customer link failed (ignored):', error);
     return null;
   }
+}
+
+/** 即時抽選 1 回ぶんの材料（在庫・この抽選では出せない賞品・DB に渡す上限） */
+interface DrawState {
+  /** 賞品 ID → 在庫から引く当選数（在庫リセットのあとの数） */
+  counts: Record<string, number>;
+  /** 出せない賞品（1 日の上限に達した / その人がもう当たった）を在庫 0 にした設定 */
+  drawConfig: LotteryConfig;
+  blocked: BlockedPrizes;
+  /** DB の在庫チェックに渡す上限（在庫と、1 日の上限から出した上限の小さいほう）。無制限は null */
+  capFor: (prize: LotteryPrize | null) => number | null;
+}
+
+async function loadDrawState(form: LotteryForm, userEntries: LotteryEntry[], now: Date): Promise<DrawState> {
+  const config = form.config;
+  const raw = await countPrizeEntries(form.id);
+  const counts = applyStockResetBases(raw, [...config.prizes, config.consolation_prize]);
+  const today = hasDailyMax(config) ? await countPrizeEntries(form.id, startOfDayJst(now)) : {};
+  const userPrizeIds = userEntries.map((e) => e.prize_id).filter((id): id is string => !!id);
+  const blocked = blockedPrizeIds(config, { todayCounts: today, userPrizeIds });
+  const capFor = (prize: LotteryPrize | null): number | null => {
+    const stock = prizeStockCap(prize);
+    const daily = prize ? dailyStockCap(prize, raw[prize.id] ?? 0, today[prize.id] ?? 0) : null;
+    if (daily === null) return stock;
+    return stock === null ? daily : Math.min(stock, daily);
+  };
+  return { counts, drawConfig: applyDrawRuleBlocks(config, blocked.all), blocked, capFor };
+}
+
+/** はずれ 0% で、この抽選で出せる賞品が無いときの案内（在庫が尽きた / 今日ぶんが終わった / その人はすべて当選済み） */
+function noPrizeLeftMessage(config: LotteryConfig, state: DrawState): string {
+  if (computeEffectiveOdds(config, state.counts).all_sold_out) return LOTTERY_CLOSED_MESSAGE;
+  return state.blocked.daily.size > 0 ? LOTTERY_DAILY_CLOSED_MESSAGE : LOTTERY_USER_CLOSED_MESSAGE;
 }
 
 /**
@@ -418,33 +489,46 @@ export async function executeLotteryDraw(params: DrawParams): Promise<DrawOutcom
     }
     const customerId = await linkCustomer(inserted.entry, user, params.lineFriendFlag);
     const entry = customerId ? await applyEntryPatch(inserted.entry, { customer_id: customerId }) : inserted.entry;
+    // 参加した人のタグ（賞品のタグは、当選の確定のときに付ける）
+    await applyLotteryTags(form.store_id, user.userId, collectLotteryTags(config, null, { prize: false }));
     return { ok: true, status: 201, response: await toDrawResponseWithRemaining(form, entry, store.name, false, user.userId, now) };
   }
 
   // ---- 即時抽選 ----
-  const counts = await countIssuedPrizes(form);
+  // 当たり方の追加ルール（1 人 1 回まで / 必ず当たる回）を使うフォームだけ、その人のこれまでの抽選を読む
+  const userEntries = needsUserHistory(config) ? ((await listUserEntries(form.id, user.userId)) || []) : [];
+  let state = await loadDrawState(form, userEntries, now);
+  const counts = state.counts;
   // 詳細設定: はずれ 0% / 在庫切れ時の確率変動が ON なら、現在の在庫を踏まえた確率で選ぶ
   const noLose = config.advanced?.no_lose === true;
   const useEffective = noLose || config.advanced?.redistribute_on_sold_out === true;
-  if (noLose && computeEffectiveOdds(config, counts).all_sold_out) {
-    return { ok: false, status: 410, error: LOTTERY_CLOSED_MESSAGE };
+  if (noLose && computeEffectiveOdds(state.drawConfig, counts).all_sold_out) {
+    return { ok: false, status: 410, error: noPrizeLeftMessage(config, state) };
   }
   if (config.entry_rules.when_sold_out === 'close' && isAllSoldOut(config.prizes, counts)) {
     return { ok: false, status: 410, error: 'この抽選は終了しました（賞品がなくなりました）' };
   }
 
+  /** 残念賞（この抽選で出せるときだけ） */
+  const consolationFor = (s: DrawState): LotteryPrize | null =>
+    config.consolation_prize && !s.blocked.all.has(config.consolation_prize.id) ? config.consolation_prize : null;
+
   let prize: LotteryPrize | null = null;
   let isConsolation = false;
-  if (useEffective) {
-    const sel = selectPrizeEffective(config, rng(), counts);
+  // 必ず当たる回: はずれが決めた回数だけ続いていたら、残っている賞品から確率の比で選ぶ（残っていなければ、ふつうの抽選）
+  const guaranteed = isGuaranteedDraw(config, userEntries) ? selectGuaranteedPrize(state.drawConfig, rng(), counts) : null;
+  if (guaranteed) {
+    prize = guaranteed;
+  } else if (useEffective) {
+    const sel = selectPrizeEffective(state.drawConfig, rng(), counts);
     prize = sel.prize;
     isConsolation = sel.is_consolation;
   } else {
-    const selection = selectPrize(config.prizes, rng(), counts);
+    const selection = selectPrize(state.drawConfig.prizes, rng(), counts);
     prize = selection.prize;
-    if (!prize && config.consolation_prize) {
-      prize = config.consolation_prize;
-      isConsolation = true;
+    if (!prize) {
+      prize = consolationFor(state);
+      isConsolation = !!prize;
     }
   }
 
@@ -469,7 +553,7 @@ export async function executeLotteryDraw(params: DrawParams): Promise<DrawOutcom
     form_id: form.id,
     line_user_id: user.userId,
     prize_id: entryToInsert.prize_id,
-    prize_stock: prizeStockCap(prize),
+    prize_stock: state.capFor(prize),
     window_start: limit.window_start,
     max_entries: limit.max_entries,
     entry: entryToInsert,
@@ -478,9 +562,9 @@ export async function executeLotteryDraw(params: DrawParams): Promise<DrawOutcom
   // はずれ 0%: 同時アクセスで在庫が尽きた場合は在庫を取り直して選び直す（最大 3 回）。全部なくなったら終了
   if (!inserted.ok && inserted.reason === 'sold_out' && noLose) {
     for (let attempt = 0; attempt < 3 && !inserted.ok && inserted.reason === 'sold_out'; attempt++) {
-      const fresh = await countIssuedPrizes(form);
-      const sel = selectPrizeEffective(config, rng(), fresh);
-      if (sel.all_sold_out) return { ok: false, status: 410, error: LOTTERY_CLOSED_MESSAGE };
+      state = await loadDrawState(form, userEntries, now);
+      const sel = selectPrizeEffective(state.drawConfig, rng(), state.counts);
+      if (sel.all_sold_out) return { ok: false, status: 410, error: noPrizeLeftMessage(config, state) };
       prize = sel.prize;
       isConsolation = sel.is_consolation;
       entryToInsert = await buildEntry(prize, isConsolation);
@@ -488,25 +572,25 @@ export async function executeLotteryDraw(params: DrawParams): Promise<DrawOutcom
         form_id: form.id,
         line_user_id: user.userId,
         prize_id: entryToInsert.prize_id,
-        prize_stock: prizeStockCap(prize),
+        prize_stock: state.capFor(prize),
         window_start: limit.window_start,
         max_entries: limit.max_entries,
         entry: entryToInsert,
       });
     }
-    if (!inserted.ok && inserted.reason === 'sold_out') return { ok: false, status: 410, error: LOTTERY_CLOSED_MESSAGE };
+    if (!inserted.ok && inserted.reason === 'sold_out') return { ok: false, status: 410, error: noPrizeLeftMessage(config, state) };
   }
 
   // 同時アクセスで在庫が尽きた場合は「はずれ」（残念賞があれば残念賞）として記録し直す
   if (!inserted.ok && inserted.reason === 'sold_out' && !isConsolation) {
-    prize = config.consolation_prize ?? null;
+    prize = consolationFor(state);
     isConsolation = !!prize;
     entryToInsert = await buildEntry(prize, isConsolation);
     inserted = await insertLotteryEntryChecked({
       form_id: form.id,
       line_user_id: user.userId,
       prize_id: entryToInsert.prize_id,
-      prize_stock: prizeStockCap(prize),
+      prize_stock: state.capFor(prize),
       window_start: limit.window_start,
       max_entries: limit.max_entries,
       entry: entryToInsert,
@@ -535,6 +619,9 @@ export async function executeLotteryDraw(params: DrawParams): Promise<DrawOutcom
   // 顧客に紐付け（失敗しても抽選結果は返す）
   const customerId = await linkCustomer(entry, user, params.lineFriendFlag);
   if (customerId) entry = await applyEntryPatch(entry, { customer_id: customerId });
+
+  // 参加した人のタグ + 当たった賞品のタグを顧客に足す（失敗しても抽選結果は返す）
+  await applyLotteryTags(form.store_id, user.userId, collectLotteryTags(config, entry.prize_id));
 
   // Bot からの当選カード push（当選 / 残念賞のみ。はずれには送らない）
   const finalPrize = findPrizeById(config, entry.prize_id);
@@ -578,7 +665,7 @@ export async function selfRedeemEntry(
     return { ok: false, status: 404, error: '当選情報が見つかりません' };
   }
   if (entry.status === 'redeemed') {
-    return { ok: true, response: toDrawResponse(form, entry, store.name, true, remaining) };
+    return { ok: true, response: toDrawResponse(form, entry, store.name, true, remaining, now) };
   }
   if (entry.status !== 'drawn' || !entry.prize_id) {
     return { ok: false, status: 400, error: 'この結果は使用済みにできません' };
@@ -586,11 +673,15 @@ export async function selfRedeemEntry(
   if (isEntryExpired(entry, now)) {
     return { ok: false, status: 400, error: '有効期限が切れているため使用できません' };
   }
+  const validFrom = entryValidFrom(form.config, entry);
+  if (isBeforeValidFrom(validFrom, now)) {
+    return { ok: false, status: 400, error: `この賞品は ${formatDateJst(validFrom)} から使えます` };
+  }
   const updated = await updateLotteryEntry(entry.id, {
     status: 'redeemed',
     redeemed_at: now.toISOString(),
     redeemed_by: null,
     redeemed_note: '本人操作（お客様がフォームで使用済みにしました）',
   });
-  return { ok: true, response: toDrawResponse(form, updated ?? { ...entry, status: 'redeemed', redeemed_at: now.toISOString() }, store.name, true, remaining) };
+  return { ok: true, response: toDrawResponse(form, updated ?? { ...entry, status: 'redeemed', redeemed_at: now.toISOString() }, store.name, true, remaining, now) };
 }

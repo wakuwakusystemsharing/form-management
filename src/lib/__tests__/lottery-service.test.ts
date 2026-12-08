@@ -14,6 +14,7 @@ const repo = vi.hoisted(() => ({
 const customers = vi.hoisted(() => ({
   findCustomerByLineOrPhone: vi.fn(),
   createCustomer: vi.fn(),
+  updateCustomer: vi.fn(),
 }));
 const push = vi.hoisted(() => ({ pushLineMessages: vi.fn() }));
 
@@ -25,8 +26,10 @@ import { normalizeLotteryConfig, normalizeLotteryForm } from '@/lib/lottery-norm
 import {
   executeLotteryDraw,
   findMissingRequiredAnswers,
+  getLotteryLiveStatus,
   getPrizeStockStatus,
   getUserWinResults,
+  selfRedeemEntry,
   validateLotteryConfigForSave,
   type LotteryStoreInfo,
 } from '@/lib/lottery-service';
@@ -69,6 +72,7 @@ beforeEach(() => {
   repo.redeemCodeExists.mockResolvedValue(false);
   repo.updateLotteryEntry.mockImplementation(async (_id: string, patch: Record<string, unknown>) => ({ id: 'e1', ...patch }));
   customers.findCustomerByLineOrPhone.mockResolvedValue({ id: 'cust1' });
+  customers.updateCustomer.mockResolvedValue(null);
   push.pushLineMessages.mockResolvedValue({ ok: true, status: 200, body: '' });
   acceptInsert();
 });
@@ -460,5 +464,192 @@ describe('詳細設定（はずれ 0% / 確率変動）の抽選', () => {
     const outcome = await executeLotteryDraw({ form: advForm({ no_lose: false, redistribute_on_sold_out: false }), store, user, lineFriendFlag: true, answers: null, userAgent: null, now, rng: () => 0.95 });
     expect(outcome.ok).toBe(true);
     if (outcome.ok) expect(outcome.response.entry.status).toBe('lost');
+  });
+});
+
+describe('当たり方の追加ルール（1 日の上限 / 1 人 1 回まで / 必ず当たる回）', () => {
+  /** countPrizeEntries(formId) = 当選数の合計 / countPrizeEntries(formId, since) = 今日の当選数 */
+  function mockCounts(total: Record<string, number>, today: Record<string, number>) {
+    repo.countPrizeEntries.mockImplementation(async (_formId: string, since?: Date) => (since ? today : total));
+  }
+  const draw = (form: LotteryForm, rng: () => number) =>
+    executeLotteryDraw({ form, store, user, lineFriendFlag: true, answers: null, userAgent: null, now, rng });
+  const lostEntry = (n: number) => ({ id: `l${n}`, is_win: false, is_consolation: false, prize_id: null, status: 'lost', entered_at: `2026-09-0${n}T03:00:00Z` }) as unknown as LotteryEntry;
+
+  const dailyForm = () => makeForm({}, {
+    prizes: [
+      { id: 'a', name: 'A賞', probability: 10, stock: 10, daily_max: 1 },
+      { id: 'b', name: 'B賞', probability: 20, stock: null },
+    ],
+  });
+
+  it('1 日の上限: 今日の当選が上限に達した賞品は出ない（当たった分ははずれ）', async () => {
+    mockCounts({ a: 5 }, { a: 1 });
+    const outcome = await draw(dailyForm(), () => 0.05);
+    expect(outcome.ok).toBe(true);
+    if (outcome.ok) expect(outcome.response.entry.status).toBe('lost');
+    // 今日の当選数は、日本時間の今日の 0 時から数える
+    const since = repo.countPrizeEntries.mock.calls.map((c) => c[1]).find(Boolean) as Date;
+    expect(since.toISOString()).toBe('2026-09-09T15:00:00.000Z');
+  });
+
+  it('1 日の上限: 上限に達していなければ当たる。DB には「合計 + 今日の残り」を上限として渡す', async () => {
+    mockCounts({ a: 5 }, {});
+    const outcome = await draw(dailyForm(), () => 0.05);
+    expect(outcome.ok).toBe(true);
+    if (outcome.ok) expect(outcome.response.entry.prize_id).toBe('a');
+    // 在庫 10 と「合計 5 + 今日の残り 1 = 6」の小さいほう
+    expect(repo.insertLotteryEntryChecked.mock.calls[0][0]).toMatchObject({ prize_id: 'a', prize_stock: 6 });
+  });
+
+  it('1 日の上限を使っていないフォームでは、今日の当選数を読まない', async () => {
+    await draw(makeForm(), () => 0.5);
+    expect(repo.countPrizeEntries.mock.calls.every((c) => c[1] === undefined)).toBe(true);
+  });
+
+  it('はずれ 0%: 残っている賞品がすべて 1 日の上限に達していたら、今日の終了を案内する', async () => {
+    mockCounts({ a: 3 }, { a: 1 });
+    const form = makeForm({}, {
+      prizes: [{ id: 'a', name: 'A賞', probability: 10, stock: 10, daily_max: 1 }],
+      advanced: { no_lose: true, redistribute_on_sold_out: false },
+    });
+    const outcome = await draw(form, () => 0.5);
+    expect(outcome).toEqual({ ok: false, status: 410, error: '本日ぶんの賞品はなくなりました。また明日ご参加ください。' });
+    expect(repo.insertLotteryEntryChecked).not.toHaveBeenCalled();
+  });
+
+  it('1 人 1 回まで: もう当たった人には、その賞品が出ない', async () => {
+    const form = makeForm({}, {
+      prizes: [
+        { id: 'a', name: 'A賞', probability: 10, stock: null, once_per_user: true },
+        { id: 'b', name: 'B賞', probability: 20, stock: null },
+      ],
+      entry_rules: { limit: 'period_n', period_max: 10, require_friend: false, when_sold_out: 'lose', pre_questions: [] },
+    });
+    repo.listUserEntries.mockResolvedValue([{ id: 'w1', is_win: true, prize_id: 'a', status: 'drawn', entered_at: '2026-09-09T03:00:00Z' } as unknown as LotteryEntry]);
+    const blocked = await draw(form, () => 0.05);
+    expect(blocked.ok && blocked.response.entry.status).toBe('lost');
+    // ほかの賞品は今までどおり当たる
+    const other = await draw(form, () => 0.15);
+    expect(other.ok && other.response.entry.prize_id).toBe('b');
+    // まだ当たっていない人には出る
+    repo.listUserEntries.mockResolvedValue([]);
+    const fresh = await draw(form, () => 0.05);
+    expect(fresh.ok && fresh.response.entry.prize_id).toBe('a');
+  });
+
+  it('必ず当たる回: はずれが決めた回数だけ続いたら、はずれの乱数でも当選する', async () => {
+    const form = makeForm({}, {
+      prizes: [
+        { id: 'a', name: 'A賞', probability: 10, stock: null },
+        { id: 'b', name: 'B賞', probability: 30, stock: null },
+      ],
+      entry_rules: { limit: 'period_n', period_max: 10, require_friend: false, when_sold_out: 'lose', pre_questions: [] },
+      advanced: { guaranteed_win: { enabled: true, after_losses: 2 } },
+    });
+    repo.listUserEntries.mockResolvedValue([lostEntry(2)]);
+    const notYet = await draw(form, () => 0.99);
+    expect(notYet.ok && notYet.response.entry.status).toBe('lost');
+
+    repo.listUserEntries.mockResolvedValue([lostEntry(2), lostEntry(1)]);
+    const guaranteed = await draw(form, () => 0.99);
+    expect(guaranteed.ok).toBe(true);
+    if (guaranteed.ok) {
+      expect(guaranteed.response.entry.is_win).toBe(true);
+      expect(guaranteed.response.entry.prize_id).toBe('b');
+    }
+  });
+
+  it('必ず当たる回でも、残っている賞品が無ければふつうの抽選になる', async () => {
+    const form = makeForm({}, {
+      prizes: [{ id: 'a', name: 'A賞', probability: 10, stock: 1 }],
+      entry_rules: { limit: 'period_n', period_max: 10, require_friend: false, when_sold_out: 'lose', pre_questions: [] },
+      advanced: { guaranteed_win: { enabled: true, after_losses: 1 } },
+    });
+    repo.countPrizeEntries.mockResolvedValue({ a: 1 });
+    repo.listUserEntries.mockResolvedValue([lostEntry(1)]);
+    const outcome = await draw(form, () => 0.99);
+    expect(outcome.ok && outcome.response.entry.status).toBe('lost');
+  });
+
+  it('在庫状況: 1 日の上限のあるフォームは今日の当選数を付け、上限に達した賞品の確率を 0 にする', async () => {
+    mockCounts({ a: 5, b: 2 }, { a: 1 });
+    const live = await getLotteryLiveStatus(dailyForm(), now);
+    expect(live.prizes).toEqual([
+      { id: 'a', stock: 10, issued: 5, remaining: 5, issued_today: 1 },
+      { id: 'b', stock: null, issued: 2, remaining: null, issued_today: 0 },
+    ]);
+    expect(live.odds.prizes).toEqual({ a: 0, b: 20 });
+    expect(live.all_sold_out).toBe(false);
+  });
+});
+
+describe('当選した人へのタグ・使える日の開始', () => {
+  const draw = (form: LotteryForm, rng: () => number) =>
+    executeLotteryDraw({ form, store, user, lineFriendFlag: true, answers: null, userAgent: null, now, rng });
+  const tagForm = () => makeForm({}, {
+    prizes: [
+      { id: 'a', name: 'A賞', probability: 10, stock: null, tags: ['A賞当選'], valid_from_days: 1 },
+      { id: 'b', name: 'B賞', probability: 20, stock: null },
+    ],
+    entry_rules: { limit: 'once', require_friend: false, when_sold_out: 'lose', pre_questions: [], entry_tags: ['抽選参加'] },
+  });
+
+  it('当選すると、参加した人のタグと賞品のタグを顧客に足す（前からあるタグは残す）', async () => {
+    customers.findCustomerByLineOrPhone.mockResolvedValue({ id: 'cust1', tags: ['常連'] });
+    const outcome = await draw(tagForm(), () => 0.05);
+    expect(outcome.ok && outcome.response.entry.prize_id).toBe('a');
+    expect(customers.updateCustomer).toHaveBeenCalledWith('cust1', { tags: ['常連', '抽選参加', 'A賞当選'] });
+    // お客様に返す結果には、タグを入れない
+    expect(JSON.stringify(outcome)).not.toContain('A賞当選');
+  });
+
+  it('はずれでも、参加した人のタグは付ける', async () => {
+    customers.findCustomerByLineOrPhone.mockResolvedValue({ id: 'cust1', tags: [] });
+    const outcome = await draw(tagForm(), () => 0.99);
+    expect(outcome.ok && outcome.response.entry.status).toBe('lost');
+    expect(customers.updateCustomer).toHaveBeenCalledWith('cust1', { tags: ['抽選参加'] });
+  });
+
+  it('もう付いているタグだけなら、顧客を書き換えない。タグの設定が無いフォームでも書き換えない', async () => {
+    customers.findCustomerByLineOrPhone.mockResolvedValue({ id: 'cust1', tags: ['抽選参加', 'A賞当選'] });
+    await draw(tagForm(), () => 0.05);
+    expect(customers.updateCustomer).not.toHaveBeenCalled();
+    customers.findCustomerByLineOrPhone.mockResolvedValue({ id: 'cust1', tags: [] });
+    await draw(makeForm(), () => 0.05);
+    expect(customers.updateCustomer).not.toHaveBeenCalled();
+  });
+
+  it('タグを付けられなくても、抽選の結果は返す', async () => {
+    customers.findCustomerByLineOrPhone.mockResolvedValue({ id: 'cust1', tags: [] });
+    customers.updateCustomer.mockRejectedValue(new Error('boom'));
+    const outcome = await draw(tagForm(), () => 0.05);
+    expect(outcome.ok && outcome.response.entry.prize_id).toBe('a');
+  });
+
+  it('使える日の開始: 結果に「いつから使えるか」と「まだ使えない」を付ける', async () => {
+    const outcome = await draw(tagForm(), () => 0.05);
+    expect(outcome.ok).toBe(true);
+    if (outcome.ok) {
+      // now = 2026-09-10 12:00 JST → 翌日 9/11 0:00 JST
+      expect(outcome.response.valid_from).toBe('2026-09-10T15:00:00.000Z');
+      expect(outcome.response.is_before_valid_from).toBe(true);
+    }
+    const plain = await draw(tagForm(), () => 0.15);
+    if (plain.ok) {
+      expect(plain.response.valid_from).toBeNull();
+      expect(plain.response.is_before_valid_from).toBe(false);
+    }
+  });
+
+  it('使える日の開始より前は、お客様が使用済みにできない。その日になればできる', async () => {
+    const form = tagForm();
+    const entry = { id: 'e1', lottery_form_id: 'form1', store_id: 'st1', line_user_id: 'U123', status: 'drawn', prize_id: 'a', prize_name: 'A賞', is_win: true, is_consolation: false, redeem_code: 'ABC234', expires_at: null, entered_at: now.toISOString() } as unknown as LotteryEntry;
+    repo.listUserEntries.mockResolvedValue([entry]);
+    const early = await selfRedeemEntry(form, store, user, 'e1', now);
+    expect(early).toEqual({ ok: false, status: 400, error: 'この賞品は 2026/09/11 から使えます' });
+    expect(repo.updateLotteryEntry).not.toHaveBeenCalled();
+    const later = await selfRedeemEntry(form, store, user, 'e1', new Date('2026-09-10T15:00:00Z'));
+    expect(later.ok).toBe(true);
   });
 });

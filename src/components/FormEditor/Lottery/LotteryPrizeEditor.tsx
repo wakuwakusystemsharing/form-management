@@ -11,6 +11,17 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { ArrowDown, ArrowUp, ImagePlus, Plus, Trash2 } from 'lucide-react';
 import { computeEffectiveOdds, generateLotteryId, getLoseProbability, validatePrizes } from '@/lib/lottery-engine';
 import { fetchWithAuth } from '@/lib/client-auth';
+import TagInput from '@/components/customers/TagInput';
+import { VALID_FROM_DAYS_MAX } from '@/lib/lottery-prize-extras';
+import {
+  GUARANTEE_AFTER_LOSSES_MAX,
+  GUARANTEE_AFTER_LOSSES_MIN,
+  applyDrawRuleBlocks,
+  blockedPrizeIds,
+  prizeDailyMax,
+  resolveGuaranteedWin,
+  simulateLotteryPlan,
+} from '@/lib/lottery-draw-rules';
 
 interface LotteryPrizeEditorProps {
   lotteryType: LotteryType;
@@ -184,13 +195,25 @@ export default function LotteryPrizeEditor({
     }
   };
   const isInstant = lotteryType === 'instant';
-  const adv = { no_lose: advanced?.no_lose === true, redistribute_on_sold_out: advanced?.redistribute_on_sold_out === true };
+  const guaranteed = resolveGuaranteedWin(advanced);
+  const adv: NonNullable<LotteryConfig['advanced']> = {
+    no_lose: advanced?.no_lose === true,
+    redistribute_on_sold_out: advanced?.redistribute_on_sold_out === true,
+    // 必ず当たる回は、設定があるときだけ持つ
+    ...(advanced?.guaranteed_win ? { guaranteed_win: guaranteed } : {}),
+  };
+  // お試し計算: 1 日に引く人数の目安
+  const [planDraws, setPlanDraws] = useState('30');
   // 現在の当選確率（在庫状況が取れているときだけ。在庫切れの再配分 / はずれ 0% を反映）
   const odds = (() => {
     if (!isInstant || !stockStatus) return null;
     const counts: Record<string, number> = {};
-    Object.values(stockStatus).forEach((st) => { counts[st.id] = st.issued; });
-    return computeEffectiveOdds({ prizes, consolation_prize: consolationPrize, advanced: adv }, counts);
+    const today: Record<string, number> = {};
+    Object.values(stockStatus).forEach((st) => { counts[st.id] = st.issued; today[st.id] = st.issued_today ?? 0; });
+    // 1 日の上限に達した賞品は「いまは出ない」として確率を出す（サーバーの在庫状況と同じ見方）
+    const base = { lottery_type: lotteryType, prizes, consolation_prize: consolationPrize, advanced: adv };
+    const blocked = blockedPrizeIds(base, { todayCounts: today, userPrizeIds: [] });
+    return computeEffectiveOdds(applyDrawRuleBlocks(base, blocked.all), counts);
   })();
   const totalDraws = (() => {
     const stocks = [...prizes, ...(consolationPrize ? [consolationPrize] : [])].map((p) => p.stock);
@@ -254,7 +277,7 @@ export default function LotteryPrizeEditor({
             <p className="text-xs text-muted-foreground" data-slot="prize-odds-now">
               現在の当選確率：
               <strong className={odds.prizes[prize.id] !== prize.probability ? 'text-[rgb(200,100,10)]' : 'text-foreground'}>{odds.prizes[prize.id]}%</strong>
-              {odds.prizes[prize.id] !== prize.probability && '（在庫状況により変動中）'}
+              {odds.prizes[prize.id] !== prize.probability && '（在庫・1 日の上限により変動中）'}
             </p>
           )}
         </div>
@@ -324,6 +347,43 @@ export default function LotteryPrizeEditor({
           );
         })()}
       </div>
+      {!isConsolation && isInstant && (
+        <div className="space-y-1.5" data-slot="prize-daily-max">
+          <Label>1 日の上限（空 = 上限なし）</Label>
+          <Input
+            type="number"
+            min={1}
+            step={1}
+            value={prize.daily_max ?? ''}
+            onChange={(e) => {
+              const n = numberOrNull(e.target.value);
+              patch({ daily_max: n !== null && Number.isInteger(n) && n >= 1 ? n : undefined });
+            }}
+            placeholder="例：2"
+          />
+          <p className="text-xs text-muted-foreground">
+            この賞品が 1 日（0 時〜24 時）に出る数です。上限に達すると、その日は当たった分がはずれ（残念賞）になります。
+            {prizeDailyMax(prize) !== null && stockStatus && stockStatus[prize.id] && typeof stockStatus[prize.id].issued_today === 'number' && (
+              <span className="ml-1 text-foreground" data-slot="prize-daily-status">
+                本日の当選：<strong>{stockStatus[prize.id].issued_today}</strong> / {prizeDailyMax(prize)}
+              </span>
+            )}
+          </p>
+        </div>
+      )}
+      {!isConsolation && isInstant && (
+        <div className="flex items-start gap-2 md:pt-6" data-slot="prize-once-per-user">
+          <Checkbox
+            id={`once_${prize.id}`}
+            checked={prize.once_per_user === true}
+            onCheckedChange={(checked) => patch({ once_per_user: checked === true ? true : undefined })}
+          />
+          <div className="space-y-1">
+            <Label htmlFor={`once_${prize.id}`} className="cursor-pointer">同じ人には 1 回まで</Label>
+            <p className="text-xs text-muted-foreground">一度この賞品に当たった人には、もう出しません（その人が当たった分は、はずれ・残念賞になります）。</p>
+          </div>
+        </div>
+      )}
       <div className="space-y-1.5">
         <Label>有効期限（当選日から N 日。空 = 無期限）</Label>
         <Input
@@ -339,6 +399,26 @@ export default function LotteryPrizeEditor({
         <Label>有効期限（固定日付。日数より優先）</Label>
         <Input type="date" value={prize.expires_at || ''} onChange={(e) => patch({ expires_at: e.target.value || undefined })} />
       </div>
+      {isInstant && (
+        <div className="space-y-1.5" data-slot="prize-valid-from">
+          <Label>使える日の開始（当選の N 日後から。空 = 当選した日から）</Label>
+          <Input
+            type="number"
+            min={1}
+            max={VALID_FROM_DAYS_MAX}
+            step={1}
+            value={prize.valid_from_days ?? ''}
+            onChange={(e) => {
+              const n = numberOrNull(e.target.value);
+              patch({ valid_from_days: n !== null && Number.isInteger(n) && n >= 1 ? Math.min(n, VALID_FROM_DAYS_MAX) : undefined });
+            }}
+            placeholder="例：1（翌日から）"
+          />
+          <p className="text-xs text-muted-foreground">
+            1 = 当選の翌日から使えます。その日より前は、当選画面に「ご利用開始」の日付を出し、お客様の「使用済みにする」も店舗の引換もできません。
+          </p>
+        </div>
+      )}
       <PrizeImageField prizeId={prize.id} value={prize.image_url} storeId={storeId} onChange={(url) => patch({ image_url: url })} />
       <div className="space-y-1.5">
         <Label>ランク色</Label>
@@ -365,6 +445,18 @@ export default function LotteryPrizeEditor({
         <Label>引換方法（結果画面・LINE メッセージに表示）</Label>
         <Textarea rows={2} value={prize.redeem_note || ''} onChange={(e) => patch({ redeem_note: e.target.value || undefined })} placeholder="例：店頭でこの画面をご提示ください" />
       </div>
+      <div className="md:col-span-2 space-y-1.5" data-slot="prize-tags">
+        <Label htmlFor={`prize_tags_${prize.id}`}>この賞品に当たった人に付けるタグ（任意）</Label>
+        <TagInput
+          id={`prize_tags_${prize.id}`}
+          value={prize.tags || []}
+          onChange={(tags) => patch({ tags: tags.length > 0 ? tags : undefined })}
+          storeId={storeId}
+        />
+        <p className="text-xs text-muted-foreground">
+          当選すると、その人の顧客情報にこのタグが付きます。配信の「配信先の条件」などで使えます。お客様の画面には出ません。
+        </p>
+      </div>
     </div>
   );
 
@@ -380,9 +472,9 @@ export default function LotteryPrizeEditor({
         <details className="rounded-md border bg-muted/30 px-3 py-2 text-sm" data-slot="lottery-advanced">
           <summary className="cursor-pointer select-none font-medium">
             詳細設定
-            {(adv.no_lose || adv.redistribute_on_sold_out) && (
+            {(adv.no_lose || adv.redistribute_on_sold_out || guaranteed.enabled) && (
               <span className="ml-2 text-xs font-normal text-[rgb(200,100,10)]">
-                {[adv.no_lose ? 'はずれ0%' : null, adv.redistribute_on_sold_out ? '確率変動' : null].filter(Boolean).join(' / ')} ON
+                {[adv.no_lose ? 'はずれ0%' : null, adv.redistribute_on_sold_out ? '確率変動' : null, guaranteed.enabled ? '必ず当たる回' : null].filter(Boolean).join(' / ')} ON
               </span>
             )}
           </summary>
@@ -430,6 +522,39 @@ export default function LotteryPrizeEditor({
                 </p>
               </div>
             </div>
+            <div className="flex items-start gap-2" data-slot="lottery-guaranteed-win">
+              <Checkbox
+                id="adv_guaranteed"
+                checked={guaranteed.enabled}
+                onCheckedChange={(checked) => onAdvancedChange({ ...adv, guaranteed_win: { enabled: checked === true, after_losses: guaranteed.after_losses } })}
+              />
+              <div className="space-y-1">
+                <Label htmlFor="adv_guaranteed" className="cursor-pointer">はずれが続いたら、次は必ず当たるようにする</Label>
+                <p className="text-xs text-muted-foreground">
+                  同じ人のはずれ（残念賞を含む）が決めた回数だけ続くと、その次の抽選は必ず当選になります。当たる賞品は、残っている賞品から設定した確率の比で選びます。
+                  残っている賞品が無いときは、ふつうの抽選になります。参加回数が「1 人 1 回」のフォームでは効きません。
+                </p>
+                {guaranteed.enabled && (
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <span>はずれが</span>
+                    <Input
+                      type="number"
+                      min={GUARANTEE_AFTER_LOSSES_MIN}
+                      max={GUARANTEE_AFTER_LOSSES_MAX}
+                      step={1}
+                      className="h-8 w-20"
+                      value={guaranteed.after_losses}
+                      onChange={(e) => {
+                        const n = numberOrNull(e.target.value);
+                        onAdvancedChange({ ...adv, guaranteed_win: resolveGuaranteedWin({ ...adv, guaranteed_win: { enabled: true, after_losses: n ?? guaranteed.after_losses } }) });
+                      }}
+                      aria-label="はずれが続く回数"
+                    />
+                    <span>回続いたら、{guaranteed.after_losses + 1} 回目は必ず当選</span>
+                  </div>
+                )}
+              </div>
+            </div>
           </div>
         </details>
       )}
@@ -443,6 +568,50 @@ export default function LotteryPrizeEditor({
           )}
         </div>
       )}
+
+      {isInstant && prizes.length > 0 && (() => {
+        const plan = simulateLotteryPlan({ prizes }, Number(planDraws));
+        return (
+          <details className="rounded-md border bg-muted/30 px-3 py-2 text-sm" data-slot="lottery-plan">
+            <summary className="cursor-pointer select-none font-medium">お試し計算（賞品が何日でなくなるか）</summary>
+            <div className="mt-3 space-y-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <Label htmlFor="plan_draws">1 日に抽選される回数（目安）</Label>
+                <Input id="plan_draws" type="number" min={0} step={1} className="h-8 w-24" value={planDraws} onChange={(e) => setPlanDraws(e.target.value)} />
+                <span className="text-xs text-muted-foreground">回</span>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="border-b text-left text-muted-foreground">
+                      <th className="py-1 pr-3 font-normal">賞品</th>
+                      <th className="py-1 pr-3 font-normal">1 日に出る数</th>
+                      <th className="py-1 pr-3 font-normal">在庫</th>
+                      <th className="py-1 font-normal">なくなるまで</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {plan.rows.map((r) => (
+                      <tr key={r.id} className="border-b last:border-0" data-slot="lottery-plan-row">
+                        <td className="py-1 pr-3">{r.name || '（名前なし）'}</td>
+                        <td className="py-1 pr-3 tabular-nums">約 {r.per_day} 個{r.capped && <span className="ml-1 text-[rgb(200,100,10)]">（1 日の上限）</span>}</td>
+                        <td className="py-1 pr-3 tabular-nums">{r.stock === null ? '無制限' : `${r.stock} 個`}</td>
+                        <td className="py-1 tabular-nums">{r.days_to_sell_out === null ? (r.stock === null ? 'なくならない' : '出ない') : `約 ${r.days_to_sell_out} 日`}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <p className="text-xs">
+                1 日の当選：<strong>約 {plan.wins_per_day} 個</strong> ／ はずれ：<strong>約 {plan.lose_per_day} 回</strong>
+              </p>
+              <p className="text-xs text-muted-foreground">
+                入力中の確率・在庫・1 日の上限から出した目安です（保存前でも計算します）。実際の結果は抽選なので前後します。在庫切れのあとの確率変動・「同じ人には 1 回まで」・「必ず当たる」は計算に入れていません。
+              </p>
+            </div>
+          </details>
+        );
+      })()}
 
       <div className="space-y-4">
         {prizes.map((prize, index) => (
