@@ -5,6 +5,7 @@ import type { LotteryConfig, LotteryForm, LotteryPrizeStockStatus } from '@/type
 import type { SurveyQuestion } from '@/types/survey';
 import SurveyQuestionEditor from '../Survey/SurveyQuestionEditor';
 import LotteryPrizeEditor from './LotteryPrizeEditor';
+import TagInput from '@/components/customers/TagInput';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Label } from '@/components/ui/label';
 import { Input } from '@/components/ui/input';
@@ -13,6 +14,9 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { LOTTERY_TEMPLATE_PLACEHOLDERS } from '@/lib/lottery-line-message';
 import { validateLotteryConfigForSave } from '@/lib/lottery-validation';
+import { LOTTERY_EXPIRY_DAYS_OPTIONS, resolveLotteryExpiryNotice } from '@/lib/lottery-expiry-notice';
+import { Button } from '@/components/ui/button';
+import { fetchWithAuth } from '@/lib/client-auth';
 
 interface LotteryFormEditorProps {
   form: LotteryForm;
@@ -58,6 +62,26 @@ export default function LotteryFormEditor({ form, onUpdate, userRole = 'service_
   const isDeferred = config.lottery_type === 'deferred';
   const prizesLocked = isDeferred && form.deferred_draw_status !== 'accepting';
   const errors = validateLotteryConfigForSave(config);
+  const expiryNotice = resolveLotteryExpiryNotice(config.messages);
+  const [noticeRunning, setNoticeRunning] = useState(false);
+  const [noticeResult, setNoticeResult] = useState('');
+  /** 保存済みの設定で、期限前のお知らせをいま見回る（staging の確認用） */
+  const runExpiryNotice = async () => {
+    if (noticeRunning) return;
+    setNoticeRunning(true);
+    setNoticeResult('');
+    try {
+      const res = await fetchWithAuth(`/api/lotteries/${form.id}/expiry-notices/run`, { method: 'POST' });
+      const json = await res.json().catch(() => null);
+      if (!res.ok) setNoticeResult((json && json.error) || '確認できませんでした');
+      else if (json.sent === 0 && json.failed === 0) setNoticeResult('いま知らせる当選はありませんでした');
+      else setNoticeResult(`${json.sent} 件に送りました${json.failed ? `（${json.failed} 件は送れませんでした）` : ''}`);
+    } catch {
+      setNoticeResult('確認できませんでした');
+    } finally {
+      setNoticeRunning(false);
+    }
+  };
 
   const setConfig = (patch: Partial<LotteryConfig>) => onUpdate({ ...form, config: { ...config, ...patch } });
   const setBasic = (patch: Partial<LotteryConfig['basic_info']>) => setConfig({ basic_info: { ...config.basic_info, ...patch } });
@@ -259,6 +283,18 @@ export default function LotteryFormEditor({ form, onUpdate, userRole = 'service_
               <Checkbox id="require_friend" checked={config.entry_rules.require_friend} onCheckedChange={(c) => setRules({ require_friend: c === true })} />
               <Label htmlFor="require_friend" className="cursor-pointer">公式 LINE の友だち追加を必須にする</Label>
             </div>
+            <div className="space-y-1.5" data-slot="lottery-entry-tags">
+              <Label htmlFor="lottery_entry_tags">参加した人に付けるタグ（任意）</Label>
+              <TagInput
+                id="lottery_entry_tags"
+                value={config.entry_rules.entry_tags || []}
+                onChange={(tags) => setRules({ entry_tags: tags.length > 0 ? tags : undefined })}
+                storeId={form.store_id}
+              />
+              <p className="text-xs text-muted-foreground">
+                当たり・はずれに関係なく、抽選に参加した人の顧客情報にこのタグが付きます。賞品ごとのタグは「賞品と確率」で決めます。保存するだけで効きます。
+              </p>
+            </div>
 
             <div className="space-y-2 border-t pt-5">
               <Label className="text-base">事前質問（任意・問数制限なし）</Label>
@@ -280,11 +316,12 @@ export default function LotteryFormEditor({ form, onUpdate, userRole = 'service_
             {!isDeferred && (
               <div className="space-y-2">
                 <Label>演出</Label>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
                   {([
                     { id: 'scratch', title: 'スクラッチ', desc: '指で削ると結果が見える' },
                     { id: 'gacha', title: 'ガチャ', desc: 'レバーを回してカプセルを開ける' },
                     { id: 'omikuji', title: 'おみくじ', desc: '筒を振ると棒が出て結果がわかる' },
+                    { id: 'roulette', title: 'ルーレット', desc: '円盤が回って、当たった所で止まる' },
                     { id: 'simple', title: 'シンプル', desc: 'ドラムロールのみ。軽量' },
                   ] as const).map((a) => (
                     <button
@@ -400,6 +437,41 @@ export default function LotteryFormEditor({ form, onUpdate, userRole = 'service_
               <p className="text-xs text-muted-foreground">
                 チェックを入れると、{isDeferred ? '応募' : '抽選'}の結果が出たときに、上のテキストを自動で LINE のトークに送ります（「LINE に結果を送る」ボタンは出しません）。チェックを入れないときは、お客様がボタンを押したときに送ります。自動で送れなかったときだけ、ボタンを出します。
               </p>
+            </div>
+            <div className="space-y-2 border-t pt-5" data-slot="lottery-expiry-notice">
+              <div className="flex items-center gap-2">
+                <Checkbox
+                  id="expiry_notice"
+                  checked={expiryNotice.enabled}
+                  onCheckedChange={(c) => setMsgs({ expiry_notice: { enabled: c === true, days_before: expiryNotice.days_before } })}
+                />
+                <Label htmlFor="expiry_notice" className="cursor-pointer">有効期限が近づいたら、お客様の LINE に知らせる</Label>
+              </div>
+              {expiryNotice.enabled && (
+                <div className="flex flex-wrap items-center gap-2 pl-6 text-sm">
+                  <span>期限の</span>
+                  <Select value={String(expiryNotice.days_before)} onValueChange={(v) => setMsgs({ expiry_notice: { enabled: true, days_before: Number(v) } })}>
+                    <SelectTrigger className="w-28"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      {LOTTERY_EXPIRY_DAYS_OPTIONS.map((d) => (
+                        <SelectItem key={d} value={String(d)}>{d} 日前</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <span>になったら知らせる</span>
+                </div>
+              )}
+              <p className="text-xs text-muted-foreground">
+                まだ使っていない当選のうち、有効期限のある賞品が対象です。1 つの当選につき 1 回だけ、1 日 1 回の見回りで送ります（賞品の名前・期限・引換コードのカード。当選したその日には送りません）。公式 LINE の通数を 1 通使います。保存するだけで効きます。
+              </p>
+              {expiryNotice.enabled && form.id && (
+                <div className="flex flex-wrap items-center gap-2 pl-6">
+                  <Button type="button" variant="outline" size="sm" onClick={runExpiryNotice} disabled={noticeRunning} data-slot="lottery-expiry-notice-run">
+                    {noticeRunning ? '確認中…' : '期限のお知らせを今すぐ確認'}
+                  </Button>
+                  {noticeResult && <span className="text-xs text-muted-foreground" data-slot="lottery-expiry-notice-result">{noticeResult}</span>}
+                </div>
+              )}
             </div>
             <div className="space-y-3 border-t pt-5">
               <div className="flex items-center gap-2">

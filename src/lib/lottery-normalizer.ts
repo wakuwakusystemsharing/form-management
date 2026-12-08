@@ -18,6 +18,9 @@ import type {
   LotteryType,
 } from '@/types/lottery';
 import type { SurveyQuestion } from '@/types/survey';
+import { resolveGuaranteedWin } from '@/lib/lottery-draw-rules';
+import { normalizeTags } from '@/lib/customer-chart';
+import { resolveLotteryExpiryNotice } from '@/lib/lottery-expiry-notice';
 
 export const LOTTERY_DEFAULT_THEME_COLOR = '#1b2a4e';
 
@@ -34,7 +37,7 @@ export const LOTTERY_DEFAULT_SUBMIT_TEXT = '抽選する';
 
 const LOTTERY_TYPES: LotteryType[] = ['instant', 'deferred'];
 const REDEEM_METHODS: LotteryRedeemMethod[] = ['code', 'qr'];
-const ANIMATIONS: LotteryAnimation[] = ['scratch', 'gacha', 'omikuji', 'simple'];
+const ANIMATIONS: LotteryAnimation[] = ['scratch', 'gacha', 'omikuji', 'roulette', 'simple'];
 const ENTRY_LIMITS: LotteryEntryLimit[] = ['once', 'daily', 'period_n'];
 const SCRATCH_STYLES: LotteryScratchStyle[] = ['silver', 'gold', 'image'];
 const FORM_STATUSES: LotteryFormStatus[] = ['active', 'inactive', 'paused'];
@@ -111,6 +114,14 @@ export function normalizeLotteryPrize(raw: unknown, index: number): LotteryPrize
   if (expiresAt !== undefined) prize.expires_at = expiresAt;
   const redeemNote = optStr(p.redeem_note);
   if (redeemNote !== undefined) prize.redeem_note = redeemNote;
+  // 当たり方の追加ルール（設定があるときだけ持つ）
+  const dailyMax = num(p.daily_max, 0);
+  if (Number.isInteger(dailyMax) && dailyMax >= 1) prize.daily_max = dailyMax;
+  if (p.once_per_user === true) prize.once_per_user = true;
+  const tags = normalizeTags(p.tags);
+  if (tags.length > 0) prize.tags = tags;
+  const validFrom = num(p.valid_from_days, 0);
+  if (Number.isInteger(validFrom) && validFrom >= 1) prize.valid_from_days = Math.min(validFrom, 60);
   return prize;
 }
 
@@ -201,6 +212,12 @@ export function normalizeLotteryConfig(raw: unknown): LotteryConfig {
     if (scheduled !== undefined) config.deferred.draw_scheduled_at = scheduled;
   }
   if (consolation) config.consolation_prize = consolation;
+  const entryTags = normalizeTags(rules.entry_tags);
+  if (entryTags.length > 0) config.entry_rules.entry_tags = entryTags;
+  // 必ず当たる回（設定があるときだけ持つ）
+  if (adv.guaranteed_win && typeof adv.guaranteed_win === 'object' && config.advanced) {
+    config.advanced.guaranteed_win = resolveGuaranteedWin({ ...config.advanced, guaranteed_win: adv.guaranteed_win as { enabled: boolean; after_losses: number } });
+  }
   if (config.entry_rules.limit === 'period_n') {
     const max = num(rules.period_max, 1);
     config.entry_rules.period_max = Number.isInteger(max) && max >= 1 ? max : 1;
@@ -209,6 +226,9 @@ export function normalizeLotteryConfig(raw: unknown): LotteryConfig {
   if (scratchImage !== undefined) config.presentation.scratch_image_url = scratchImage;
   const loseMessage = optStr(pres.lose_message);
   if (loseMessage !== undefined) config.presentation.lose_message = loseMessage;
+  if (msgs.expiry_notice && typeof msgs.expiry_notice === 'object') {
+    config.messages.expiry_notice = resolveLotteryExpiryNotice({ expiry_notice: msgs.expiry_notice as { enabled: boolean; days_before: number } });
+  }
   if (optStr(footer.label) && optStr(footer.url)) {
     config.messages.flex_footer_button = { label: str(footer.label), url: str(footer.url) };
   }

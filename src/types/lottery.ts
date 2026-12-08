@@ -10,7 +10,7 @@ import type { SurveyQuestion } from './survey';
 
 export type LotteryType = 'instant' | 'deferred';
 export type LotteryRedeemMethod = 'code' | 'qr';
-export type LotteryAnimation = 'scratch' | 'gacha' | 'omikuji' | 'simple';
+export type LotteryAnimation = 'scratch' | 'gacha' | 'omikuji' | 'roulette' | 'simple';
 export type LotteryEntryLimit = 'once' | 'daily' | 'period_n';
 export type LotteryScratchStyle = 'silver' | 'gold' | 'image';
 export type LotteryFormStatus = 'active' | 'inactive' | 'paused';
@@ -43,6 +43,14 @@ export interface LotteryPrize {
   expires_in_days?: number;   // 当選日から N 日で失効（expires_at と排他。両方あれば expires_at 優先）
   expires_at?: string;        // 固定の失効日 'YYYY-MM-DD'（その日の 23:59:59 JST まで有効）
   redeem_note?: string;       // 例: 店頭でこの画面をご提示ください
+  /** 1 日の上限: その日（日本時間）に出る数（1 以上。未設定 = 上限なし。即時抽選だけ。src/lib/lottery-draw-rules.ts） */
+  daily_max?: number;
+  /** 同じ賞品は 1 人 1 回まで: もう当たった人には、この賞品を出さない（即時抽選だけ） */
+  once_per_user?: boolean;
+  /** この賞品に当たった人の顧客に付けるタグ（src/lib/lottery-prize-extras.ts） */
+  tags?: string[];
+  /** 使える日の開始: 当選した日（日本時間）の N 日後から使える（1 以上。未設定 = 当選した日から。即時抽選だけ） */
+  valid_from_days?: number;
 }
 
 export interface LotteryConfig {
@@ -74,6 +82,8 @@ export interface LotteryConfig {
     require_friend: boolean;             // 友だち追加を必須にする
     when_sold_out: 'lose' | 'close';     // 全賞品在庫切れ時: はずれ扱い / 受付終了（即時のみ）
     pre_questions: SurveyQuestion[];     // 抽選前の質問（問数制限なし。アンケートの質問型を再利用）
+    /** 参加した人（当たり・はずれに関係なく）の顧客に付けるタグ */
+    entry_tags?: string[];
   };
   presentation: {
     animation: LotteryAnimation;
@@ -98,6 +108,8 @@ export interface LotteryConfig {
     push_flex_enabled: boolean;          // Bot からの当選カード push（店舗にチャネルアクセストークンが必要）
     /** 抽選を行ったら自動的に結果をチャットに送信する（既定 false。ON のとき「LINE に結果を送る」ボタンは出さない） */
     auto_send?: boolean;
+    /** 期限前のお知らせ: 使っていない当選の有効期限が近づいたら、お客様の LINE に 1 回知らせる（未設定 = OFF。days_before = 1 / 3 / 7） */
+    expiry_notice?: { enabled: boolean; days_before: number };
     flex_footer_button?: { label: string; url: string };
   };
   ui_settings: {
@@ -110,6 +122,8 @@ export interface LotteryConfig {
     no_lose: boolean;
     /** 賞品の在庫が 0 になったら、その確率を残っている賞品へ設定確率の比で上乗せする */
     redistribute_on_sold_out: boolean;
+    /** 必ず当たる回: はずれ（残念賞を含む）が after_losses 回続いたら、次は必ず当選にする（未設定 = OFF） */
+    guaranteed_win?: { enabled: boolean; after_losses: number };
   };
 }
 
@@ -152,6 +166,8 @@ export interface LotteryEntry {
   answers: Record<string, unknown> | null; // 事前質問の回答
   message_sent: boolean;                 // LIFF sendMessages 完了
   push_sent: boolean;                    // Bot Flex push 完了
+  /** 期限前のお知らせを送った日時（送っていなければ null / 列が無い環境では undefined） */
+  expiry_notified_at?: string | null;
   user_agent: string | null;
   entered_at: string;
   created_at: string;
@@ -183,6 +199,10 @@ export interface LotteryDrawResponse {
   >;
   /** 表示用: drawn かつ有効期限切れなら true */
   is_expired: boolean;
+  /** 使える日の開始（ISO）。設定の無い賞品・はずれは null */
+  valid_from?: string | null;
+  /** まだ使えない（使える日の開始より前の、引換前の当選） */
+  is_before_valid_from?: boolean;
   prize: LotteryPrize | null;
   message_text: string;
   second_message: { enabled: boolean; text: string } | null;
@@ -198,4 +218,6 @@ export interface LotteryPrizeStockStatus {
   stock: number | null;      // 設定上の在庫（null = 無制限）
   issued: number;            // 発行済み（cancelled を除く当選数）
   remaining: number | null;  // stock - issued（0 以上）。無制限は null
+  /** 今日（日本時間）の当選数。1 日の上限を持つ賞品があるフォームだけ付く */
+  issued_today?: number;
 }

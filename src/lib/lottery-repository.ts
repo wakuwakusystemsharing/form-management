@@ -110,6 +110,7 @@ export function toLotteryEntry(row: Record<string, unknown>): LotteryEntry {
     answers,
     message_sent: row.message_sent === true,
     push_sent: row.push_sent === true,
+    expiry_notified_at: str(row.expiry_notified_at),
     user_agent: str(row.user_agent),
     entered_at: str(row.entered_at) ?? nowIso(),
     created_at: str(row.created_at) ?? nowIso(),
@@ -455,22 +456,113 @@ export async function updateLotteryEntry(entryId: string, patch: LotteryEntryPat
   return data ? toLotteryEntry(data) : null;
 }
 
-/** 賞品ごとの発行数（cancelled を除く）。在庫判定に使う */
-export async function countPrizeEntries(formId: string): Promise<Record<string, number>> {
+// ---------------------------------------------------------------------------
+// 期限前のお知らせ
+// ---------------------------------------------------------------------------
+
+/** 期限前のお知らせを ON にしている抽選フォーム（店舗・フォームで絞れる）。読めなかったときは空 */
+export async function listLotteryFormsWithExpiryNotice(filter: { storeId?: string | null; formId?: string | null } = {}): Promise<LotteryForm[]> {
+  const on = (f: LotteryForm) => f.config.messages.expiry_notice?.enabled === true;
+  if (isLocal()) {
+    return readJsonFile<Record<string, unknown>>(FORMS_FILE)
+      .filter((f) => (!filter.storeId || f.store_id === filter.storeId) && (!filter.formId || f.id === filter.formId))
+      .map(normalizeLotteryForm)
+      .filter(on);
+  }
+  try {
+    const client = requireAdminClient();
+    const forms: LotteryForm[] = [];
+    for (let from = 0; ; from += 1000) {
+      let query = client.from('lottery_forms').select('*');
+      if (filter.storeId) query = query.eq('store_id', filter.storeId);
+      if (filter.formId) query = query.eq('id', filter.formId);
+      const { data, error } = await query.order('id', { ascending: true }).range(from, from + 999);
+      if (error) return [];
+      const rows = (data || []) as Record<string, unknown>[];
+      forms.push(...rows.map(normalizeLotteryForm).filter(on));
+      if (rows.length < 1000) break;
+    }
+    return forms;
+  } catch {
+    return [];
+  }
+}
+
+/** 引換前で、有効期限が now より後・until まで・まだ知らせていない当選。列が無い環境・読めなかったときは空 */
+export async function listEntriesForExpiryNotice(formId: string, now: Date, until: Date): Promise<LotteryEntry[]> {
+  if (isLocal()) {
+    return readJsonFile<Record<string, unknown>>(ENTRIES_FILE)
+      .map(toLotteryEntry)
+      .filter((e) => e.lottery_form_id === formId && e.status === 'drawn' && !e.expiry_notified_at && !!e.expires_at
+        && new Date(e.expires_at).getTime() > now.getTime() && new Date(e.expires_at).getTime() <= until.getTime());
+  }
+  try {
+    const { data, error } = await requireAdminClient()
+      .from('lottery_entries')
+      .select('*')
+      .eq('lottery_form_id', formId)
+      .eq('status', 'drawn')
+      .is('expiry_notified_at', null)
+      .gt('expires_at', now.toISOString())
+      .lte('expires_at', until.toISOString())
+      .order('expires_at', { ascending: true })
+      .limit(1000);
+    if (error) return [];
+    return ((data || []) as Record<string, unknown>[]).map(toLotteryEntry);
+  } catch {
+    return [];
+  }
+}
+
+/** 期限前のお知らせを送る権利を確保する（引換前・まだ知らせていないときだけ true）。先に確保してから送る = 二重に送らない */
+export async function claimLotteryExpiryNotice(entryId: string, now: Date): Promise<boolean> {
+  if (isLocal()) {
+    const rows = readJsonFile<Record<string, unknown>>(ENTRIES_FILE);
+    const idx = rows.findIndex((e) => e.id === entryId);
+    if (idx === -1 || rows[idx].status !== 'drawn' || rows[idx].expiry_notified_at) return false;
+    rows[idx] = { ...rows[idx], expiry_notified_at: now.toISOString() };
+    writeJsonFile(ENTRIES_FILE, rows);
+    return true;
+  }
+  try {
+    const { data, error } = await requireAdminClient()
+      .from('lottery_entries')
+      .update({ expiry_notified_at: now.toISOString() })
+      .eq('id', entryId)
+      .eq('status', 'drawn')
+      .is('expiry_notified_at', null)
+      .select('id')
+      .maybeSingle();
+    return !error && !!data;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 賞品ごとの発行数（cancelled を除く）。在庫判定に使う。
+ * since を渡すと、その時刻から後に参加した分だけを数える（賞品ごとの 1 日の上限 = 今日の当選数）
+ */
+export async function countPrizeEntries(formId: string, since?: Date): Promise<Record<string, number>> {
   const counts: Record<string, number> = {};
   if (isLocal()) {
+    const sinceMs = since ? since.getTime() : null;
     for (const e of await listEntriesForForm(formId)) {
-      if (e.prize_id && e.status !== 'cancelled') counts[e.prize_id] = (counts[e.prize_id] ?? 0) + 1;
+      if (!e.prize_id || e.status === 'cancelled') continue;
+      if (sinceMs !== null && !(new Date(e.entered_at).getTime() >= sinceMs)) continue;
+      counts[e.prize_id] = (counts[e.prize_id] ?? 0) + 1;
     }
     return counts;
   }
   const client = requireAdminClient();
-  const { data, error } = await client
+  let query = client
     .from('lottery_entries')
     .select('prize_id')
     .eq('lottery_form_id', formId)
     .not('prize_id', 'is', null)
     .neq('status', 'cancelled');
+  if (since) query = query.gte('entered_at', since.toISOString());
+  const { data, error } = await query;
   if (error) throw new Error(`在庫の確認に失敗しました: ${error.message}`);
   for (const row of data || []) {
     const id = row.prize_id as string;

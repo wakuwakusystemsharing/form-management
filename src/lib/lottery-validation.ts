@@ -6,6 +6,7 @@
 import type { LotteryConfig } from '@/types/lottery';
 import type { SurveyQuestion } from '@/types/survey';
 import { validatePrizes } from '@/lib/lottery-engine';
+import { prizeValidFromDays } from '@/lib/lottery-prize-extras';
 
 /**
  * 保存（PUT）時の config 検証。エラー文言の配列を返す（空 = OK）。
@@ -25,6 +26,14 @@ export function validateLotteryConfigForSave(config: LotteryConfig): string[] {
     const s = new Date(period.start_at).getTime();
     const e = new Date(period.end_at).getTime();
     if (!Number.isNaN(s) && !Number.isNaN(e) && s > e) errors.push('受付期間の開始日時が終了日時より後になっています');
+  }
+  // 使える日の開始が、有効期限（当選日から N 日）より後だと、使える日が 1 日も無い
+  for (const p of [...config.prizes, ...(config.consolation_prize ? [config.consolation_prize] : [])]) {
+    const from = prizeValidFromDays(p);
+    if (from === null || p.expires_at) continue;
+    if (typeof p.expires_in_days === 'number' && from > p.expires_in_days) {
+      errors.push(`「${p.name || '賞品'}」の使える日の開始（${from} 日後）が、有効期限（${p.expires_in_days} 日）より後になっています`);
+    }
   }
   const seenQuestionIds = new Set<string>();
   for (const q of config.entry_rules.pre_questions) {

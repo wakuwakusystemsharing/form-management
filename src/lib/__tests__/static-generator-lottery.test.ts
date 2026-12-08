@@ -274,6 +274,44 @@ describe('StaticLotteryGenerator', () => {
     expect(off).toContain('"allow_self_redeem":false');
   });
 
+  it('使える日の開始: まだ使えない当選には「ご利用開始」を出し、使用済みにするボタンを出さない', () => {
+    const html = gen.generateHTML(makeForm(), 'production');
+    expect(html).toContain('result.is_before_valid_from === true');
+    expect(html).toContain('ご利用開始');
+    expect(html).toContain('validFromNote');
+    // まだ使えないときは、使用済みにするボタンより先に案内を出す
+    expect(html.indexOf('if (notYet) {')).toBeLessThan(html.indexOf('selfRedeemButton'));
+  });
+
+  it('顧客に付けるタグ（店舗の中だけで使う設定）は、お客様のフォームに入れない', () => {
+    const form = makeForm({
+      prizes: [{ id: 'a', name: 'A賞', probability: 10, stock: 3, tags: ['ひみつのタグ'], valid_from_days: 1 }],
+      consolation_prize: { id: 'z', name: '残念賞', tags: ['ざんねんタグ'] },
+      entry_rules: { limit: 'once', require_friend: false, when_sold_out: 'lose', pre_questions: [], entry_tags: ['さんかタグ'] },
+    });
+    const html = gen.generateHTML(form, 'production');
+    expect(html).not.toContain('ひみつのタグ');
+    expect(html).not.toContain('ざんねんタグ');
+    expect(html).not.toContain('さんかタグ');
+  });
+
+  it('ルーレット: 円盤・針・まん中のボタンを出し、賞品から区切りを作って当たった所で止める', () => {
+    const html = gen.generateHTML(makeForm({ presentation: { animation: 'roulette' } }), 'production');
+    expect(html).toContain('id="roulette"');
+    expect(html).toContain('id="rouletteWheel"');
+    expect(html).toContain('roulette-pointer');
+    expect(html).toContain('function buildRoulette()');
+    expect(html).toContain('function startRoulette()');
+    expect(html).toContain("else if (anim === 'roulette') startRoulette();");
+    // 区切りは 賞品 + はずれ（残念賞があれば残念賞）。当たった区切りのまん中で止める
+    expect(html).toContain('function rouletteSegments()');
+    expect(html).toContain('function rouletteTargetIndex(result, segs)');
+    // ほかの演出のフォームには、円盤を出さない
+    expect(gen.generateHTML(makeForm(), 'production')).not.toContain('id="roulette"');
+    // 「動きを減らす」設定の端末では回さない
+    expect(html).toMatch(/prefers-reduced-motion[\s\S]*roulette-wheel/);
+  });
+
   it('不正なテーマカラーは既定色に落とす', () => {
     const html = gen.generateHTML(makeForm({ basic_info: { title: 'T', liff_id: 'x', theme_color: 'javascript:alert(1)' } }), 'production');
     expect(html).toContain('--primary-color: #1b2a4e;');

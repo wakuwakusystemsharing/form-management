@@ -18,6 +18,8 @@ import { pushLineMessages } from '@/lib/line-push';
 import { buildQrImageUrl } from '@/lib/lottery-qr';
 import { listEntriesForForm, redeemCodeExists, updateLotteryEntry, updateLotteryForm } from '@/lib/lottery-repository';
 import type { LotteryStoreInfo } from '@/lib/lottery-service';
+import { applyLotteryTags } from '@/lib/lottery-tags-apply';
+import { collectLotteryTags } from '@/lib/lottery-prize-extras';
 import type { LotteryEntry, LotteryForm, LotteryPrize } from '@/types/lottery';
 
 export type DeferredResult<T> = { ok: true; data: T } | { ok: false; status: number; error: string };
@@ -191,6 +193,8 @@ export async function confirmDeferredWinners(
         expires_at: computeExpiresAt(prize, now),
       };
       const updated = (await updateLotteryEntry(e.id, patch)) ?? { ...e, ...patch };
+      // 当たった賞品のタグを顧客に足す（参加した人のタグは、応募のときに付けている）
+      await applyLotteryTags(form.store_id, e.line_user_id, collectLotteryTags(form.config, prize.id, { entry: false }));
       const ok = await pushWinner(form, store, updated, prize, options.baseUrl);
       if (ok) {
         await updateLotteryEntry(e.id, { push_sent: true });
