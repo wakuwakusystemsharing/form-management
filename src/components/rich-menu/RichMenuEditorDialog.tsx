@@ -289,7 +289,7 @@ export default function RichMenuEditorDialog({ open, storeId, menu, forms, messa
                   {ruleUnavailable && <p className="rounded-md border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900">{ruleUnavailable}（保存はできます）</p>}
                   <AudienceEditor value={input.rule.audience} onChange={(audience) => patch({ rule: { ...(input.rule as NonNullable<RichMenuInput['rule']>), audience } })} options={audienceOptions} />
                   <p className="rounded-md bg-muted/50 px-3 py-2 text-xs" data-slot="rich-menu-audience-text">
-                    {isRuleEmpty(input.rule) ? '条件を 1 つ以上選んでください。' : `出す相手: ${describeAudience(input.rule.audience, { formName: (id) => forms.find((f) => f.id === id)?.name ?? id })}`}
+                    {isRuleEmpty(input.rule) ? '条件を 1 つ以上選んでください。' : `出す相手: ${describeAudience(input.rule.audience, { formName: (id) => forms.find((f) => f.id === id)?.name ?? id, planName: (id) => audienceOptions.ticketPlans?.find((p) => p.id === id)?.name ?? '回数券' })}`}
                   </p>
                   <p className="text-xs text-muted-foreground">
                     条件に合うお客様には、全員向けのメニューの代わりに、このメニューが出ます。条件に合わなくなると、全員向けのメニューに戻ります。LINE と連携しているお客様だけが対象です。

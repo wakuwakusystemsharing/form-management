@@ -610,7 +610,7 @@ export async function syncRichMenuAssignments(storeId: string, deps: { api?: Ric
   let desired = new Map<string, RichMenuAssignment>();
   if (published.length > 0) {
     const source = await loadAudienceSource(storeId);
-    const facts = buildCustomerFacts({ customers: source.customers, reservations: source.reservations, visits: source.visits, surveys: source.surveys, today: jstDateOf(now) });
+    const facts = buildCustomerFacts({ customers: source.customers, reservations: source.reservations, visits: source.visits, surveys: source.surveys, tickets: source.tickets, today: jstDateOf(now) });
     desired = planRichMenuAssignments({ menus: published, customers: source.customers, facts, now });
   }
   const diff = diffRichMenuAssignments(current, desired);

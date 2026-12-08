@@ -18,6 +18,7 @@ import AudienceEditor, { type AudienceOptions } from './AudienceEditor';
 import BroadcastItemsEditor, { type ItemJsonState } from './BroadcastItemsEditor';
 import { describeAudience, normalizeAudience } from '@/lib/broadcast-audience';
 import { AUTOMATION_TEMPLATES, AUTOMATION_WINDOW_DAYS, describeAutomationTrigger } from '@/lib/broadcast-automation';
+import { AUTOMATION_TICKET_WINDOW_DAYS, TICKET_REMAINING_MAX, TICKET_TRIGGER_EVENTS, TICKET_WITHIN_DAYS_MAX } from '@/lib/broadcast-tickets';
 import { VISIT_CYCLE_MAX_DAYS, VISIT_CYCLE_MIN_DAYS, VISIT_CYCLE_OFFSET_MAX } from '@/lib/broadcast-visit-cycle';
 import {
   CANCEL_OPENING_BUTTON_MAX,
@@ -268,7 +269,7 @@ function WeeklyAvailabilityCardEditor({ trigger, onChange }: { trigger: WeeklyAv
 }
 
 /** きっかけごとの入力欄 */
-function TriggerFields({ trigger, onChange, tags, forms, staff, automationTime }: { trigger: AutomationTrigger; onChange: (t: AutomationTrigger) => void; tags: string[]; forms: Array<{ id: string; name: string }>; staff: Array<{ id: string; name: string }>; automationTime: string }) {
+function TriggerFields({ trigger, onChange, tags, forms, plans, staff, automationTime }: { trigger: AutomationTrigger; onChange: (t: AutomationTrigger) => void; tags: string[]; forms: Array<{ id: string; name: string }>; plans: Array<{ id: string; name: string }>; staff: Array<{ id: string; name: string }>; automationTime: string }) {
   switch (trigger.type) {
     case 'dormant':
       return (
@@ -326,6 +327,34 @@ function TriggerFields({ trigger, onChange, tags, forms, staff, automationTime }
             </div>
           )}
           <p className="text-[11px] text-amber-700">選んだタグのどれかが付いているお客様に、タグごとに 1 回送ります。ON にした時点ですでにタグが付いているお客様にも送られるので、下の人数を確認してください。</p>
+        </div>
+      );
+    case 'ticket':
+      return (
+        <div className="space-y-2" data-slot="ticket-trigger-fields">
+          <div className="flex flex-wrap gap-1">
+            {TICKET_TRIGGER_EVENTS.map((e) => (
+              <Chip key={e.id} active={trigger.event === e.id} onClick={() => onChange({ ...trigger, event: e.id })}>{e.label}</Chip>
+            ))}
+          </div>
+          {trigger.event === 'low' && (
+            <div className="flex flex-wrap items-center gap-2 text-xs">残りが <NumberInput value={trigger.remaining_max} min={1} max={TICKET_REMAINING_MAX} suffix="回以下になったら送る" onChange={(remaining_max) => onChange({ ...trigger, remaining_max })} /></div>
+          )}
+          {trigger.event === 'expiring' && (
+            <div className="flex flex-wrap items-center gap-2 text-xs">期限まで <NumberInput value={trigger.within_days} min={1} max={TICKET_WITHIN_DAYS_MAX} suffix="日以内になったら送る" onChange={(within_days) => onChange({ ...trigger, within_days })} /></div>
+          )}
+          {plans.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1 text-xs">
+              <span className="mr-1 text-muted-foreground">種類:</span>
+              <Chip active={trigger.plan_ids.length === 0} onClick={() => onChange({ ...trigger, plan_ids: [] })}>すべての種類</Chip>
+              {plans.map((p) => (
+                <Chip key={p.id} active={trigger.plan_ids.includes(p.id)} onClick={() => onChange({ ...trigger, plan_ids: trigger.plan_ids.includes(p.id) ? trigger.plan_ids.filter((x) => x !== p.id) : [...trigger.plan_ids, p.id] })}>{p.name}</Chip>
+              ))}
+            </div>
+          )}
+          {trigger.event === 'low' && <p className="text-[11px] text-amber-700">回数券 1 枚につき 1 回送ります。通い放題の券は対象外です。ON にした時点ですでに残りが少ないお客様にも送られるので、下の人数を確認してください。</p>}
+          {trigger.event === 'expiring' && <p className="text-[11px] text-amber-700">回数券 1 枚につき 1 回送ります（期限を延ばすと、新しい期限が近づいたときにもう一度送ります）。ON にした時点ですでに期限が近いお客様にも送られます。「回数券」の画面の「期限が近づいたら知らせる」も ON の店舗では、お知らせが 2 通届くので、どちらかにしてください。</p>}
+          {trigger.event === 'used_up' && <p className="text-[11px] text-muted-foreground">最後の 1 回を使ってから {AUTOMATION_TICKET_WINDOW_DAYS} 日以内で、ほかに使える回数券を持っていないお客様に、回数券 1 枚につき 1 回送ります。使った次の判定（翌日ごろ）で送られます。</p>}
         </div>
       );
     case 'visit_cycle': {
@@ -624,6 +653,10 @@ export default function BroadcastAutomationPanel({ storeId, options, messages, s
   };
 
   const formName = (id: string) => options.forms.find((f) => f.id === id)?.name ?? id;
+  const ticketPlans = options.ticketPlans ?? [];
+  const planName = (id: string) => ticketPlans.find((p) => p.id === id)?.name ?? '回数券';
+  // 回数券のきっかけは、回数券の種類がある店舗にだけ出す
+  const templates = AUTOMATION_TEMPLATES.filter((t) => t.id !== 'ticket' || ticketPlans.length > 0);
   const hasEnabled = rules.some((r) => r.enabled);
 
   return (
@@ -640,7 +673,7 @@ export default function BroadcastAutomationPanel({ storeId, options, messages, s
           </div>
           <div className="flex flex-wrap items-center gap-1">
             <span className="mr-1 text-xs text-muted-foreground">テンプレートから作る:</span>
-            {AUTOMATION_TEMPLATES.map((t) => (
+            {templates.map((t) => (
               <Button key={t.id} type="button" size="sm" variant="outline" className="h-7 text-xs" title={t.description} onClick={() => openEditor(null, t)}>＋ {t.label}</Button>
             ))}
           </div>
@@ -667,8 +700,8 @@ export default function BroadcastAutomationPanel({ storeId, options, messages, s
                   <Badge variant="outline" className={r.enabled ? 'border-green-300 bg-green-50 text-green-700' : 'text-muted-foreground'} data-slot="status-chip">{r.enabled ? 'ON' : 'OFF'}</Badge>
                 </div>
                 {r.trigger.type === 'weekly_availability' && <p className="text-xs text-muted-foreground">予約フォーム: {r.trigger.form_id ? formName(r.trigger.form_id) : '未選択'}</p>}
-                <p className="text-xs text-muted-foreground">きっかけ: {describeAutomationTrigger(r.trigger)}{r.resend_after_days ? `（次に送るまで ${r.resend_after_days} 日あける）` : ''}</p>
-                {Object.keys(r.audience).length > 0 && <p className="text-xs text-muted-foreground">絞り込み: {describeAudience(r.audience, { formName })}</p>}
+                <p className="text-xs text-muted-foreground">きっかけ: {describeAutomationTrigger(r.trigger, { planName })}{r.resend_after_days ? `（次に送るまで ${r.resend_after_days} 日あける）` : ''}</p>
+                {Object.keys(r.audience).length > 0 && <p className="text-xs text-muted-foreground">絞り込み: {describeAudience(r.audience, { formName, planName })}</p>}
                 <p className="text-xs text-muted-foreground">内容: {r.trigger.type === 'reservation_cancelled' || r.trigger.type === 'weekly_availability' ? `「${r.trigger.card.title}」カード${r.items.length > 0 ? ` + ${describeBroadcastItems(r.items)}` : ''}` : describeBroadcastItems(r.items)}</p>
                 <p className="text-xs tabular-nums">直近 30 日の送信 {recent[r.id] ?? 0} 人{r.last_run_date ? ` ・ 最後の判定 ${r.last_run_date}` : ''}</p>
               </div>
@@ -699,11 +732,11 @@ export default function BroadcastAutomationPanel({ storeId, options, messages, s
                 <section className="space-y-3 rounded-lg border p-3">
                   <h4 className="text-sm font-medium">① きっかけ</h4>
                   <div className="flex flex-wrap gap-1">
-                    {AUTOMATION_TEMPLATES.map((t) => (
+                    {AUTOMATION_TEMPLATES.filter((t) => t.id !== 'ticket' || ticketPlans.length > 0 || trigger.type === 'ticket').map((t) => (
                       <Chip key={t.id} active={trigger.type === t.id} onClick={() => { if (trigger.type !== t.id) setTrigger(t.trigger); }}>{t.label}</Chip>
                     ))}
                   </div>
-                  <TriggerFields trigger={trigger} onChange={setTrigger} tags={options.tags} forms={options.forms} staff={preview?.staff ?? []} automationTime={automationTime} />
+                  <TriggerFields trigger={trigger} onChange={setTrigger} tags={options.tags} forms={options.forms} plans={ticketPlans} staff={preview?.staff ?? []} automationTime={automationTime} />
                   <div className="flex flex-wrap items-center gap-2 text-xs">
                     同じお客様に次に送るまで
                     <Input type="number" inputMode="numeric" min={1} value={resend} onChange={(e) => setResend(e.target.value.replace(/[^0-9]/g, ''))} placeholder="—" className="h-8 w-20 text-xs" />

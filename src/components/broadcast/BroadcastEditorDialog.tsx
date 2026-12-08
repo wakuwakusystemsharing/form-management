@@ -453,7 +453,7 @@ export default function BroadcastEditorDialog({ storeId, open, initial, options,
         {confirmOpen && estimate && (
           <div className="space-y-2 border-t bg-amber-50 px-5 py-3 text-sm" data-slot="broadcast-confirm">
             <p className="font-medium">送信前の確認</p>
-            <p className="text-xs text-muted-foreground">配信先: {describeAudience(normalizeAudience(audience), { formName: (id) => options.forms.find((f) => f.id === id)?.name ?? id })}</p>
+            <p className="text-xs text-muted-foreground">配信先: {describeAudience(normalizeAudience(audience), { formName: (id) => options.forms.find((f) => f.id === id)?.name ?? id, planName: (id) => options.ticketPlans?.find((p) => p.id === id)?.name ?? '回数券' })}</p>
             <ul className="space-y-0.5 text-xs">
               {summary.map((line, i) => (
                 <li key={i} className={estimate.quota.exceeds && i > 0 ? 'text-destructive' : undefined}>{line}</li>

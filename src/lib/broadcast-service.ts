@@ -151,6 +151,7 @@ async function selectRecipients(storeId: string, audience: BroadcastAudience, no
     reservations: !!audience.menus || !!audience.forms || audience.upcoming_reservation !== undefined,
     visits: !!audience.menus,
     surveys: !!audience.survey,
+    tickets: !!audience.tickets,
   });
   const facts = buildCustomerFacts({ ...src, today: jstDateOf(now) });
   return selectAudience(src.customers, facts, audience, now);

@@ -467,7 +467,7 @@ EMAIL_FROM_ADDRESS=                     # 例: 予約通知 <noreply@send.your-d
 - `?tab=customers&customerId=...` で顧客詳細を直接開ける
 - **この節の「PC は Card・テーブル」「スマホだけチップ」は、下の「店舗管理者ページの『顧客管理』タブ」で置き換えた**（一覧はスマホ・パソコンとも同じ 1 人 1 行。`MobileSheet`・固定の「追加」ボタン・`?customerId=` はそのまま）
 
-**回数券（第 1 弾 = 店舗側の台帳（種類・渡す・使う・履歴・残りの表示）、第 2 弾 = LINE での残り確認・使ったあと / 期限前のお知らせ、第 3 弾 = 予約フォームで回数券を使う（予約した時点で減らす・キャンセルで戻す）。オンライン購入・分析・配信の条件 は未実装）:**
+**回数券（第 1 弾 = 店舗側の台帳（種類・渡す・使う・履歴・残りの表示）、第 2 弾 = LINE での残り確認・使ったあと / 期限前のお知らせ、第 3 弾 = 予約フォームで回数券を使う（予約した時点で減らす・キャンセルで戻す）。第 4 弾 = 配信の条件・自動配信のきっかけに回数券。オンライン購入・分析 は未実装）:**
 - 店頭で売った回数券を、お客様ごとに記録して残りと期限を管理する。**支払いは扱わない**（金額は記録だけ。売上・分析には入れない）。**店舗が手で減らした回数**は、予約のキャンセルでも自動では戻さない（戻すときは履歴の「取り消す」。予約フォームでお客様が使った回数は自動で戻る = 下の「第 3 弾」）
 - 券の形は 2 つ（`TicketKind`）: `count` = 回数型（使うたびに 1 回減る。残り = `total_count − used_count`）/ `period` = 期間型（通い放題。期限まで何回でも。`used_count` は使った回数の記録で、止めない）。**券は渡した時点の名前・回数・金額を持つ**（あとで種類を変えても、渡し済みの券は変わらない）
 - 状態は保存せずに毎回出す（`ticketState(ticket, today)` → `active` / `used_up` / `expired` = 期限の日を過ぎた（期限の日はまだ使える）/ `closed` = 終了（途中解約など。`status` 列はこれだけを持つ））。使える券だけ「回数券を使う」を押せる（`ticketUseBlocker`）
@@ -501,6 +501,14 @@ EMAIL_FROM_ADDRESS=                     # 例: 予約通知 <noreply@send.your-d
   - 予約詳細の基本情報に「回数券」の行（`ticketUseRowText`）。回数券の欄には、今までどおり「この予約で使用済み」と出る（履歴に予約の ID があるため）
   - マイグレーション `20261209000000_add_ticket_booking.sql`（`ticket_plans.menu_names` / `count_sales`。**staging / production へは Dashboard の SQL Editor で手動適用**。未適用でも、既定の値（どのメニューにも使える・売上に入れる）のままなら種類の作成・変更も予約フォームでの利用も動く = `planColumns` が既定の値の列を送らない。使えるメニューを選ぶ・売上に入れない を保存しようとすると理由が出る）。**予約側は DB の変更なし**（`customer_info` の JSONB）
   - Vitest: `ticket-booking.test.ts` / `ticket-booking.local.test.ts` / `ticket-booking-static-form.test.ts` / `ticket-booking-display.test.ts`
+- **配信の条件・自動配信のきっかけに回数券（第 4 弾）**: 純粋ロジック `src/lib/broadcast-tickets.ts`。**DB・Edge Function の変更なし**
+  - **配信先の条件** `BroadcastAudience.tickets = { state, remaining_max?, within_days?, plan_ids? }`（型 `TicketAudience`）: `have` = いま使える券を持っている / `none` = 持っていない（一度も持ったことのない人も含む）/ `low` = 使える**回数型**の券の残りが N 回以下（**通い放題は含めない**）/ `expiring` = 使える券の期限まで N 日以内（期限の日を含む。期限の無い券は含めない）/ `ended` = 使い切った・期限が切れた券があり、使える券は無い（**店舗が「終了」にした券は数えない**）。`plan_ids` を入れると、その種類の券だけを見る。券の状態は `ticketState` と同じ（保存せずに毎回出す）。判定 `matchTicketAudience(facts.tickets, 条件, 今日)`、要約 `describeTicketAudience`（`describeAudience(a, { planName })`）
+  - **券は、回数券の条件・きっかけを使うときだけ読む**: `loadAudienceSource(storeId, { …, tickets: !!audience.tickets })` → `AudienceSource.tickets`（`listTickets` = 終了にした券も含む全部。**読めなかったとき・表が無い環境では空** = 回数券の条件にはだれも合わない / 「持っていない」には全員が合う）→ `buildCustomerFacts({ …, tickets })` が `CustomerFacts.tickets`（`CustomerTicketFact[]`）にまとめる。**配信の条件を足すときは、`loadAudienceSource` を呼んでいる所（配信の見積り・自動配信 4 か所）の `need` も足す**
+  - 編集は `AudienceEditor` の「回数券」（`data-slot="audience-tickets"`）。**回数券の種類が 1 つも無い店舗では、「条件を追加」に出さない**（`AudienceOptions.ticketPlans` = `GET /api/stores/{storeId}/tickets` の `plans` → `ticketPlanOptions`。停止中の種類も選べる）
+  - **リッチメニューの「お客様ごとの切り替え」でも同じ条件が使える**（同じ `AudienceEditor` / `matchAudience`。見直しは既定の `loadAudienceSource(storeId)` = 券も読む）。回数券を渡した・使った・手直ししたあと（`POST / PATCH .../tickets`）に `scheduleRichMenuSync(storeId)` を呼ぶ。予約フォームで使ったぶんは、予約のあとの見直しで拾う
+  - **自動配信のきっかけ** `{ type: 'ticket', event, remaining_max, within_days, plan_ids }`（テンプレートの 9 つ目「回数券の残り・期限に合わせて」。**回数券の種類がある店舗にだけ出す**。1 日 1 回の判定の中で動く）: `low` = 残りが N 回以下（marker `ticket:low:{券ID}`）/ `expiring` = 期限まで N 日以内（`ticket:exp:{券ID}:{期限}` = 期限を延ばすと、もう一度）/ `used_up` = 使い切ってから `AUTOMATION_TICKET_WINDOW_DAYS` = 14 日以内（券の `updated_at` で見る）で、使える券を持っていない人（`ticket:end:{券ID}`）。**券ごとに 1 回**: `ticketTriggerMarkers` が券ごとの marker を返し、`pickAutomationTargets` がまだ送っていない最初の 1 枚を使う（`evaluateAutomationTrigger` は顧客だけを見るので、回数券では使わない）。`low` / `expiring` は、ON にした時点ですでに当たっている人にも送る（画面に注意書き）。編集は `BroadcastAutomationPanel` の `TriggerFields`（`data-slot="ticket-trigger-fields"`）
+  - **第 2 弾の「期限が近づいたら知らせる」とは別物**（そちらは決まった文面。両方 ON だと 2 通届く = 画面に注意書き）
+  - Vitest: `broadcast-tickets.test.ts` / `broadcast-tickets.local.test.ts`
 - **注意（機能ガイドの「つまずきやすい所」にも書いた）**: 有効期限が 6 か月を超える回数券は届出が必要になることがあり、長期・高額のコースにはクーリングオフ・途中解約の決まりがある。システムは記録までで、売り方の判断は店舗に確認してもらう
 - Vitest: `customer-tickets.test.ts` / `customer-tickets.local.test.ts` / `customer-tickets-view.test.ts`（jsdom）/ `admin-api-auth.test.ts`
 

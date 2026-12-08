@@ -11,6 +11,7 @@
  * 日付はすべて JST の暦日で数える。
  */
 import type { AudienceCustomer, BroadcastAudience, BroadcastGender, BroadcastSegment, CustomerFacts } from '@/types/broadcast';
+import { buildTicketFacts, describeTicketAudience, matchTicketAudience, normalizeTicketAudience, type FactTicket } from '@/lib/broadcast-tickets';
 
 export const BROADCAST_SEGMENTS: Array<{ id: BroadcastSegment; label: string }> = [
   { id: 'new', label: '新規' },
@@ -128,6 +129,9 @@ export function normalizeAudience(raw: unknown): BroadcastAudience {
     if (options.length > 0) out.survey = { form_id: survey.form_id, question: survey.question, options };
   }
 
+  const tickets = normalizeTicketAudience(o.tickets);
+  if (tickets) out.tickets = tickets;
+
   const ids = strList(o.customer_ids, 1000);
   if (ids.length > 0) out.customer_ids = ids;
   const exIds = strList(o.exclude_customer_ids, 1000);
@@ -138,7 +142,7 @@ export function normalizeAudience(raw: unknown): BroadcastAudience {
 
 /** 絞り込みが 1 つも無い（= すべての友だち）か。追加 / 除外の個別指定は絞り込みに数えない */
 export function isAudienceUnfiltered(a: BroadcastAudience): boolean {
-  return !a.tags && !a.segments && !a.menus && !a.forms && !a.last_visit && !a.visits && a.upcoming_reservation === undefined && !a.gender && !a.birth_month && !a.survey && !a.exclude_tags;
+  return !a.tags && !a.segments && !a.menus && !a.forms && !a.last_visit && !a.visits && a.upcoming_reservation === undefined && !a.gender && !a.birth_month && !a.survey && !a.exclude_tags && !a.tickets;
 }
 
 // ---------------------------------------------------------------------------
@@ -216,6 +220,8 @@ export function buildCustomerFacts(input: {
   reservations: FactReservation[];
   visits: FactVisit[];
   surveys: FactSurvey[];
+  /** お客様の券（回数券の条件・きっかけを使うときだけ渡す） */
+  tickets?: FactTicket[];
   today: string; // JST の暦日
 }): Map<string, CustomerFacts> {
   const map = new Map<string, CustomerFacts>();
@@ -264,6 +270,13 @@ export function buildCustomerFacts(input: {
     const responses = parseJson(s.responses);
     if (responses && typeof responses === 'object' && !Array.isArray(responses)) {
       f.surveyAnswers.push({ form_id: s.survey_form_id, responses: responses as Record<string, unknown> });
+    }
+  }
+
+  if (input.tickets && input.tickets.length > 0) {
+    for (const [customerId, list] of buildTicketFacts(input.tickets, input.today)) {
+      const f = map.get(customerId);
+      if (f) f.tickets = list;
     }
   }
   return map;
@@ -336,6 +349,7 @@ export function matchAudience(c: AudienceCustomer, facts: CustomerFacts | undefi
     const hit = f.surveyAnswers.some((ans) => ans.form_id === s.form_id && s.options.some((opt) => answerIncludes(ans.responses[s.question], opt)));
     if (!hit) return false;
   }
+  if (a.tickets && !matchTicketAudience(f.tickets, a.tickets, today)) return false;
   return true;
 }
 
@@ -386,7 +400,7 @@ export function selectAudience(customers: AudienceCustomer[], facts: Map<string,
 // ---------------------------------------------------------------------------
 
 /** 一覧・確認ダイアログに出す条件の要約（例: タグ「カラー」/ 最終来店 60 日以上前） */
-export function describeAudience(a: BroadcastAudience, opts: { formName?: (id: string) => string } = {}): string {
+export function describeAudience(a: BroadcastAudience, opts: { formName?: (id: string) => string; planName?: (id: string) => string } = {}): string {
   const parts: string[] = [];
   if (a.tags) parts.push(`タグ ${a.tags.values.map((t) => `「${t}」`).join(a.tags.mode === 'all' ? ' かつ ' : ' または ')}`);
   if (a.exclude_tags) parts.push(`タグ ${a.exclude_tags.map((t) => `「${t}」`).join('・')} を除く`);
@@ -409,6 +423,7 @@ export function describeAudience(a: BroadcastAudience, opts: { formName?: (id: s
   if (a.gender) parts.push(a.gender.map((g) => BROADCAST_GENDERS.find((x) => x.id === g)?.label ?? g).join('・'));
   if (a.birth_month) parts.push(`${a.birth_month.join('・')} 月生まれ`);
   if (a.survey) parts.push(`アンケート「${a.survey.question}」で ${a.survey.options.map((o) => `「${o}」`).join('・')}`);
+  if (a.tickets) parts.push(describeTicketAudience(a.tickets, opts.planName));
   if (a.customer_ids) parts.push(`個別に追加 ${a.customer_ids.length} 人`);
   if (a.exclude_customer_ids) parts.push(`個別に除外 ${a.exclude_customer_ids.length} 人`);
   return parts.length > 0 ? parts.join(' / ') : 'すべての友だち';

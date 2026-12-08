@@ -87,3 +87,15 @@ export function formOptionsFromForms(forms: unknown[]): Array<{ id: string; name
   }
   return out;
 }
+
+/** 回数券の種類の ID と名前（GET /api/stores/{storeId}/tickets の plans。停止中の種類も、渡し済みの券があるので含める） */
+export function ticketPlanOptions(plans: unknown): Array<{ id: string; name: string }> {
+  if (!Array.isArray(plans)) return [];
+  const out: Array<{ id: string; name: string }> = [];
+  for (const plan of plans) {
+    const p = plan && typeof plan === 'object' ? (plan as Rec) : {};
+    const id = str(p.id);
+    if (id) out.push({ id, name: str(p.name) || '回数券' });
+  }
+  return out;
+}

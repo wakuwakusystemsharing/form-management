@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { scheduleRichMenuSync } from '@/lib/line-rich-menu-service';
 import { authorizeStoreAccess } from '@/lib/store-access';
 import { getCustomerTickets, getStoreTicketOverview, issueTicket } from '@/lib/customer-ticket-service';
 
@@ -36,6 +37,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ sto
     const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
     const result = await issueTicket(storeId, body, auth.user?.email || '');
     if (!result.ok) return NextResponse.json({ error: result.error }, { status: result.status });
+    // 回数券の条件でお客様ごとのリッチメニューを出している店舗: 設定を見直す（出していない店舗では何もしない）
+    scheduleRichMenuSync(storeId);
     return NextResponse.json({ ticket: result.data }, { status: 201, ...NO_STORE });
   } catch (error) {
     console.error('[API] tickets issue error:', error);
