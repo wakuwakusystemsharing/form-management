@@ -28,6 +28,7 @@ import {
   insertTicketLog,
   insertTicketPlan,
   listTicketLogs,
+  listTicketUseLogs,
   listTicketPlans,
   listTickets,
   markTicketLogUndone,
@@ -36,6 +37,7 @@ import {
   updateTicketPlan,
 } from '@/lib/customer-ticket-repository';
 import { jstToday } from '@/lib/reservation-calendar';
+import { computeTicketAnalytics, type TicketAnalytics } from '@/lib/ticket-analytics';
 
 export type TicketResult<T> = { ok: true; data: T } | { ok: false; status: number; error: string };
 
@@ -117,6 +119,12 @@ export async function getStoreTicketOverview(storeId: string, now: Date = new Da
     .filter((t) => names.has(t.customer_id))
     .map((t) => ({ ...t, customer_name: names.get(t.customer_id) || '' }));
   return { plans, tickets: rows, today, max_plans: TICKET_PLAN_MAX };
+}
+
+/** 回数券の分析（src/lib/ticket-analytics.ts。期間 = 渡した日・使った日） */
+export async function getTicketAnalytics(storeId: string, opts: { dateFrom?: string | null; dateTo?: string | null } = {}, now: Date = new Date()): Promise<TicketAnalytics> {
+  const [plans, tickets, logs] = await Promise.all([listTicketPlans(storeId), listTickets(storeId), listTicketUseLogs(storeId)]);
+  return computeTicketAnalytics({ plans, tickets, logs, dateFrom: opts.dateFrom, dateTo: opts.dateTo, today: jstToday(now) });
 }
 
 // ---------------------------------------------------------------------------

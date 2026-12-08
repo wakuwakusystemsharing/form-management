@@ -467,7 +467,7 @@ EMAIL_FROM_ADDRESS=                     # 例: 予約通知 <noreply@send.your-d
 - `?tab=customers&customerId=...` で顧客詳細を直接開ける
 - **この節の「PC は Card・テーブル」「スマホだけチップ」は、下の「店舗管理者ページの『顧客管理』タブ」で置き換えた**（一覧はスマホ・パソコンとも同じ 1 人 1 行。`MobileSheet`・固定の「追加」ボタン・`?customerId=` はそのまま）
 
-**回数券（第 1 弾 = 店舗側の台帳（種類・渡す・使う・履歴・残りの表示）、第 2 弾 = LINE での残り確認・使ったあと / 期限前のお知らせ、第 3 弾 = 予約フォームで回数券を使う（予約した時点で減らす・キャンセルで戻す）。第 4 弾 = 配信の条件・自動配信のきっかけに回数券。オンライン購入・分析 は未実装）:**
+**回数券（第 1 弾 = 店舗側の台帳（種類・渡す・使う・履歴・残りの表示）、第 2 弾 = LINE での残り確認・使ったあと / 期限前のお知らせ、第 3 弾 = 予約フォームで回数券を使う（予約した時点で減らす・キャンセルで戻す）。第 4 弾 = 配信の条件・自動配信のきっかけに回数券、第 5 弾 = 回数券の分析。オンライン購入 は未実装）:**
 - 店頭で売った回数券を、お客様ごとに記録して残りと期限を管理する。**支払いは扱わない**（金額は記録だけ。売上・分析には入れない）。**店舗が手で減らした回数**は、予約のキャンセルでも自動では戻さない（戻すときは履歴の「取り消す」。予約フォームでお客様が使った回数は自動で戻る = 下の「第 3 弾」）
 - 券の形は 2 つ（`TicketKind`）: `count` = 回数型（使うたびに 1 回減る。残り = `total_count − used_count`）/ `period` = 期間型（通い放題。期限まで何回でも。`used_count` は使った回数の記録で、止めない）。**券は渡した時点の名前・回数・金額を持つ**（あとで種類を変えても、渡し済みの券は変わらない）
 - 状態は保存せずに毎回出す（`ticketState(ticket, today)` → `active` / `used_up` / `expired` = 期限の日を過ぎた（期限の日はまだ使える）/ `closed` = 終了（途中解約など。`status` 列はこれだけを持つ））。使える券だけ「回数券を使う」を押せる（`ticketUseBlocker`）
@@ -509,6 +509,12 @@ EMAIL_FROM_ADDRESS=                     # 例: 予約通知 <noreply@send.your-d
   - **自動配信のきっかけ** `{ type: 'ticket', event, remaining_max, within_days, plan_ids }`（テンプレートの 9 つ目「回数券の残り・期限に合わせて」。**回数券の種類がある店舗にだけ出す**。1 日 1 回の判定の中で動く）: `low` = 残りが N 回以下（marker `ticket:low:{券ID}`）/ `expiring` = 期限まで N 日以内（`ticket:exp:{券ID}:{期限}` = 期限を延ばすと、もう一度）/ `used_up` = 使い切ってから `AUTOMATION_TICKET_WINDOW_DAYS` = 14 日以内（券の `updated_at` で見る）で、使える券を持っていない人（`ticket:end:{券ID}`）。**券ごとに 1 回**: `ticketTriggerMarkers` が券ごとの marker を返し、`pickAutomationTargets` がまだ送っていない最初の 1 枚を使う（`evaluateAutomationTrigger` は顧客だけを見るので、回数券では使わない）。`low` / `expiring` は、ON にした時点ですでに当たっている人にも送る（画面に注意書き）。編集は `BroadcastAutomationPanel` の `TriggerFields`（`data-slot="ticket-trigger-fields"`）
   - **第 2 弾の「期限が近づいたら知らせる」とは別物**（そちらは決まった文面。両方 ON だと 2 通届く = 画面に注意書き）
   - Vitest: `broadcast-tickets.test.ts` / `broadcast-tickets.local.test.ts`
+- **回数券の分析（第 5 弾）**: 「回数券」の画面の「回数券の分析」（`TicketAnalyticsCard.tsx`。`data-slot="ticket-analytics"`。食い違いの確認の下。**回数券の種類が 1 つも無い店舗では出さない**）。純粋ロジック `src/lib/ticket-analytics.ts` の `computeTicketAnalytics({ plans, tickets, logs, dateFrom, dateTo, today })`、サーバー `getTicketAnalytics`（`listTickets` = 終了にした券も含む全部 + `listTicketUseLogs` = 取り消していない「使った」の記録を全件）、API `GET /api/stores/{storeId}/tickets/analytics?date_from&date_to`（`authorizeStoreAccess`。**件数と金額だけ**。お客様の名前・ID は返さない）。**DB の変更なし・集計は保存せず開いたときに計算する**
+  - **期間** = 回数券を渡した日（`purchased_on`）と、使った日（履歴の `used_on`。無ければ記録した日時の日本時間の日）。期間チップは 今月 / 先月 / 過去3か月 / 過去12か月（既定）/ 全期間（期間指定は無い）
+  - 数字のタイル: 渡した枚数（+ 金額の合計 = **渡したときに記録した金額**。支払いは扱っていない）/ 使われた回数 / いま使える回数券（枚数・人数・回数型の残りの合計）/ 買い足した人の割合。**「いま使える回数券」と「買い足し」は期間に関係なく、いまの状態**
+  - **買い足した人の割合** = 使い切った・期限が切れた券のあるお客様のうち、その券より後に作られた別の券を持っている人（`renewal`。店舗が「終了」にした券は「使い終えた」に数えない）
+  - 月ごとの移り変わり（縦の棒グラフ。渡した枚数 / 使われた回数 を切り替え）/ 種類ごと（期間に渡した券の 枚数・金額・**使われた割合** = 使った回数 ÷ 全部の回数。回数型だけ。名前はいまの種類の名前、種類の分からない券は券の名前でまとめる）/ いまの状態（使える・使い切り・期限切れ・終了）+ **回数を残したまま期限が切れた回数券**（`lapsed` = 枚数と、残った回数の合計）
+  - 部品は予約管理・顧客管理の分析と同じもの（`ColumnChart` / `AnalyticsStat` / `SegToggle` / `ShareList`）。Vitest: `ticket-analytics.test.ts` / `admin-api-auth.test.ts`
 - **注意（機能ガイドの「つまずきやすい所」にも書いた）**: 有効期限が 6 か月を超える回数券は届出が必要になることがあり、長期・高額のコースにはクーリングオフ・途中解約の決まりがある。システムは記録までで、売り方の判断は店舗に確認してもらう
 - Vitest: `customer-tickets.test.ts` / `customer-tickets.local.test.ts` / `customer-tickets-view.test.ts`（jsdom）/ `admin-api-auth.test.ts`
 
@@ -947,6 +953,7 @@ export async function GET(req, { params }) {
 - `POST /api/cron/ticket-notices` - 期限前のお知らせの見回り（pg_cron から。Service Role Key の Bearer）
 - `GET /api/tickets/available?store_id&form_id&line_user_id` - 予約フォームの「回数券を使う」欄に出す、お客様の使える回数券（公開。フォームが ON のときだけ）
 - `GET /api/stores/{storeId}/tickets/check` - 食い違いの確認（回数券の記録と予約が合っていないもの）
+- `GET /api/stores/{storeId}/tickets/analytics` - 回数券の分析（`date_from` / `date_to` = 渡した日・使った日 YYYY-MM-DD。件数と金額だけ）
 - `POST /api/reservations` に `use_ticket_id`（予約フォームで回数券を選んだとき。使えなければ `409 ticket_unavailable`）
 
 ### 機能ガイド API:
