@@ -20,7 +20,7 @@ import RichMenuEditorDialog from './RichMenuEditorDialog';
 import RichMenuTabSetDialog from './RichMenuTabSetDialog';
 import type { AudienceOptions } from '@/components/broadcast/AudienceEditor';
 import { describeAudience } from '@/lib/broadcast-audience';
-import { formOptionsFromForms, menuNamesFromForms, surveyChoicesFromForms } from '@/lib/broadcast-options';
+import { formOptionsFromForms, menuNamesFromForms, surveyChoicesFromForms, ticketPlanOptions } from '@/lib/broadcast-options';
 import { sortRuleMenus } from '@/lib/line-rich-menu-rules';
 
 type Confirm = { kind: 'publish' | 'unpublish' | 'delete'; menu: LineRichMenu };
@@ -81,7 +81,7 @@ export default function RichMenuPanel({ storeId }: { storeId: string }) {
           return null;
         }
       };
-      const [tags, formList, surveys] = await Promise.all([get(`${base}/customers/tags`), get(`${base}/forms`), get(`${base}/surveys`)]);
+      const [tags, formList, surveys, tickets] = await Promise.all([get(`${base}/customers/tags`), get(`${base}/forms`), get(`${base}/surveys`), get(`${base}/tickets`)]);
       if (cancelled) return;
       const list = Array.isArray(formList) ? formList : [];
       setAudienceOptions({
@@ -89,6 +89,7 @@ export default function RichMenuPanel({ storeId }: { storeId: string }) {
         menus: menuNamesFromForms(list),
         forms: formOptionsFromForms(list),
         surveys: surveyChoicesFromForms(Array.isArray(surveys) ? surveys : []),
+        ticketPlans: ticketPlanOptions(tickets?.plans),
       });
     })();
     return () => {
@@ -99,6 +100,7 @@ export default function RichMenuPanel({ storeId }: { storeId: string }) {
   const forms: RichMenuFormOption[] = overview?.forms || [];
   const menus = overview?.menus || [];
   const formName = (id: string) => forms.find((f) => f.id === id)?.name ?? null;
+  const planName = (id: string) => audienceOptions.ticketPlans?.find((p) => p.id === id)?.name ?? '回数券';
   const menuName = (id: string) => menus.find((m) => m.id === id)?.name ?? null;
   const messageName = (id: string) => (overview?.messages || []).find((m) => m.id === id)?.name ?? null;
   // 全員向けに出しているメニュー（切り替え先のメニューは、このメニューと一緒に出ている）
@@ -262,7 +264,7 @@ export default function RichMenuPanel({ storeId }: { storeId: string }) {
                   </p>
                   {menu.rule && (
                     <p className="rounded-md bg-muted/50 px-2 py-1.5 text-xs" data-slot="rich-menu-rule-text">
-                      出す相手: {describeAudience(menu.rule.audience, { formName: (id) => formName(id) ?? id })}
+                      出す相手: {describeAudience(menu.rule.audience, { formName: (id) => formName(id) ?? id, planName })}
                       {menu.status === 'published' && <span className="ml-2 font-medium tabular-nums">（いま {overview?.link_counts?.[menu.id] ?? 0} 人に設定中）</span>}
                     </p>
                   )}
@@ -387,7 +389,7 @@ export default function RichMenuPanel({ storeId }: { storeId: string }) {
                 {confirm?.kind === 'publish' && confirm.menu.rule && (
                   <>
                     <p>条件に合うお客様のトーク画面に、全員向けのメニューの代わりに、このメニューが出ます。条件に合わないお客様のメニューは変わりません。</p>
-                    <p>出す相手: {describeAudience(confirm.menu.rule.audience, { formName: (id) => formName(id) ?? id })}</p>
+                    <p>出す相手: {describeAudience(confirm.menu.rule.audience, { formName: (id) => formName(id) ?? id, planName })}</p>
                   </>
                 )}
                 {confirm?.kind === 'publish' && !confirm.menu.rule && (

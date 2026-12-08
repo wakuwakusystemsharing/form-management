@@ -18,7 +18,7 @@ import BroadcastSettingsCard from './BroadcastSettingsCard';
 import type { AudienceOptions } from './AudienceEditor';
 import { describeAudience } from '@/lib/broadcast-audience';
 import { describeBroadcastItems } from '@/lib/broadcast-items';
-import { formOptionsFromForms, menuNamesFromForms, surveyChoicesFromForms } from '@/lib/broadcast-options';
+import { formOptionsFromForms, menuNamesFromForms, surveyChoicesFromForms, ticketPlanOptions } from '@/lib/broadcast-options';
 import { RESULT_WINDOW_DEFAULT, RESULT_WINDOW_OPTIONS, type BroadcastResult, type BroadcastResultSummary } from '@/lib/broadcast-results';
 import type { Broadcast, BroadcastSettings, BroadcastSticker, BroadcastStatus } from '@/types/broadcast';
 import { matchesStickerFilter, type StickerFilterId } from '@/lib/broadcast-builtin-stickers';
@@ -171,7 +171,7 @@ export default function BroadcastPanel({ storeId, showGuide = true }: { storeId:
           return null;
         }
       };
-      const [tags, forms, surveys, msgs] = await Promise.all([get(`${base}/customers/tags`), get(`${base}/forms`), get(`${base}/surveys`), get(`${base}/line-messages`)]);
+      const [tags, forms, surveys, msgs, tickets] = await Promise.all([get(`${base}/customers/tags`), get(`${base}/forms`), get(`${base}/surveys`), get(`${base}/line-messages`), get(`${base}/tickets`)]);
       if (cancelled) return;
       const formList = Array.isArray(forms) ? forms : [];
       setOptions({
@@ -179,6 +179,7 @@ export default function BroadcastPanel({ storeId, showGuide = true }: { storeId:
         menus: menuNamesFromForms(formList),
         forms: formOptionsFromForms(formList),
         surveys: surveyChoicesFromForms(Array.isArray(surveys) ? surveys : []),
+        ticketPlans: ticketPlanOptions(tickets?.plans),
       });
       setMessages(Array.isArray(msgs?.messages) ? msgs.messages : []);
     })();
@@ -269,6 +270,7 @@ export default function BroadcastPanel({ storeId, showGuide = true }: { storeId:
   };
 
   const formName = (id: string) => options.forms.find((f) => f.id === id)?.name ?? id;
+  const planName = (id: string) => options.ticketPlans?.find((p) => p.id === id)?.name ?? '回数券';
   const limit = overview?.settings.monthly_limit ?? null;
   const totalTaps = (b: Broadcast) => Object.values(b.tap_counts ?? {}).reduce((a, n) => a + (typeof n === 'number' ? n : 0), 0);
 
@@ -350,7 +352,7 @@ export default function BroadcastPanel({ storeId, showGuide = true }: { storeId:
                           {b.status === 'cancelled' && <span className="text-xs text-muted-foreground">{fmt(b.created_at)} 見送り</span>}
                           {(b.status === 'sent' || b.status === 'failed') && <span className="text-xs text-muted-foreground">{fmt(b.finished_at ?? b.started_at)}</span>}
                         </div>
-                        <p className="text-xs text-muted-foreground">配信先: {describeAudience(b.audience, { formName })}</p>
+                        <p className="text-xs text-muted-foreground">配信先: {describeAudience(b.audience, { formName, planName })}</p>
                         <p className="text-xs text-muted-foreground">内容: {describeBroadcastItems(b.items)}</p>
                         {b.status !== 'draft' && (
                           <p className="text-xs tabular-nums">

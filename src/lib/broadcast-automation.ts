@@ -10,6 +10,7 @@
  *   visits_reached     … `visits:{回数}`（回数ごとに 1 回）
  *   tag_added          … `tag:{タグ}`（タグごとに 1 回）
  *   visit_cycle        … `cycle:{最終来店日}`（来店するたびに 1 回。src/lib/broadcast-visit-cycle.ts）
+ *   ticket             … `ticket:low:{券ID}` など（券ごとに 1 回。src/lib/broadcast-tickets.ts。券は facts から読む）
  *
  * ルールを ON にした日に過去の該当者へ一斉に送ってしまわないよう、日数で決まるきっかけは
  * 「到達してから AUTOMATION_WINDOW_DAYS 日以内」の人だけを対象にする（cron が数日止まっても拾える幅）。
@@ -19,6 +20,7 @@ import type { AudienceCustomer, AutomationTrigger, BroadcastAudience, CustomerFa
 import { WEEKLY_DEFAULT_TRIGGER, describeWeeklyAvailabilityTrigger, normalizeWeeklyAvailabilityTrigger } from '@/lib/broadcast-weekly-availability';
 import { daysBetween, isLineBlocked, jstDateOf, matchAudience, toJstDate } from '@/lib/broadcast-audience';
 import { VISIT_CYCLE_DEFAULT_TRIGGER, describeVisitCycleTrigger, normalizeVisitCycleTrigger, visitCycleDueDays } from '@/lib/broadcast-visit-cycle';
+import { TICKET_DEFAULT_TRIGGER, describeTicketTrigger, normalizeTicketTrigger, ticketTriggerMarkers } from '@/lib/broadcast-tickets';
 import { CANCEL_OPENING_DEFAULT_TRIGGER, describeCancelOpeningTrigger, normalizeCancelOpeningTrigger } from '@/lib/broadcast-cancel-opening';
 
 export const AUTOMATION_WINDOW_DAYS = 14;
@@ -33,6 +35,7 @@ export const AUTOMATION_TEMPLATES: Array<{ id: AutomationTrigger['type']; label:
   { id: 'reservation_cancelled', label: '予約フォームでキャンセルが出た時', description: 'お客様が予約をキャンセルして空きが出たら、ほかのお客様へ「空きが出ました」を一斉に送る', trigger: CANCEL_OPENING_DEFAULT_TRIGGER, resend_after_days: null },
   // すでにこれからの予約が入っている人には送らない（「さらに絞り込む」で外せる）
   { id: 'weekly_availability', label: '特定の曜日に1週間の空き状況', description: '選んだ曜日に、予約フォームのこれから 1 週間の空き状況（〇△✕）を一斉に送る', trigger: WEEKLY_DEFAULT_TRIGGER, resend_after_days: null, audience: { upcoming_reservation: false } },
+  { id: 'ticket', label: '回数券の残り・期限に合わせて', description: '回数券の残りが少なくなった・期限が近づいた・使い切ったお客様に、買い足しや来店の案内を送る', trigger: TICKET_DEFAULT_TRIGGER, resend_after_days: null },
 ];
 
 function clampInt(v: unknown, min: number, max: number, fallback: number): number {
@@ -66,6 +69,8 @@ export function normalizeAutomationTrigger(raw: unknown): AutomationTrigger | nu
       return normalizeCancelOpeningTrigger(o);
     case 'weekly_availability':
       return normalizeWeeklyAvailabilityTrigger(o);
+    case 'ticket':
+      return normalizeTicketTrigger(o);
     default:
       return null;
   }
@@ -145,7 +150,7 @@ export function isAutomationTimeReached(time: string, now: Date): boolean {
 }
 
 /** ルール一覧に出す説明（例: 最終来店から 90 日） */
-export function describeAutomationTrigger(t: AutomationTrigger): string {
+export function describeAutomationTrigger(t: AutomationTrigger, opts: { planName?: (id: string) => string } = {}): string {
   switch (t.type) {
     case 'dormant':
       return `最終来店から ${t.days} 日`;
@@ -163,6 +168,8 @@ export function describeAutomationTrigger(t: AutomationTrigger): string {
       return describeCancelOpeningTrigger(t);
     case 'weekly_availability':
       return describeWeeklyAvailabilityTrigger(t);
+    case 'ticket':
+      return describeTicketTrigger(t, opts.planName);
     default:
       return '';
   }
@@ -203,11 +210,16 @@ export function pickAutomationTargets(input: {
   const seen = new Set<string>();
   for (const c of input.customers) {
     if (!c.line_user_id || c.line_opt_out_at || isLineBlocked(c)) continue;
-    const marker = evaluateAutomationTrigger(input.trigger, c, input.now);
+    const mine = byCustomer.get(c.id) ?? [];
+    // 回数券: 券ごとに marker があるので、まだ送っていない最初の 1 枚を使う
+    const marker =
+      input.trigger.type === 'ticket'
+        ? ticketTriggerMarkers(input.trigger, input.facts.get(c.id)?.tickets, jstDateOf(input.now)).find((m) => !mine.some((s) => s.marker === m)) ?? null
+        : evaluateAutomationTrigger(input.trigger, c, input.now);
     if (!marker) continue;
     if (input.trigger.type === 'visit_cycle' && input.facts.get(c.id)?.hasUpcomingReservation) continue;
     if (!matchAudience(c, input.facts.get(c.id), input.audience, input.now)) continue;
-    if (!isAutomationSendAllowed(marker, byCustomer.get(c.id) ?? [], input.resend_after_days, input.now)) continue;
+    if (!isAutomationSendAllowed(marker, mine, input.resend_after_days, input.now)) continue;
     if (seen.has(c.line_user_id)) continue;
     seen.add(c.line_user_id);
     out.push({ customer: c, marker });

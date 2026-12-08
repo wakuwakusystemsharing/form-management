@@ -8,6 +8,7 @@ import React, { useState } from 'react';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { BROADCAST_GENDERS, BROADCAST_SEGMENTS } from '@/lib/broadcast-audience';
+import { TICKET_AUDIENCE_STATES, TICKET_REMAINING_DEFAULT, TICKET_REMAINING_MAX, TICKET_WITHIN_DAYS_DEFAULT, TICKET_WITHIN_DAYS_MAX } from '@/lib/broadcast-tickets';
 import type { SurveyChoiceOption } from '@/lib/broadcast-options';
 import type { BroadcastAudience } from '@/types/broadcast';
 
@@ -16,9 +17,11 @@ export interface AudienceOptions {
   menus: string[];
   forms: Array<{ id: string; name: string }>;
   surveys: SurveyChoiceOption[];
+  /** 回数券の種類（1 つも無い店舗では、回数券の条件を出さない） */
+  ticketPlans?: Array<{ id: string; name: string }>;
 }
 
-type ConditionKey = 'tags' | 'segments' | 'menus' | 'forms' | 'last_visit' | 'visits' | 'upcoming_reservation' | 'gender' | 'birth_month' | 'survey' | 'exclude_tags';
+type ConditionKey = 'tags' | 'segments' | 'menus' | 'forms' | 'last_visit' | 'visits' | 'upcoming_reservation' | 'gender' | 'birth_month' | 'survey' | 'exclude_tags' | 'tickets';
 
 const CONDITIONS: Array<{ key: ConditionKey; label: string; hint: string }> = [
   { key: 'tags', label: 'タグ', hint: '顧客管理で付けたタグ' },
@@ -31,6 +34,7 @@ const CONDITIONS: Array<{ key: ConditionKey; label: string; hint: string }> = [
   { key: 'gender', label: '性別', hint: '顧客情報の性別' },
   { key: 'birth_month', label: '誕生月', hint: '顧客情報の誕生日' },
   { key: 'survey', label: 'アンケートの回答', hint: '特定の選択肢を選んだ人' },
+  { key: 'tickets', label: '回数券', hint: '持っている / 残りが少ない / 期限が近い など' },
   { key: 'exclude_tags', label: '除外するタグ', hint: 'このタグの人には送らない' },
 ];
 
@@ -92,6 +96,7 @@ export default function AudienceEditor({ value, onChange, options, disabled }: {
     if (key === 'upcoming_reservation' && value.upcoming_reservation === undefined) patch({ upcoming_reservation: false });
     if (key === 'last_visit' && !value.last_visit) patch({ last_visit: { min_days_ago: 60 } });
     if (key === 'visits' && !value.visits) patch({ visits: { min: 2 } });
+    if (key === 'tickets' && !value.tickets) patch({ tickets: { state: 'have' } });
   };
   const remove = (key: ConditionKey) => {
     setOpened((o) => o.filter((k) => k !== key));
@@ -289,6 +294,54 @@ export default function AudienceEditor({ value, onChange, options, disabled }: {
             )}
           </div>
         );
+      case 'tickets': {
+        const t = value.tickets ?? { state: 'have' as const };
+        const plans = options.ticketPlans ?? [];
+        const ids = t.plan_ids ?? [];
+        const set = (p: Partial<NonNullable<BroadcastAudience['tickets']>>) => {
+          const next = { ...t, ...p };
+          patch({
+            tickets: {
+              state: next.state,
+              ...(next.state === 'low' ? { remaining_max: next.remaining_max ?? TICKET_REMAINING_DEFAULT } : {}),
+              ...(next.state === 'expiring' ? { within_days: next.within_days ?? TICKET_WITHIN_DAYS_DEFAULT } : {}),
+              ...(next.plan_ids && next.plan_ids.length > 0 ? { plan_ids: next.plan_ids } : {}),
+            },
+          });
+        };
+        return (
+          <div className="space-y-2" data-slot="audience-tickets">
+            <div className="flex flex-wrap gap-1">
+              {TICKET_AUDIENCE_STATES.map((s) => (
+                <Chip key={s.id} active={t.state === s.id} disabled={disabled} onClick={() => set({ state: s.id })}>{s.label}</Chip>
+              ))}
+            </div>
+            {t.state === 'low' && (
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                残りが <NumberField value={t.remaining_max ?? TICKET_REMAINING_DEFAULT} onChange={(v) => set({ remaining_max: Math.min(TICKET_REMAINING_MAX, Math.max(1, v ?? TICKET_REMAINING_DEFAULT)) })} suffix="回以下" />
+                <span className="text-[11px] text-muted-foreground">通い放題の券は、残りの回数が無いので含めません</span>
+              </div>
+            )}
+            {t.state === 'expiring' && (
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                期限まで <NumberField value={t.within_days ?? TICKET_WITHIN_DAYS_DEFAULT} onChange={(v) => set({ within_days: Math.min(TICKET_WITHIN_DAYS_MAX, Math.max(1, v ?? TICKET_WITHIN_DAYS_DEFAULT)) })} suffix="日以内" />
+                <span className="text-[11px] text-muted-foreground">期限の無い券は含めません</span>
+              </div>
+            )}
+            {t.state === 'ended' && <p className="text-[11px] text-muted-foreground">使い切った・期限が切れた回数券があり、いま使える回数券を持っていない人。店舗が「終了」にした回数券は数えません</p>}
+            {t.state === 'none' && <p className="text-[11px] text-muted-foreground">いま使える回数券を持っていない人（一度も持ったことのない人も含みます）</p>}
+            {plans.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1 text-xs">
+                <span className="mr-1 text-muted-foreground">種類:</span>
+                <Chip active={ids.length === 0} disabled={disabled} onClick={() => set({ plan_ids: [] })}>すべての種類</Chip>
+                {plans.map((p) => (
+                  <Chip key={p.id} active={ids.includes(p.id)} disabled={disabled} onClick={() => set({ plan_ids: toggleIn(ids, p.id) })}>{p.name}</Chip>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      }
       default:
         return null;
     }
@@ -317,7 +370,7 @@ export default function AudienceEditor({ value, onChange, options, disabled }: {
       )}
       <div className="flex flex-wrap items-center gap-1">
         <span className="mr-1 text-xs text-muted-foreground">条件を追加:</span>
-        {CONDITIONS.filter((c) => !shown.some((s) => s.key === c.key)).map((c) => (
+        {CONDITIONS.filter((c) => !shown.some((s) => s.key === c.key) && (c.key !== 'tickets' || (options.ticketPlans?.length ?? 0) > 0)).map((c) => (
           <Chip key={c.key} active={false} disabled={disabled} onClick={() => add(c.key)}>＋ {c.label}</Chip>
         ))}
       </div>
