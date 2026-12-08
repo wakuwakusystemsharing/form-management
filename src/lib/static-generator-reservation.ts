@@ -20,6 +20,8 @@ import { SLOT_MARK_RUNTIME_JS, resolveFewLeftMark, usesStaffCalendars } from './
 import { SLOT_CONCURRENCY_RUNTIME_JS } from './slot-concurrency';
 import { STAY_CSS, STAY_RUNTIME_JS, renderStayFieldHtml } from './stay-runtime-js';
 import { isWaitlistActive, resolveWaitlistSettings } from './waitlist';
+import { isTicketBookingActive } from './ticket-booking';
+import { TICKET_BOOKING_CSS, TICKET_BOOKING_RUNTIME_JS, renderTicketBookingFieldHtml } from './ticket-booking-runtime-js';
 import { WAITLIST_CSS, WAITLIST_RUNTIME_JS, renderWaitlistBarHtml, renderWaitlistHintHtml, renderWaitlistModalHtml } from './waitlist-runtime-js';
 import { buildCancelPolicyText } from './cancel-rules';
 import { EXTRA_MESSAGE_RUNTIME_JS } from './extra-messages';
@@ -66,6 +68,9 @@ export class StaticReservationGenerator {
       deadlineHours: waitlistSettings.deadline_hours,
       maxPerUser: waitlistSettings.max_per_user,
     };
+
+    // 回数券を使う欄（LINE フォーム × カレンダー表示モードで ON のときだけ。手動予約フォーム・プレビューでは出さない）
+    const ticketBookingOn = !manualMode && !previewMode && isTicketBookingActive(config);
 
     // 必須フィールドの初期化
     if (!safeConfig.basic_info) {
@@ -299,6 +304,7 @@ ${waitlistConfig.enabled ? renderWaitlistModalHtml() : ''}
             ${this.renderContentBlocksAt(safeConfig, 'summary', 'above')}
             ${this.renderSummary()}
             ${this.renderContentBlocksAt(safeConfig, 'summary', 'below')}
+            ${ticketBookingOn ? renderTicketBookingFieldHtml() : ''}
             ${this.renderAgreementField(safeConfig)}
 
             ${this.renderContentBlocksAt(safeConfig, 'submit', 'above')}
@@ -323,6 +329,8 @@ const LINE_ONLY = ${lineOnly ? 'true' : 'false'};
 const PREVIEW_MODE = ${previewMode ? 'true' : 'false'};
 // 空き待ち（キャンセル待ち）: 満席（✕）の時間をタップして登録できる（LINE フォーム × カレンダー表示モードで ON のときだけ）
 const WAITLIST = ${JSON.stringify(waitlistConfig)};
+// 予約フォームで回数券を使う（src/lib/ticket-booking.ts）
+const TICKET_BOOKING = ${JSON.stringify({ enabled: ticketBookingOn })};
 // メニュー / オプションごとの「同時刻に予約できる枠数」（キー = m:メニューID / o:オプションID。src/lib/menu-capacity.ts）
 const MENU_CAPACITY = ${JSON.stringify(collectMenuCapacities(safeConfig))};
 
@@ -343,6 +351,7 @@ ${REQUIRED_OPTIONS_RUNTIME_JS}
 ${MENU_CAPACITY_RUNTIME_JS}
 ${MENU_AVAILABILITY_RUNTIME_JS}
 ${WAITLIST_RUNTIME_JS}
+${ticketBookingOn ? TICKET_BOOKING_RUNTIME_JS : ''}
 function formatDateTimeForDisplay(value) {
     // "2026-04-30T15:08[:00]" → "2026年04月30日 15:08"
     // "2026-04-30"            → "2026年04月30日"
@@ -519,6 +528,10 @@ class BookingForm {
             // 空き待ち: 登録中の空き待ちの取得と、空きのお知らせから開いたとき（?waitlist=）の入力済み表示
             if (!MANUAL_MODE && !PREVIEW_MODE && !this.state.changeRequested) {
                 try { wlInit(this); } catch (e) {}
+            }
+            // 回数券: お客様の使える券を取りにいく（回数券を持っていなければ、欄は出ない）
+            if (TICKET_BOOKING.enabled && !this.state.changeRequested) {
+                try { tbInit(this); } catch (e) {}
             }
         }
     }
@@ -3182,6 +3195,8 @@ class BookingForm {
         this.updateAdditionalQuestionsVisibility();
         // 表示トリガー付きカスタムフィールドの表示も同期（メニュー/スタッフ/性別/クーポン等の変更で成立が変わる）
         this.applyCustomFieldVisibility();
+        // 回数券: 選んでいるメニュー・日付で使える券が変わるので描き直す
+        if (TICKET_BOOKING.enabled) { try { tbRender(this); } catch (e) {} }
         // メニュー変更フォーム: 変更前 → 変更後だけを出し、選んだメニューがいまの時間に入るかを確認する
         if (this.state.menuChangeMode) {
             this.renderMenuChangeSummary();
@@ -3656,7 +3671,9 @@ class BookingForm {
                 staff_id: (this.state.selectedStaffId && this.state.selectedStaffId !== 'none') ? this.state.selectedStaffId : null,
                 staff_no_preference: this.state.selectedStaffId === 'none',
                 // 店舗側手動予約フォームからの登録（サーバー側で CRM 照合・流入経路の扱いが変わる）
-                manual_entry: MANUAL_MODE
+                manual_entry: MANUAL_MODE,
+                // 回数券を使う予約（サーバーが、その券をこの予約に使えるかを確かめてから 1 回減らす）
+                use_ticket_id: TICKET_BOOKING.enabled ? tbSelectedId(this) : null
             };
             
             // 手動予約フォーム: 送信の前にログインを確かめ直す（切れかけていれば更新する）。
@@ -3713,6 +3730,11 @@ class BookingForm {
                     // スタッフ選択: 送信直前の再チェックで枠が埋まっていた場合（ダブルブッキング防止）
                     if (response.status === 409 && errorData && errorData.code === 'slot_taken') {
                         blockReason = errorData.error || '申し訳ありません。選択された日時はただいま埋まってしまいました。別の日時をお選びください。';
+                    }
+                    // 回数券: 選んだ券を使えなかった（期限・残り・メニュー）。券を取り直して、選び直してもらう
+                    if (response.status === 409 && errorData && errorData.code === 'ticket_unavailable') {
+                        blockReason = errorData.error || '選んだ回数券を使えませんでした。';
+                        if (TICKET_BOOKING.enabled) { try { tbState.selected = ''; tbInit(this); } catch (e) {} }
                     }
                     console.error('予約データの保存に失敗しました:', errorData);
                     // 409 (concurrent_reservation_limit / slot_taken) 以外は LINE メッセージ送信を継続（既存挙動）
@@ -5945,6 +5967,7 @@ ${waitlistBar}
         ${ADDRESS_CSS}
         ${STAY_CSS}
         ${WAITLIST_CSS}
+        ${TICKET_BOOKING_CSS}
         ${SEARCHABLE_SELECT_CSS}
         /* キャンセル規定（送信ボタンの上） */
         .cancel-policy { margin: 0 0 1rem; padding: 0.75rem 0.9rem; border: 1px solid #f1c9a5; background: #fff7ef; border-radius: 0.375rem; font-size: 0.8rem; color: #444; line-height: 1.6; }

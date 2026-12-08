@@ -27,6 +27,7 @@ import { CHANGE_KEYWORD, MENU_CHANGE_MESSAGE_HEAD, isChangePostback } from '@/li
 import { buildChangeMenuReply, buildMenuChangeDoneReply, handleChangePostback } from '@/lib/reservation-change-service';
 import { WAITLIST_KEYWORD, WAITLIST_MESSAGE_HEAD, isWaitlistPostback } from '@/lib/waitlist';
 import { TICKET_KEYWORD } from '@/lib/customer-ticket-line';
+import { syncReservationTicket } from '@/lib/ticket-booking-service';
 import { buildTicketListReply } from '@/lib/customer-ticket-line-service';
 import { buildWaitlistListReply, buildWaitlistRegisteredReply, handleWaitlistPostback, scheduleWaitlistCheck } from '@/lib/waitlist-service';
 
@@ -982,6 +983,11 @@ async function handleLineWebhook(req: NextRequest): Promise<NextResponse> {
         cancelled_at: new Date().toISOString(),
       })
       .eq('id', target.id);
+
+    // 回数券を使っていた予約: 回数を戻す（失敗してもキャンセルは成功のまま）
+    if (target.status !== 'cancelled') {
+      await syncReservationTicket({ ...target, store_id: storeId, status: 'cancelled' }, { previousStatus: target.status });
+    }
 
     // キャンセルルール: 店舗へメール通知（宛先: フォームの店舗側通知メール > オーナーのメール。失敗しても続行）
     if (cancelRules.notify_store_on_cancel) {

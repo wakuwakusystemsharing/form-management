@@ -86,7 +86,12 @@ export async function editTicketPlan(storeId: string, id: string, input: Record<
     patch = { ...v.value };
   }
   if (typeof raw.active === 'boolean') patch.active = raw.active;
-  const updated = await updateTicketPlan(storeId, id, patch);
+  let updated: TicketPlan | null;
+  try {
+    updated = await updateTicketPlan(storeId, id, patch);
+  } catch (e) {
+    return fail(500, e instanceof Error && e.message ? e.message : '回数券の種類の保存に失敗しました');
+  }
   if (!updated) return fail(404, '回数券の種類が見つかりません');
   return { ok: true, data: updated };
 }

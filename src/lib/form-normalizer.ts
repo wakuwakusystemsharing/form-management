@@ -13,6 +13,7 @@ import { sanitizeNominationFee } from './nomination-fee';
 import { sanitizeConditionalAdvanceRules } from './advance-rules';
 import { sanitizeFewLeftMark } from './slot-mark';
 import { sanitizeWaitlistSettings } from './waitlist';
+import { sanitizeTicketBooking } from './ticket-booking';
 import { sanitizeStaySettings } from './stay-pricing';
 
 /**
@@ -514,6 +515,13 @@ export function normalizeForm(form: Form | Record<string, unknown>): Form {
             ?? (typedConfig?.calendar_settings as Form['config']['calendar_settings'])?.waitlist;
           const waitlist = sanitizeWaitlistSettings(raw);
           return waitlist ? { waitlist } : {};
+        })(),
+        // 予約フォームで回数券を使う。未設定ならキーを持たない（= OFF）
+        ...(() => {
+          const raw = (existingConfig?.calendar_settings as { ticket_booking?: unknown } | undefined)?.ticket_booking
+            ?? (typedConfig?.calendar_settings as { ticket_booking?: unknown } | undefined)?.ticket_booking;
+          const ticketBooking = sanitizeTicketBooking(raw);
+          return ticketBooking ? { ticket_booking: ticketBooking } : {};
         })(),
         max_concurrent_reservations_per_user: (() => {
           const v = existingConfig?.calendar_settings?.max_concurrent_reservations_per_user

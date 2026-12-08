@@ -6,6 +6,7 @@
  * 純粋関数（DB / fs 非依存）で Vitest 対象。
  */
 
+import { readReservationTicketUse, ticketUseRowText } from './ticket-booking';
 import type { Form } from '@/types/form';
 import { sanitizeNominationFee } from './nomination-fee';
 import { formatTotalPrice, formatYenRange, priceSpread } from './price-range';
@@ -335,6 +336,9 @@ export function buildAdminReservationRows(config: FormConfigLike, reservation: A
   }
   const adminNominationFee = sanitizeNominationFee(info.nomination_fee);
   if (adminNominationFee > 0) rows.push({ label: '指名料', value: `¥${adminNominationFee.toLocaleString()}` });
+  // 予約フォームで回数券を使った予約（src/lib/ticket-booking.ts）
+  const ticketUse = readReservationTicketUse(info);
+  if (ticketUse) rows.push({ label: '回数券', value: ticketUseRowText(ticketUse) });
   const gender = info.gender_label || optLabel(config?.gender_selection?.options, info.gender, { male: '男性', female: '女性' });
   if (gender) rows.push({ label: '性別', value: gender });
   const visit = info.visit_count_label || optLabel(config?.visit_count_selection?.options, info.visit_count, { first: '初回', repeat: '2回目以降' });
