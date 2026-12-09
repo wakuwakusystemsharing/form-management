@@ -161,6 +161,12 @@ EMAIL_FROM_ADDRESS=                     # 例: 予約通知 <noreply@send.your-d
 - 受信イベントに基づき予約確認メッセージ等を送信
 - 同一ユーザー同時予約数上限（`max_concurrent_reservations_per_user`）を防御的に再チェック
 
+**返事を待つあいだのローディング（公式 LINE のトークに「…」の動きを出す。純粋ロジック + 送信 `src/lib/line-loading.ts`）:**
+- LINE の `POST /v2/bot/chat/loading/start`（`{ chatId: LINE ユーザー ID, loadingSeconds }`。5〜60 秒の 5 秒刻み）。**LINE の決まり（2026-12 に公式ドキュメントで確認）**: 出るのは 1 対 1 のトークで、お客様がトーク画面を開いているときだけ（あとから開いても出ない）。スマホの LINE 13.16.0 以降。指定した秒数がたつか、公式 LINE からメッセージが届くと消える。出ているあいだにもう一度呼ぶと、秒数が上書きされる。通数を使うかどうかは文書に書かれていない（メッセージではないので使わない見込み。**本番のテスト店舗で前後の通数を確かめる**）
+- **出すのは「必ず返事を返す操作」だけ**（`lineLoadingSecondsForEvent(event)` → 秒数 / null）: 「予約を変更」と送ったとき・その流れのボタン（`rc:`）= `LINE_LOADING_SECONDS_LONG` 10 秒（Google カレンダーを読むので、いちばん待たせる）/ リッチメニューの「文字を出さずに動かす」（`rmc:`）「応答メッセージを返す」（`rma:`）ボタン = `LINE_LOADING_SECONDS_SHORT` 5 秒（トークに何も出ないので、押せたかが分からない）。**ふつうの発言・ほかのコマンド・分岐や空き待ちのボタン・フォーム送信後では出さない**（返事を返さない発言で出すと、何も届かずに消えて「返事が来る」と誤解される。足すときは、必ず返事が返る操作かを確かめる）
+- Webhook（`handleLineWebhook`）が、返信の処理に入る前に `startLineLoading(accessToken, userId, 秒数)` を**待ってから**進む（返信より後に LINE に届くと、返事のあとに「…」が残るため。`LINE_LOADING_TIMEOUT_MS` = 1.5 秒で打ち切り）。**例外を投げない** = 失敗しても返信は今までどおり。店舗ごとの設定は無い（全店舗）。サーバーだけの変更（DB・フォームの保存＆デプロイ・Edge Function の再デプロイは不要）。**実機では確かめていない**
+- Vitest: `line-loading.test.ts`
+
 **LIFF 2 通目メッセージ機能:**
 - フォーム送信時に LINE トークへ任意の **2 通目固定テキスト**を送信できる（公式 LINE の「完全一致応答メッセージ」と組み合わせて自動応答に活用）
 - 設定: `FormConfig.basic_info.second_message: { enabled: boolean; text: string }` / `SurveyConfig.basic_info.second_message`
