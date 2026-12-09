@@ -1,5 +1,6 @@
 import type { Form } from './form';
 import type { StoreAdminTabId, StoreAdminVisibleOptions } from '@/lib/store-admin-tabs';
+import type { FlexContainer, LineFlexTemplate, LineFlexTemplateData } from '@/types/line-flex';
 
 // LINE リマインダーの文面カスタマイズ（未設定 = デフォルト文面）
 export interface ReminderTemplate {
@@ -14,6 +15,32 @@ export interface ReminderTemplate {
 
 /** LINE フォローメッセージの文面カスタマイズ（リマインダーと同じ形。デフォルト文言だけ異なる） */
 export type FollowTemplate = ReminderTemplate;
+
+/** 自動で送るメッセージの種類（予約リマインダー / 当日リマインダー / 直前リマインダー / フォローメッセージ） */
+export type MessageDesignKind = 'reminder' | 'same_day' | 'before_time' | 'follow';
+
+/** 「自由に作る」のデザイン（LINE メッセージと同じ テンプレート + 入力値 + 自由編集） */
+export interface MessageDesignFlex {
+  template: LineFlexTemplate;
+  data: LineFlexTemplateData;
+  flex_override?: FlexContainer | null;
+  alt_text?: string; // 通知・トーク一覧に出る文（差し込み可）
+}
+
+/**
+ * メッセージ 1 種類ぶんの文面の設定
+ * - mode: inherit = 予約リマインダーと同じ（当日・直前だけ。既定）/ simple = かんたん（見出し・色・本文）/ flex = 自由に作る
+ * - simple: 当日・直前の「かんたん」の文面（予約リマインダー・フォローは reminder_template / follow_template の列を使う）
+ * - payload: 保存時にサーバーが組み立てた送信用メッセージ（差し込みの言葉は入ったまま。送るときに置き換える）
+ */
+export interface MessageDesign {
+  mode: 'inherit' | 'simple' | 'flex';
+  simple?: ReminderTemplate | null;
+  flex?: MessageDesignFlex | null;
+  payload?: Record<string, unknown> | null;
+}
+
+export type StoreMessageDesigns = Partial<Record<MessageDesignKind, MessageDesign>>;
 
 /** フォローメッセージの基準日: 予約日（来店日）/ 予約受付日 */
 export type FollowBase = 'reservation_date' | 'created_at';
@@ -48,6 +75,7 @@ export interface Store {
   follow_days_after?: number;         // 基準日から何日後に送るか（1〜60。既定 7）
   follow_time?: string;               // 送信時刻（HH:00 形式、既定 12:00）
   follow_template?: FollowTemplate | null; // フォロー文面のカスタマイズ（null = デフォルト）
+  message_designs?: StoreMessageDesigns | null; // リマインダー 3 種類・フォローの文面の設定（当日・直前の個別の文面 / 自由に作るデザイン。null = 今までどおり）
   admin_visible_tabs?: StoreAdminTabId[] | null; // 店舗管理者に表示するタブ（null = すべて表示。上位管理者には常に全表示）
   admin_visible_options?: StoreAdminVisibleOptions | null; // タブ内の項目単位の表示設定（未設定キーは親タブに連動）
   created_at: string;

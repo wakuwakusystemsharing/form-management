@@ -8,6 +8,7 @@ import { FOLLOW_DAYS_AFTER_OPTIONS, REMINDER_BEFORE_TIME_OPTIONS } from '@/lib/f
 import { applyFollowSettingsToScheduledRows, backfillFollowMessagesForStore } from '@/lib/follow-message-repository';
 import { authorizeStoreAccess, authorizeUpperAdminStoreAccess, resolveStoreViewer } from '@/lib/store-access';
 import { sanitizeStoreUpdate, toStoreView } from '@/lib/store-view';
+import { prepareMessageDesigns } from '@/lib/message-designs';
 
 const TIME_HH00_RE = /^([01]\d|2[0-3]):00$/;
 
@@ -239,6 +240,19 @@ export async function PUT(
     if (reminderError) {
       return NextResponse.json({ error: reminderError }, { status: 400 });
     }
+    // リマインダー 3 種類・フォローの文面の設定: 形を整え、「自由に作る」の送信用メッセージをここで組み立てる（届いた payload は使わない）
+    const touchesDesigns = !!body && 'message_designs' in body;
+    if (touchesDesigns) {
+      if (body.message_designs === null || body.message_designs === undefined) {
+        body.message_designs = null;
+      } else {
+        const prepared = prepareMessageDesigns(body.message_designs);
+        if (prepared.error) {
+          return NextResponse.json({ error: prepared.error }, { status: 400 });
+        }
+        body.message_designs = prepared.designs;
+      }
+    }
     const touchesFollowSettings = FOLLOW_SETTING_KEYS.some((k) => body && k in body);
 
     // ローカル環境: JSON を更新
@@ -307,6 +321,12 @@ export async function PUT(
       .select()
       .single();
 
+    if (error && touchesDesigns && error.code === 'PGRST204' && /message_designs/.test(String(error.message || ''))) {
+      return NextResponse.json(
+        { error: 'マイグレーションがまだ適用されていません（stores.message_designs）。当日・直前の個別の文面と「自由に作る」は、適用したあとに保存できます' },
+        { status: 400 }
+      );
+    }
     if (error || !updatedStore) {
       console.error('[API] Store update error:', error);
       return NextResponse.json(

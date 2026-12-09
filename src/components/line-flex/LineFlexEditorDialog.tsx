@@ -60,6 +60,9 @@ import {
   validateFlexContents,
 } from '@/lib/line-flex-templates';
 import { fetchWithAuth } from '@/lib/client-auth';
+import { REMINDER_PLACEHOLDERS } from '@/lib/reminder-template';
+import { validateDesignFlex } from '@/lib/message-designs';
+import type { MessageDesignFlex } from '@/types/store';
 
 export interface FlexFormOption {
   id: string;
@@ -87,6 +90,17 @@ interface Props {
   initial: LineFlexMessage | null; // null = 新規
   onClose: () => void;
   onSaved: (message: LineFlexMessage) => void;
+  /**
+   * リマインダー・フォローメッセージのデザインを作るとき（「リマインド/フォローの設定」から開く）。
+   * 名前・送り方・追加のメッセージ・クイックリプライは出さず、保存の API も呼ばない（内容を onSubmit で返すだけ）
+   */
+  design?: FlexDesignMode;
+}
+
+export interface FlexDesignMode {
+  /** ダイアログの見出し（例: 当日リマインダーのデザイン） */
+  title: string;
+  onSubmit: (value: MessageDesignFlex) => void;
 }
 
 interface CustomerOption {
@@ -387,7 +401,7 @@ function ItemsEditor({
 
 // ---------------------------------------------------------------------------
 
-export default function LineFlexEditorDialog({ storeId, store, forms, others = [], open, initial, onClose, onSaved }: Props) {
+export default function LineFlexEditorDialog({ storeId, store, forms, others = [], open, initial, onClose, onSaved, design }: Props) {
   const { toast } = useToast();
   const [id, setId] = useState<string>(initial?.id ?? randomId());
   const [savedId, setSavedId] = useState<string | null>(initial?.id ?? null);
@@ -407,7 +421,9 @@ export default function LineFlexEditorDialog({ storeId, store, forms, others = [
   // 分岐アンケート: プレビューに出している質問・結果（null = 最初の質問 = Flex 本体）
   const [scenarioPreviewKey, setScenarioPreviewKey] = useState<string | null>(null);
   const [flexOverride, setFlexOverride] = useState<FlexContainer | null>(initial?.flex_override ?? null);
-  const [jsonOpen, setJsonOpen] = useState(initial?.template === 'custom' || !!initial?.flex_override);
+  // デザインを作るとき（リマインダー・フォロー）は、JSON の欄を最初は閉じておく
+  const isDesign = !!design;
+  const [jsonOpen, setJsonOpen] = useState(!isDesign && (initial?.template === 'custom' || !!initial?.flex_override));
   const [jsonText, setJsonText] = useState('');
   const [jsonError, setJsonError] = useState<string | null>(null);
   // まとめて送る並び（main = 上の「内容」の Flex）
@@ -449,7 +465,7 @@ export default function LineFlexEditorDialog({ storeId, store, forms, others = [
     setShowChoiceText(next?.show_choice_text ?? true);
     setScenarioPreviewKey(null);
     setFlexOverride(next?.flex_override ?? null);
-    setJsonOpen(next?.template === 'custom' || !!next?.flex_override);
+    setJsonOpen(!isDesign && (next?.template === 'custom' || !!next?.flex_override));
     setJsonText(next?.flex_override ? JSON.stringify(next.flex_override, null, 2) : '');
     setJsonError(null);
     const nextItems = next?.items && next.items.length > 0 ? next.items : [{ key: 'main', type: 'main' } as LineFlexItem];
@@ -466,7 +482,7 @@ export default function LineFlexEditorDialog({ storeId, store, forms, others = [
     setTestTarget(null);
     setCustomerQuery('');
     setCustomers([]);
-  }, [open, initial, store?.theme_color]);
+  }, [open, initial, store?.theme_color, isDesign]);
 
   const contents = useMemo(() => resolveFlexContents({ template, data, flex_override: flexOverride }), [template, data, flexOverride]);
   const generated = useMemo(() => (template === 'custom' ? null : resolveFlexContents({ template, data, flex_override: null })), [template, data]);
@@ -502,7 +518,8 @@ export default function LineFlexEditorDialog({ storeId, store, forms, others = [
     });
   };
   // 「押したら次のメッセージを送る」で選べる保存済みの LINE メッセージ（自分自身は除く）
-  const linkTargets: FlexLinkTarget[] = useMemo(() => others.filter((o) => o.id !== id).map((o) => ({ id: o.id, name: o.name })), [others, id]);
+  // デザインを作るとき（リマインダー・フォロー）は「次のメッセージを送る」を使えないので、候補を渡さない
+  const linkTargets: FlexLinkTarget[] = useMemo(() => (design ? [] : others.filter((o) => o.id !== id).map((o) => ({ id: o.id, name: o.name }))), [others, id, design]);
   // 分岐アンケートで、2 問目以降・結果をプレビューしているときのカード（編集はできない。表示のみ）
   const scenarioNodeContents = useMemo(
     () => (template === 'scenario' && scenarioPreviewKey ? buildScenarioNodeFlex(data as ScenarioData, scenarioPreviewKey) : null),
@@ -680,6 +697,17 @@ export default function LineFlexEditorDialog({ storeId, store, forms, others = [
     }
     if (jsonError) {
       toast({ title: jsonError, variant: 'destructive' });
+      return;
+    }
+    if (design) {
+      const value: MessageDesignFlex = { template, data, flex_override: flexOverride, alt_text: altText };
+      const designError = validateDesignFlex(value);
+      if (designError) {
+        toast({ title: designError, variant: 'destructive' });
+        return;
+      }
+      design.onSubmit(value);
+      setDirty(false);
       return;
     }
     const itemJsonError = Object.values(itemJson).find((s) => s.error)?.error;
@@ -1030,6 +1058,13 @@ export default function LineFlexEditorDialog({ storeId, store, forms, others = [
           </div>
         );
       default:
+        if (design) {
+          return (
+            <p className="text-xs text-muted-foreground" data-slot="flex-design-free-note">
+              右のプレビューの文字・画像をクリックして、直接編集してください。画像・ボタン・区切り線などは、プレビューの下の「＋ 追加」から足せます。上の「テンプレート」で別の形（クーポン・お知らせなど）を選ぶと、その形で作り直せます（いまのデザインは消えます。「元に戻す」で戻せます）。
+            </p>
+          );
+        }
         return (
           <p className="text-xs text-muted-foreground">
             LINE の <a href="https://developers.line.biz/flex-simulator/" target="_blank" rel="noreferrer" className="underline">Flex Message Simulator</a> などで作った JSON を下の欄に貼り付けてください（bubble / carousel、または type: flex のメッセージ全体）。
@@ -1042,30 +1077,59 @@ export default function LineFlexEditorDialog({ storeId, store, forms, others = [
     <Dialog open={open} onOpenChange={(o) => { if (!o) onClose(); }}>
       <DialogContent className="max-w-[calc(100%-1rem)] sm:max-w-6xl max-h-[92dvh] overflow-hidden flex flex-col p-0">
         <DialogHeader className="px-5 pt-5 pb-3 border-b">
-          <DialogTitle>{initial ? 'LINE メッセージを編集' : 'LINE メッセージを作成'}</DialogTitle>
-          <DialogDescription>テンプレートに項目を入れるだけで、公式 LINE に送れる Flex Message ができます。右側のプレビューは、文字や画像をクリックして直接編集することもできます。</DialogDescription>
+          <DialogTitle>{design ? design.title : initial ? 'LINE メッセージを編集' : 'LINE メッセージを作成'}</DialogTitle>
+          <DialogDescription>
+            {design
+              ? '右側のプレビューの文字や画像をクリックして直接編集できます。画像・ボタンなどは、プレビューの下の「＋ 追加」から足せます。テンプレートを選んで作り直すこともできます。'
+              : 'テンプレートに項目を入れるだけで、公式 LINE に送れる Flex Message ができます。右側のプレビューは、文字や画像をクリックして直接編集することもできます。'}
+          </DialogDescription>
         </DialogHeader>
 
         <div className="flex-1 overflow-y-auto px-5 py-4 [scrollbar-gutter:stable]">
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_400px]">
             {/* 左: 入力 */}
             <div className="space-y-5 min-w-0">
+              {design && (
+                <section className="space-y-2 rounded-lg border bg-muted/30 p-3" data-slot="flex-design-placeholders">
+                  <h4 className="text-sm font-medium">予約の内容を差し込む言葉</h4>
+                  <p className="text-[11px] text-muted-foreground">
+                    下の言葉を文字の中に書いておくと、送るときにお客様ごとの内容に置き換わります（押すとコピーできます）。置き換えた結果が空になる文字（担当スタッフのいない予約の「担当」など）は表示されません。
+                  </p>
+                  <div className="flex flex-wrap gap-1">
+                    {REMINDER_PLACEHOLDERS.map((ph) => (
+                      <button
+                        key={ph.key}
+                        type="button"
+                        title={ph.label}
+                        className="rounded-full border bg-background px-2 py-0.5 text-[11px] hover:bg-muted"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(ph.key).then(() => toast({ title: `${ph.key} をコピーしました` }), () => {});
+                        }}
+                      >
+                        {ph.key}
+                      </button>
+                    ))}
+                  </div>
+                </section>
+              )}
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {!design && (
                 <div className="space-y-1">
                   <Label htmlFor="flex_name" className="text-xs">管理用の名前 <span className="text-destructive">*</span></Label>
                   <Input id="flex_name" value={name} maxLength={LINE_FLEX_NAME_MAX} onChange={(e) => { setName(e.target.value); touch(); }} placeholder="例: メニュー案内（リッチメニュー用）" />
                 </div>
+                )}
                 <div className="space-y-1">
                   <Label className="text-xs">テンプレート</Label>
                   <Select value={template} onValueChange={(v) => changeTemplate(v as LineFlexTemplate)}>
                     <SelectTrigger><SelectValue /></SelectTrigger>
                     <SelectContent>
-                      {LINE_FLEX_TEMPLATES.map((t) => (
-                        <SelectItem key={t.id} value={t.id}>{t.label}</SelectItem>
+                      {LINE_FLEX_TEMPLATES.filter((t) => !design || t.id !== 'scenario').map((t) => (
+                        <SelectItem key={t.id} value={t.id}>{design && t.id === 'custom' ? '自由に編集（プレビューを直接さわる）' : t.label}</SelectItem>
                       ))}
                     </SelectContent>
                   </Select>
-                  <p className="text-[11px] text-muted-foreground">{LINE_FLEX_TEMPLATES.find((t) => t.id === template)?.description}</p>
+                  <p className="text-[11px] text-muted-foreground">{design && template === 'custom' ? 'プレビューを直接さわって作る' : LINE_FLEX_TEMPLATES.find((t) => t.id === template)?.description}</p>
                 </div>
               </div>
 
@@ -1085,9 +1149,9 @@ export default function LineFlexEditorDialog({ storeId, store, forms, others = [
               <section className="space-y-2 rounded-lg border p-3">
                 <div className="flex items-center justify-between gap-2">
                   <h4 className="text-sm font-medium">上級者向け: JSON を直接編集</h4>
-                  {template !== 'custom' && (
+                  {(template !== 'custom' || !!design) && (
                     <div className="flex items-center gap-2">
-                      {flexOverride && <Button type="button" size="sm" variant="ghost" className="h-7 text-xs" onClick={resetToTemplate}>テンプレートに戻す</Button>}
+                      {flexOverride && template !== 'custom' && <Button type="button" size="sm" variant="ghost" className="h-7 text-xs" onClick={resetToTemplate}>テンプレートに戻す</Button>}
                       <Button type="button" size="sm" variant="outline" className="h-7 text-xs" onClick={() => (jsonOpen ? setJsonOpen(false) : openJsonFromTemplate())}>
                         {jsonOpen ? '閉じる' : 'JSON を開く'}
                       </Button>
@@ -1102,6 +1166,7 @@ export default function LineFlexEditorDialog({ storeId, store, forms, others = [
                 )}
               </section>
 
+              {!design && (<>
               <section className="space-y-2 rounded-lg border p-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h4 className="text-sm font-medium">送る内容の並び <span className="text-xs font-normal text-muted-foreground">{items.length} / {LINE_FLEX_ITEMS_MAX} 通{describeLineFlexItems(items) ? `（${describeLineFlexItems(items)}）` : ''}</span></h4>
@@ -1172,15 +1237,19 @@ export default function LineFlexEditorDialog({ storeId, store, forms, others = [
                 )}
               </section>
 
+              </>)}
+
               <section className="space-y-3 rounded-lg border p-3">
                 <h4 className="text-sm font-medium">その他</h4>
                 <div className="space-y-1">
-                  <Label htmlFor="flex_alt" className="text-xs">通知・トーク一覧に出る文（代替テキスト） <span className="text-destructive">*</span></Label>
-                  <Input id="flex_alt" value={altText} maxLength={LINE_FLEX_ALT_TEXT_MAX} onChange={(e) => { setAltText(e.target.value); touch(); }} placeholder="例: メニューのご案内" />
+                  <Label htmlFor="flex_alt" className="text-xs">通知・トーク一覧に出る文（代替テキスト） {!design && <span className="text-destructive">*</span>}</Label>
+                  <Input id="flex_alt" value={altText} maxLength={LINE_FLEX_ALT_TEXT_MAX} onChange={(e) => { setAltText(e.target.value); touch(); }} placeholder={design ? '例: {お名前}様、ご予約のお知らせです（空なら決まった文が入ります）' : '例: メニューのご案内'} />
                 </div>
+                {!design && (<>
                 <Check checked={trackTaps} onChange={(v) => { setTrackTaps(v); touch(); }} label="ボタンのタップ数を計測する" hint="ボタンの URL を計測リンク経由にします（リンク先は変わりません）。OFF にすると直接リンクになります。予約フォームなど LIFF の URL（liff.line.me）は、計測リンクを通すと予約内容がトークに送られなくなるため、常に直接リンクです（タップ数は数えません）" />
                 <Check checked={showChoiceText} onChange={(v) => { setShowChoiceText(v); touch(); }} label="分岐ボタンを押したとき、選んだ内容をお客様のトークに表示する" hint="「押したら次のメッセージを送る」ボタン・分岐アンケートの選択肢が対象です。ON = ボタンの文言がお客様の発言として残ります / OFF = 何も表示せず次のメッセージだけ届きます" />
                 <Check checked={enabled} onChange={(v) => { setEnabled(v); touch(); }} label="有効" hint="OFF にするとキーワード応答・あいさつメッセージ・差し込みを止めます（内容は残ります）" />
+                </>)}
               </section>
             </div>
 
@@ -1197,7 +1266,7 @@ export default function LineFlexEditorDialog({ storeId, store, forms, others = [
                   <FlexPreview contents={scenarioNodeContents} altText="" />
                 </>
               ) : (
-                <FlexPreview contents={contentsError ? null : contents} altText={altText} messages={previewMessages.length > 0 ? previewMessages : undefined} edit={contents && !contentsError ? previewEdit : undefined} quickReplies={quickReplies.map((b) => b.label)} />
+                <FlexPreview contents={contentsError ? null : contents} altText={altText} messages={previewMessages.length > 0 ? previewMessages : undefined} edit={contents && !contentsError ? previewEdit : undefined} quickReplies={design ? undefined : quickReplies.map((b) => b.label)} />
               )}
               {contentsError && contents && <p className="text-xs text-destructive">{contentsError}</p>}
               {!(template === 'scenario' && scenarioPreviewKey) && (
@@ -1224,11 +1293,12 @@ export default function LineFlexEditorDialog({ storeId, store, forms, others = [
         </div>
 
         <div className="border-t px-5 py-3 flex flex-wrap items-center gap-2">
-          <Button type="button" onClick={save} disabled={saving}>{saving ? '保存中…' : savedId ? '更新' : '保存'}</Button>
-          <Button type="button" variant="outline" disabled={!savedId} title={!savedId ? '先に保存してください' : undefined} onClick={() => { setTestOpen((v) => !v); if (customers.length === 0) searchCustomers(''); }}>
+          <Button type="button" onClick={save} disabled={saving} data-slot="line-flex-save">{design ? 'このデザインにする' : saving ? '保存中…' : savedId ? '更新' : '保存'}</Button>
+          {design && <span className="text-[11px] text-muted-foreground">設定の画面に戻ったあと、「保存」を押すと反映されます</span>}
+          {!design && <Button type="button" variant="outline" disabled={!savedId} title={!savedId ? '先に保存してください' : undefined} onClick={() => { setTestOpen((v) => !v); if (customers.length === 0) searchCustomers(''); }}>
             テスト送信
-          </Button>
-          {dirty && savedId && <span className="text-[11px] text-amber-700">未保存の変更があります（テスト送信は保存済みの内容で送られます）</span>}
+          </Button>}
+          {!design && dirty && savedId && <span className="text-[11px] text-amber-700">未保存の変更があります（テスト送信は保存済みの内容で送られます）</span>}
           <Button type="button" variant="ghost" className="ml-auto" onClick={onClose}>閉じる</Button>
         </div>
 
