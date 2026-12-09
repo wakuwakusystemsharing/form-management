@@ -7,6 +7,7 @@
  * - テキストの {name} は送信時に 1 人ずつ置き換える（差し込みがある配信は multicast ではなく push）
  * - ボタンの URL は計測リンク /go/b/{broadcastId}/{key} に置き換える
  */
+import { keepLastQuickReply } from '@/lib/line-quick-reply';
 import type { BroadcastItem } from '@/types/broadcast';
 import type { FlexContainer } from '@/types/line-flex';
 import { resolveStickerUrl } from '@/lib/broadcast-builtin-stickers';
@@ -163,7 +164,9 @@ export function buildBroadcastPayloads(args: BuildBroadcastPayloadsArgs): { payl
   if (payloads.length > BROADCAST_ITEMS_MAX) {
     return fail(`合計 ${payloads.length} 通になります。1 回に送れるのは ${BROADCAST_ITEMS_MAX} 通までです（保存済みの LINE メッセージは、その追加メッセージも数えます）`);
   }
-  const out = args.trackTaps ? tagRecipientLinks(payloads, args.origin) : payloads;
+  // クイックリプライ（保存済みの LINE メッセージに付けたもの）は、最後の 1 通のものだけが出る。途中のものは外す
+  const ordered = keepLastQuickReply(payloads);
+  const out = args.trackTaps ? tagRecipientLinks(ordered, args.origin) : ordered;
   return { payloads: out, links, has_personalization: payloadsHavePersonalization(out), error: null };
 }
 

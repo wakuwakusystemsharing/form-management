@@ -33,6 +33,7 @@ import {
   updateLineFlexMessage,
 } from '@/lib/line-flex-repository';
 import { buildLineFlexPayloads, lineFlexItemsReference, LINE_FLEX_ATTACH_MAX, LINE_FLEX_ITEMS_MAX, normalizeLineFlexItems, validateLineFlexItems } from '@/lib/line-flex-items';
+import { attachQuickReply, buildQuickReply, keepLastQuickReply, normalizeQuickReplies, validateQuickReplies } from '@/lib/line-quick-reply';
 import { getBroadcastSettings } from '@/lib/broadcast-repository';
 import { DEFAULT_OPT_IN_KEYWORD, DEFAULT_OPT_OUT_KEYWORD } from '@/lib/broadcast-quota';
 
@@ -135,10 +136,18 @@ export function prepareLineFlexMessage(
     // 選択肢の対応は、カードに出ていないもの（自由編集でボタンを消したなど）も含めておく
     for (const [key, def] of Object.entries(choices ?? {})) if (!branches[key]) branches[key] = def;
   }
+  // クイックリプライ: 最後の 1 通の下に出るボタン。「次のメッセージを返す」のボタンは、分岐と同じ対応表に入れる
+  const quickReplies = normalizeQuickReplies(input.quick_replies ?? existing?.quick_replies ?? []);
+  const quickError = validateQuickReplies(quickReplies, { existingIds, selfId: id });
+  if (quickError) return { ok: false, status: 400, error: quickError };
+  const quick = buildQuickReply(quickReplies, { messageId: id, showText: showChoiceText });
+  Object.assign(branches, quick.branches);
+  const payloads = attachQuickReply(built.payloads, quick.quickReply);
+
   // 「次のメッセージ」の参照先が同じ店舗にあるか
   if (existingIds) {
     for (const b of Object.values(branches)) {
-      if (b.next.type === 'message' && !existingIds.has(b.next.id)) return { ok: false, status: 400, error: `ボタン「${b.label || '（文言なし）'}」の次に送る LINE メッセージが見つかりません。選び直してください` };
+      if (b.next.type === 'message' && b.next.id !== id && !existingIds.has(b.next.id)) return { ok: false, status: 400, error: `ボタン「${b.label || '（文言なし）'}」の次に送る LINE メッセージが見つかりません。選び直してください` };
     }
   }
 
@@ -162,13 +171,14 @@ export function prepareLineFlexMessage(
       track_taps: trackTaps,
       items,
       payload,
-      payloads: built.payloads,
+      payloads,
       links,
       reply_count: existing?.reply_count ?? 0,
       tap_counts: existing?.tap_counts ?? {},
       branches,
       branch_payloads: branchPayloads,
       show_choice_text: showChoiceText,
+      quick_replies: quickReplies,
       created_at: existing?.created_at ?? now,
       updated_at: now,
     },
@@ -333,7 +343,8 @@ export async function listLineFlexGreetingMessages(storeId: string): Promise<Rec
     }
     if (out.length === 0) return null;
     await incrementLineFlexReply(usedIds);
-    return out;
+    // クイックリプライは、最後の 1 通のものだけが出る（途中のものは外す）
+    return keepLastQuickReply(out);
   } catch (e) {
     console.error('[line-flex] あいさつメッセージの取得エラー:', e);
     return null;
@@ -357,7 +368,7 @@ export async function listLineFlexAttachments(storeId: string, kind: AttachKind)
       out.push(...msgs.slice(0, LINE_FLEX_ATTACH_MAX - out.length));
     }
     if (usedIds.length > 0) await incrementLineFlexReply(usedIds);
-    return out;
+    return keepLastQuickReply(out);
   } catch (e) {
     console.error('[line-flex] 差し込みの取得エラー:', e);
     return [];

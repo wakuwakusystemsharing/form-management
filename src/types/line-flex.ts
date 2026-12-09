@@ -7,6 +7,8 @@
  * - ボタンの URL は計測リンク（/go/{id}/{key}）に置き換え、タップ数を数える（track_taps）
  */
 
+import type { QuickReplyButton } from '@/lib/line-quick-reply';
+
 export type LineFlexTemplate =
   | 'custom'
   | 'booking_card'
@@ -226,6 +228,7 @@ export interface LineFlexMessage {
   branches: Record<string, LineFlexBranch>; // 分岐ボタンのキー → 対応（保存時に生成。無ければ {}）
   branch_payloads: Record<string, Record<string, unknown>>; // 分岐アンケートの 2 問目以降・結果: ノードのキー → 送信用メッセージ
   show_choice_text: boolean; // 分岐ボタンを押したとき、お客様のトークに選んだ文言を表示する
+  quick_replies?: QuickReplyButton[]; // クイックリプライ（最後の 1 通の下に出るボタン。未設定 = なし）。`src/lib/line-quick-reply.ts`
   created_at: string;
   updated_at: string;
 }
@@ -247,4 +250,6 @@ export interface LineFlexMessageInput {
   track_taps?: boolean;
   items?: LineFlexItem[];
   show_choice_text?: boolean;
+  /** 省略 = 保存済みのまま。空の配列 = なしにする */
+  quick_replies?: QuickReplyButton[];
 }

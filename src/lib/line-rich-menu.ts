@@ -12,6 +12,7 @@
  *   作ったメニューは書き換えられない（画像の差し替えも不可）→ 変えるときは作り直して差し替える
  */
 
+import { normalizeQuickReplies, validateQuickReplies, type QuickReplyButton } from '@/lib/line-quick-reply';
 import { isRuleEmpty, normalizeRichMenuRule, type RichMenuRule } from '@/lib/line-rich-menu-rules';
 
 export type RichMenuSize = 'large' | 'small';
@@ -71,7 +72,7 @@ export type RichMenuAction =
   // 文字を送る。silent = true のときは、お客様のトークに文字を出さずに、送られたのと同じ動きをする（LINE には postback として出す）
   | { type: 'message'; text: string; silent?: boolean }
   // 応答メッセージを返す（お客様のトークには何も出さない。返す内容は、押されたときにこのシステムが保存済みのメニューから読む）
-  | { type: 'reply'; mode: RichMenuReplyMode; text: string; message_id: string }
+  | { type: 'reply'; mode: RichMenuReplyMode; text: string; message_id: string; quick_replies?: QuickReplyButton[] }
   | { type: 'switch'; menu_id: string } // 別のメニューに切り替える（タブのように行き来する。反映のときに LINE の名札にする）
   | { type: 'none' }; // 何もしない（飾りの部分。LINE には送らない）
 
@@ -172,7 +173,17 @@ export function normalizeRichMenuAction(value: unknown): RichMenuAction {
     return { type: 'message', text: LEGACY_RICH_MENU_KEYWORDS[text] ?? text, ...(rec.silent === true ? { silent: true } : {}) };
   }
   if (rec.type === 'reply') {
-    return { type: 'reply', mode: rec.mode === 'message' ? 'message' : 'text', text: typeof rec.text === 'string' ? rec.text.trim() : '', message_id: typeof rec.message_id === 'string' ? rec.message_id.trim() : '' };
+    const mode: RichMenuReplyMode = rec.mode === 'message' ? 'message' : 'text';
+    // クイックリプライ: 編集画面で書いた文章を返すときだけ（保存済みの LINE メッセージは、そのメッセージに付けたものが出る）。
+    // リッチメニューには「次のメッセージを返す」のボタンは無い（文字を送る / URL を開く）
+    const quick = mode === 'text' ? normalizeQuickReplies(rec.quick_replies, { allowNext: false }) : [];
+    return {
+      type: 'reply',
+      mode,
+      text: typeof rec.text === 'string' ? rec.text.trim() : '',
+      message_id: typeof rec.message_id === 'string' ? rec.message_id.trim() : '',
+      ...(quick.length > 0 ? { quick_replies: quick } : {}),
+    };
   }
   if (rec.type === 'switch') return { type: 'switch', menu_id: typeof rec.menu_id === 'string' ? rec.menu_id.trim() : '' };
   return { type: 'none' };
@@ -241,7 +252,8 @@ function actionError(action: RichMenuAction, label: string, formIds: Set<string>
     }
     if (!action.text) return `${label}: 返す文章を入力してください`;
     if (action.text.length > RICH_MENU_LIMITS.replyTextMax) return `${label}: 返す文章が長すぎます（${RICH_MENU_LIMITS.replyTextMax} 文字まで）`;
-    return null;
+    const quickError = validateQuickReplies(action.quick_replies ?? []);
+    return quickError ? `${label}: ${quickError}` : null;
   }
   if (action.type === 'switch') {
     if (!action.menu_id) return `${label}: 切り替え先のメニューを選んでください`;

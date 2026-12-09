@@ -16,6 +16,8 @@ import FlexPreview, { type FlexPreviewEdit } from './FlexPreview';
 import FlexPartInspector, { type FlexEditOp } from './FlexPartInspector';
 import FlexLinkField, { type FlexLinkTarget } from './FlexLinkField';
 import ScenarioEditor from './ScenarioEditor';
+import QuickReplyEditor from './QuickReplyEditor';
+import { describeQuickReplies, normalizeQuickReplies, validateQuickReplies, type QuickReplyButton } from '@/lib/line-quick-reply';
 import { buildScenarioNodeFlex } from '@/lib/line-flex-scenario';
 import { getAt } from '@/lib/flex-tree';
 import { applyFlexEdit, isTemplateLinked } from '@/lib/flex-edit';
@@ -410,6 +412,7 @@ export default function LineFlexEditorDialog({ storeId, store, forms, others = [
   const [jsonError, setJsonError] = useState<string | null>(null);
   // まとめて送る並び（main = 上の「内容」の Flex）
   const [items, setItems] = useState<LineFlexItem[]>(initial?.items ?? [{ key: 'main', type: 'main' }]);
+  const [quickReplies, setQuickReplies] = useState<QuickReplyButton[]>(initial?.quick_replies ?? []);
   const [itemJson, setItemJson] = useState<ItemJsonState>({});
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
@@ -451,6 +454,7 @@ export default function LineFlexEditorDialog({ storeId, store, forms, others = [
     setJsonError(null);
     const nextItems = next?.items && next.items.length > 0 ? next.items : [{ key: 'main', type: 'main' } as LineFlexItem];
     setItems(nextItems);
+    setQuickReplies(next?.quick_replies ?? []);
     const js: ItemJsonState = {};
     for (const it of nextItems) if (it.type === 'flex') js[it.key] = { text: it.contents ? JSON.stringify(it.contents, null, 2) : '', error: null };
     setItemJson(js);
@@ -469,6 +473,7 @@ export default function LineFlexEditorDialog({ storeId, store, forms, others = [
   const contentsError = validateFlexContents(contents);
   const keywords = normalizeKeywords(keywordsText);
   const itemsError = validateLineFlexItems(items, { selfId: id });
+  const quickRepliesError = validateQuickReplies(normalizeQuickReplies(quickReplies));
   const previewMessages = useMemo(
     () =>
       itemsToPreview(items, contentsError ? null : contents, altText, (refId) => {
@@ -686,6 +691,10 @@ export default function LineFlexEditorDialog({ storeId, store, forms, others = [
       toast({ title: itemsError, variant: 'destructive' });
       return;
     }
+    if (quickRepliesError) {
+      toast({ title: quickRepliesError, variant: 'destructive' });
+      return;
+    }
     setSaving(true);
     try {
       const body: LineFlexMessageInput = {
@@ -704,6 +713,7 @@ export default function LineFlexEditorDialog({ storeId, store, forms, others = [
         track_taps: trackTaps,
         items,
         show_choice_text: showChoiceText,
+        quick_replies: normalizeQuickReplies(quickReplies),
       };
       const url = savedId ? `/api/stores/${storeId}/line-messages/${savedId}` : `/api/stores/${storeId}/line-messages`;
       const res = await fetch(url, { method: savedId ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include', body: JSON.stringify(body) });
@@ -1147,6 +1157,21 @@ export default function LineFlexEditorDialog({ storeId, store, forms, others = [
                 </div>
               </section>
 
+              <section className="space-y-2 rounded-lg border p-3" data-slot="line-flex-quick-replies">
+                <h4 className="text-sm font-medium">クイックリプライ <span className="text-xs font-normal text-muted-foreground">{describeQuickReplies(quickReplies) || '任意'}</span></h4>
+                <p className="text-[11px] text-muted-foreground">
+                  メッセージの下に出る、押すと消えるボタンです（スマホの LINE だけ）。{items.length > 1 ? '何通か送るときは、いちばん最後のメッセージの下に出ます。' : ''}
+                  お客様が押すか、トークに新しいメッセージが届くと消えるので、「いますぐ選んでほしいこと」に使います。
+                </p>
+                <QuickReplyEditor value={quickReplies} onChange={(next) => { setQuickReplies(next); touch(); }} messages={linkTargets} storeId={storeId} />
+                {quickRepliesError && quickReplies.length > 0 && <p className="text-xs text-destructive">{quickRepliesError}</p>}
+                {quickReplies.length > 0 && (attachConfirm || attachReminder || attachFollow || sendOnFollow) && (
+                  <p className="rounded bg-amber-50 px-2 py-1 text-[11px] text-amber-800">
+                    ほかのメッセージと一緒に送られるとき（予約確認・リマインダー・フォロー・あいさつメッセージ）は、このメッセージが最後に送られたときだけボタンが出ます。
+                  </p>
+                )}
+              </section>
+
               <section className="space-y-3 rounded-lg border p-3">
                 <h4 className="text-sm font-medium">その他</h4>
                 <div className="space-y-1">
@@ -1172,7 +1197,7 @@ export default function LineFlexEditorDialog({ storeId, store, forms, others = [
                   <FlexPreview contents={scenarioNodeContents} altText="" />
                 </>
               ) : (
-                <FlexPreview contents={contentsError ? null : contents} altText={altText} messages={previewMessages.length > 0 ? previewMessages : undefined} edit={contents && !contentsError ? previewEdit : undefined} />
+                <FlexPreview contents={contentsError ? null : contents} altText={altText} messages={previewMessages.length > 0 ? previewMessages : undefined} edit={contents && !contentsError ? previewEdit : undefined} quickReplies={quickReplies.map((b) => b.label)} />
               )}
               {contentsError && contents && <p className="text-xs text-destructive">{contentsError}</p>}
               {!(template === 'scenario' && scenarioPreviewKey) && (
