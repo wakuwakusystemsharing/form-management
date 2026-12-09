@@ -36,13 +36,22 @@ export interface CustomersTabProps {
   showTickets?: boolean;
   /** 「回数券」の中身 */
   tickets?: ReactNode;
+  /** 「来店 QR」を出すか（来店 QR を表示している店舗だけ） */
+  showVisitQr?: boolean;
+  /** 「来店 QR」の中身 */
+  visitQr?: ReactNode;
 }
 
 const VIEWS: Array<{ id: CustomersView; label: string }> = [
   { id: 'list', label: '一覧' },
   { id: 'analytics', label: '分析' },
 ];
-const VIEWS_WITH_TICKETS: Array<{ id: CustomersView; label: string }> = [...VIEWS, { id: 'tickets', label: '回数券' }];
+function viewsFor(opts: { tickets?: boolean; visitQr?: boolean }): Array<{ id: CustomersView; label: string }> {
+  const out = [...VIEWS];
+  if (opts.tickets) out.push({ id: 'tickets', label: '回数券' });
+  if (opts.visitQr) out.push({ id: 'visitqr', label: '来店 QR' });
+  return out;
+}
 
 export default function CustomersTab(props: CustomersTabProps) {
   const { view, paneCustomerId } = props;
@@ -85,7 +94,7 @@ export default function CustomersTab(props: CustomersTabProps) {
       </div>
 
       <div className={stickyTabsClass(!wide)} data-slot="customers-view-tabs">
-        <GuidePillTabs items={props.showTickets ? VIEWS_WITH_TICKETS : VIEWS} value={view} onChange={props.onViewChange} label="顧客管理の表示" />
+        <GuidePillTabs items={viewsFor({ tickets: props.showTickets, visitQr: props.showVisitQr })} value={view} onChange={props.onViewChange} label="顧客管理の表示" />
       </div>
 
       {view === 'list' ? (
@@ -111,6 +120,8 @@ export default function CustomersTab(props: CustomersTabProps) {
         </div>
       ) : view === 'tickets' && props.showTickets ? (
         <section data-slot="customers-tickets">{props.tickets}</section>
+      ) : view === 'visitqr' && props.showVisitQr ? (
+        <section data-slot="customers-visit-qr">{props.visitQr}</section>
       ) : (
         <section data-slot="customers-analytics">{props.analytics}</section>
       )}

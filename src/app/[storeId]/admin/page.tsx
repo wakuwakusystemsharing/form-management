@@ -37,6 +37,7 @@ import { ManualEntryBadge } from '@/components/reservations/ReservationBadges';
 import { resolveReservationView } from '@/lib/reservation-list';
 import CustomersTab from '@/components/customers/CustomersTab';
 import TicketsPanel from '@/components/tickets/TicketsPanel';
+import VisitQrPanel from '@/components/visit-qr/VisitQrPanel';
 import { resolveCustomersView } from '@/lib/customer-list-view';
 import SurveysTab from '@/components/surveys/SurveysTab';
 import { resolveSurveysView } from '@/lib/survey-response-list';
@@ -171,7 +172,7 @@ export default function StoreAdminPage() {
   const visibleTabIds = resolveVisibleTabs(visibleTabsForUser);
   // タブ内の項目単位の表示（フォーム管理 / 顧客詳細の履歴）。上位管理者はすべて表示
   const adminOptions = resolveAdminVisibleOptions(visibleTabsForUser, store?.admin_visible_options ?? null, !applyStoreSettings);
-  const customersView = resolveCustomersView(searchParams.get('customersView'), { tickets: adminOptions.customer_tickets });
+  const customersView = resolveCustomersView(searchParams.get('customersView'), { tickets: adminOptions.customer_tickets, visitQr: adminOptions.visit_qr });
   const reservationView = resolveReservationView(reservationViewParam, adminOptions.reservation_forms);
   const surveysView = resolveSurveysView(searchParams.get('surveysView'), { forms: adminOptions.survey_forms, analytics: adminOptions.survey_analytics });
   // メニューに出す項目（タブ + カレンダー。カレンダーは未設定なら「予約管理」に連動）
@@ -1060,6 +1061,16 @@ export default function StoreAdminPage() {
               tickets={
                 <TicketsPanel
                   key={customersRefreshKey}
+                  storeId={storeId}
+                  onOpenCustomer={(customerId: string) => {
+                    setSelectedCustomerId(customerId);
+                    setShowCustomerDetail(true);
+                  }}
+                />
+              }
+              showVisitQr={adminOptions.visit_qr}
+              visitQr={
+                <VisitQrPanel
                   storeId={storeId}
                   onOpenCustomer={(customerId: string) => {
                     setSelectedCustomerId(customerId);
