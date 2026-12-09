@@ -8,6 +8,8 @@
  *   該当者がいれば、その日の配信（broadcasts.automation_id 付き）を作って宛先を確定し、送信は Edge Function `send-broadcasts` に任せる
  * - 設定: 月間上限・超過時の扱い・配信停止 / 再開キーワード・自動配信の実行時刻、LINE の今月の通数
  */
+import { buildCheckinFacts, checkinSinceDate } from '@/lib/broadcast-checkin';
+import { listVisitQrScans } from '@/lib/visit-qr-repository';
 import { randomUUID } from 'crypto';
 import { formAvailabilityCalendarIds } from '@/lib/form-calendar';
 import type { Broadcast, BroadcastAutomation, BroadcastAutomationInput, BroadcastSettings, BroadcastSticker, LineQuotaInfo } from '@/types/broadcast';
@@ -162,6 +164,14 @@ async function selectTargets(rule: Pick<BroadcastAutomation, 'id' | 'store_id' |
     withSends ? listAutomationSends(rule.id) : Promise.resolve([]),
   ]);
   const facts = buildCustomerFacts({ ...src, today: jstDateOf(now) });
+  // 「来店 QR を読んだ N 日後」: 判定に要る期間の読み取りだけを読む（読めなければ、だれにも送らない）
+  if (rule.trigger.type === 'checkin') {
+    const scans = await listVisitQrScans(rule.store_id, { since: checkinSinceDate(rule.trigger, jstDateOf(now)) }).catch(() => []);
+    for (const [customerId, list] of buildCheckinFacts(scans, src.customers)) {
+      const f = facts.get(customerId);
+      if (f) f.checkins = list;
+    }
+  }
   return pickAutomationTargets({ trigger: rule.trigger, audience: a, resend_after_days: rule.resend_after_days, customers: src.customers, facts, sends, now });
 }
 

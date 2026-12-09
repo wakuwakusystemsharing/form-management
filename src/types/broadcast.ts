@@ -89,6 +89,8 @@ export interface CustomerFacts {
   surveyAnswers: Array<{ form_id: string; responses: Record<string, unknown> }>;
   /** 回数券（回数券の条件・きっかけを使うときだけ読む） */
   tickets?: CustomerTicketFact[];
+  /** 来店 QR の読み取り（「来店 QR を読んだ N 日後」のきっかけを使うときだけ読む） */
+  checkins?: Array<{ date: string; qr_id: string }>;
 }
 
 /** 配信のメッセージの並び（LINE メッセージの並びから main を除き、スタンプを足したもの） */
@@ -203,6 +205,13 @@ export type AutomationTrigger =
       within_days: number;
       /** その種類の券だけ（空 = すべての種類） */
       plan_ids: string[];
+    }
+  | {
+      // 来店 QR を読んだ N 日後（1 日 1 回の判定の中で動く。src/lib/broadcast-checkin.ts）
+      type: 'checkin';
+      days_after: number;
+      /** その QR を読んだときだけ（空 = どの来店 QR でも） */
+      qr_ids: string[];
     };
 
 export interface BroadcastAutomation {

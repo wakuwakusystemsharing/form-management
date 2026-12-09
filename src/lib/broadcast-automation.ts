@@ -11,6 +11,7 @@
  *   tag_added          … `tag:{タグ}`（タグごとに 1 回）
  *   visit_cycle        … `cycle:{最終来店日}`（来店するたびに 1 回。src/lib/broadcast-visit-cycle.ts）
  *   ticket             … `ticket:low:{券ID}` など（券ごとに 1 回。src/lib/broadcast-tickets.ts。券は facts から読む）
+ *   checkin            … `checkin:{読んだ日}`（来店 QR の読み取り 1 回につき 1 回。src/lib/broadcast-checkin.ts。読み取りは facts から読む）
  *
  * ルールを ON にした日に過去の該当者へ一斉に送ってしまわないよう、日数で決まるきっかけは
  * 「到達してから AUTOMATION_WINDOW_DAYS 日以内」の人だけを対象にする（cron が数日止まっても拾える幅）。
@@ -21,6 +22,7 @@ import { WEEKLY_DEFAULT_TRIGGER, describeWeeklyAvailabilityTrigger, normalizeWee
 import { daysBetween, isLineBlocked, jstDateOf, matchAudience, toJstDate } from '@/lib/broadcast-audience';
 import { VISIT_CYCLE_DEFAULT_TRIGGER, describeVisitCycleTrigger, normalizeVisitCycleTrigger, visitCycleDueDays } from '@/lib/broadcast-visit-cycle';
 import { TICKET_DEFAULT_TRIGGER, describeTicketTrigger, normalizeTicketTrigger, ticketTriggerMarkers } from '@/lib/broadcast-tickets';
+import { CHECKIN_DEFAULT_TRIGGER, checkinTriggerMarkers, describeCheckinTrigger, normalizeCheckinTrigger } from '@/lib/broadcast-checkin';
 import { CANCEL_OPENING_DEFAULT_TRIGGER, describeCancelOpeningTrigger, normalizeCancelOpeningTrigger } from '@/lib/broadcast-cancel-opening';
 
 export const AUTOMATION_WINDOW_DAYS = 14;
@@ -36,6 +38,7 @@ export const AUTOMATION_TEMPLATES: Array<{ id: AutomationTrigger['type']; label:
   // すでにこれからの予約が入っている人には送らない（「さらに絞り込む」で外せる）
   { id: 'weekly_availability', label: '特定の曜日に1週間の空き状況', description: '選んだ曜日に、予約フォームのこれから 1 週間の空き状況（〇△✕）を一斉に送る', trigger: WEEKLY_DEFAULT_TRIGGER, resend_after_days: null, audience: { upcoming_reservation: false } },
   { id: 'ticket', label: '回数券の残り・期限に合わせて', description: '回数券の残りが少なくなった・期限が近づいた・使い切ったお客様に、買い足しや来店の案内を送る', trigger: TICKET_DEFAULT_TRIGGER, resend_after_days: null },
+  { id: 'checkin', label: '来店 QR を読んだあとに', description: '店頭の来店 QR（ショップカードのポイント付与）を読んだ日から数日後に、お礼や次回の案内を送る', trigger: CHECKIN_DEFAULT_TRIGGER, resend_after_days: null },
 ];
 
 function clampInt(v: unknown, min: number, max: number, fallback: number): number {
@@ -71,6 +74,8 @@ export function normalizeAutomationTrigger(raw: unknown): AutomationTrigger | nu
       return normalizeWeeklyAvailabilityTrigger(o);
     case 'ticket':
       return normalizeTicketTrigger(o);
+    case 'checkin':
+      return normalizeCheckinTrigger(o);
     default:
       return null;
   }
@@ -150,7 +155,7 @@ export function isAutomationTimeReached(time: string, now: Date): boolean {
 }
 
 /** ルール一覧に出す説明（例: 最終来店から 90 日） */
-export function describeAutomationTrigger(t: AutomationTrigger, opts: { planName?: (id: string) => string } = {}): string {
+export function describeAutomationTrigger(t: AutomationTrigger, opts: { planName?: (id: string) => string; qrName?: (id: string) => string } = {}): string {
   switch (t.type) {
     case 'dormant':
       return `最終来店から ${t.days} 日`;
@@ -170,6 +175,8 @@ export function describeAutomationTrigger(t: AutomationTrigger, opts: { planName
       return describeWeeklyAvailabilityTrigger(t);
     case 'ticket':
       return describeTicketTrigger(t, opts.planName);
+    case 'checkin':
+      return describeCheckinTrigger(t, opts.qrName);
     default:
       return '';
   }
@@ -211,11 +218,13 @@ export function pickAutomationTargets(input: {
   for (const c of input.customers) {
     if (!c.line_user_id || c.line_opt_out_at || isLineBlocked(c)) continue;
     const mine = byCustomer.get(c.id) ?? [];
-    // 回数券: 券ごとに marker があるので、まだ送っていない最初の 1 枚を使う
+    // 回数券・来店 QR: 券ごと / 読み取りごとに marker があるので、まだ送っていない最初の 1 つを使う
     const marker =
       input.trigger.type === 'ticket'
         ? ticketTriggerMarkers(input.trigger, input.facts.get(c.id)?.tickets, jstDateOf(input.now)).find((m) => !mine.some((s) => s.marker === m)) ?? null
-        : evaluateAutomationTrigger(input.trigger, c, input.now);
+        : input.trigger.type === 'checkin'
+          ? checkinTriggerMarkers(input.trigger, input.facts.get(c.id)?.checkins, jstDateOf(input.now)).find((m) => !mine.some((s) => s.marker === m)) ?? null
+          : evaluateAutomationTrigger(input.trigger, c, input.now);
     if (!marker) continue;
     if (input.trigger.type === 'visit_cycle' && input.facts.get(c.id)?.hasUpcomingReservation) continue;
     if (!matchAudience(c, input.facts.get(c.id), input.audience, input.now)) continue;

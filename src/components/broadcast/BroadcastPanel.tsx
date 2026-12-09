@@ -171,7 +171,7 @@ export default function BroadcastPanel({ storeId, showGuide = true }: { storeId:
           return null;
         }
       };
-      const [tags, forms, surveys, msgs, tickets] = await Promise.all([get(`${base}/customers/tags`), get(`${base}/forms`), get(`${base}/surveys`), get(`${base}/line-messages`), get(`${base}/tickets`)]);
+      const [tags, forms, surveys, msgs, tickets, visitQr] = await Promise.all([get(`${base}/customers/tags`), get(`${base}/forms`), get(`${base}/surveys`), get(`${base}/line-messages`), get(`${base}/tickets`), get(`${base}/visit-qr`)]);
       if (cancelled) return;
       const formList = Array.isArray(forms) ? forms : [];
       setOptions({
@@ -180,6 +180,7 @@ export default function BroadcastPanel({ storeId, showGuide = true }: { storeId:
         forms: formOptionsFromForms(formList),
         surveys: surveyChoicesFromForms(Array.isArray(surveys) ? surveys : []),
         ticketPlans: ticketPlanOptions(tickets?.plans),
+        visitQrs: ticketPlanOptions(visitQr?.codes),
       });
       setMessages(Array.isArray(msgs?.messages) ? msgs.messages : []);
     })();
