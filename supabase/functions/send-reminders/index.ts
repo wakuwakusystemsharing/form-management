@@ -216,6 +216,120 @@ function buildFlexMessage(template, ctx) {
   };
 }
 
+// ===== message-designs:start =====
+// リマインダー 3 種類・フォローの文面の決め方と、「自由に作る」デザインへの差し込み。
+// ※ src/lib/message-designs.ts（resolveMessageDesign / fillDesignPayload）と同じ実装。直すときは両方
+//   （send-reminders と send-follow-messages の、この印の間は同じ内容にする。Vitest が確かめる）
+const MD_PLACEHOLDER_RE = /\{(?:LINE名|お名前|予約日時|予約日|予約時間|メニュー名|担当スタッフ|店舗名)\}/;
+const MD_ALT_FALLBACK = "メッセージが届いています";
+function mdIsObject(v) {
+  return !!v && typeof v === "object" && !Array.isArray(v);
+}
+function mdApply(text, ctx) {
+  return String(text || "")
+    .replace(/\{LINE名\}/g, ctx.lineDisplayName || ctx.customerName)
+    .replace(/\{お名前\}/g, ctx.customerName)
+    .replace(/\{予約日時\}/g, ctx.dateText)
+    .replace(/\{予約日\}/g, ctx.dateOnly)
+    .replace(/\{予約時間\}/g, ctx.timeOnly)
+    .replace(/\{メニュー名\}/g, ctx.menuText)
+    .replace(/\{担当スタッフ\}/g, ctx.staffName || "")
+    .replace(/\{店舗名\}/g, ctx.storeName);
+}
+function mdModeOf(designs, kind) {
+  const inheritable = kind === "same_day" || kind === "before_time";
+  const mode = mdIsObject(designs) && mdIsObject(designs[kind]) ? designs[kind].mode : undefined;
+  if (mode === "flex" || mode === "simple") return mode;
+  return inheritable ? "inherit" : "simple";
+}
+// kind: reminder / same_day / before_time / follow → { type: "flex", payload } | { type: "simple", template }
+function resolveMessageDesign(store, kind) {
+  const designs = mdIsObject(store.message_designs) ? store.message_designs : {};
+  const d = designs[kind];
+  const mode = mdModeOf(designs, kind);
+  if (mode === "inherit") return resolveMessageDesign(store, "reminder");
+  if (mode === "flex" && mdIsObject(d) && mdIsObject(d.payload) && d.payload.type === "flex") return { type: "flex", payload: d.payload };
+  if (kind === "follow") return { type: "simple", template: store.follow_template ?? null };
+  if (kind === "reminder") return { type: "simple", template: store.reminder_template ?? null };
+  return { type: "simple", template: mdIsObject(d) && mdIsObject(d.simple) ? d.simple : (store.reminder_template ?? null) };
+}
+function mdHas(v) {
+  return typeof v === "string" && MD_PLACEHOLDER_RE.test(v);
+}
+function mdTextHas(node) {
+  if (mdHas(node.text)) return true;
+  return Array.isArray(node.contents) && node.contents.some((s) => mdIsObject(s) && mdHas(s.text));
+}
+function mdIsLabelPart(node) {
+  if (!mdIsObject(node)) return false;
+  if (node.type === "separator" || node.type === "filler" || node.type === "spacer") return true;
+  return node.type === "text" && !mdTextHas(node);
+}
+function mdFillAction(action, ctx) {
+  if (!mdIsObject(action)) return action;
+  const out = { ...action };
+  for (const key of ["label", "text", "displayText"]) {
+    if (typeof out[key] === "string") out[key] = mdApply(out[key], ctx) || " ";
+  }
+  return out;
+}
+// null = 出さない
+function mdFillNode(node, ctx, root) {
+  if (!mdIsObject(node)) return node;
+  const out = { ...node };
+  if ("action" in out) out.action = mdFillAction(out.action, ctx);
+  if (out.type === "text") {
+    const had = mdTextHas(node);
+    const text = typeof node.text === "string" ? mdApply(node.text, ctx) : node.text;
+    if (Array.isArray(node.contents)) {
+      const spans = node.contents
+        .map((s) => (mdIsObject(s) && typeof s.text === "string" ? { ...s, text: mdApply(s.text, ctx) } : s))
+        .filter((s) => !mdIsObject(s) || typeof s.text !== "string" || s.text !== "");
+      if (had && spans.every((s) => mdIsObject(s) && typeof s.text === "string" && s.text.trim() === "")) return null;
+      out.contents = spans;
+      out.text = typeof text === "string" && text.trim() !== "" ? text : " ";
+      return out;
+    }
+    if (had && typeof text === "string" && text.trim() === "") return null;
+    out.text = text;
+    return out;
+  }
+  if (out.type === "box" && Array.isArray(node.contents)) {
+    let dropped = false;
+    const kept = [];
+    for (const child of node.contents) {
+      const filled = mdFillNode(child, ctx, false);
+      if (filled === null) dropped = true;
+      else kept.push({ orig: child, filled });
+    }
+    // 差し込んだ結果が空で文字が消え、見出しの文字だけ（1 つまで）が残る箱は、箱ごと出さない（例: 「担当」の行）
+    if (!root && dropped && kept.every((k) => mdIsLabelPart(k.orig)) && kept.filter((k) => mdIsObject(k.orig) && k.orig.type === "text").length <= 1) return null;
+    out.contents = kept.map((k) => k.filled);
+    return out;
+  }
+  return out;
+}
+function mdFillBubble(bubble, ctx) {
+  if (!mdIsObject(bubble)) return bubble;
+  const out = { ...bubble };
+  for (const key of ["header", "hero", "body", "footer"]) {
+    if (mdIsObject(out[key])) out[key] = mdFillNode(out[key], ctx, true);
+  }
+  if ("action" in out) out.action = mdFillAction(out.action, ctx);
+  return out;
+}
+function fillDesignPayload(payload, ctx) {
+  const out = { ...payload };
+  const alt = typeof payload.altText === "string" ? mdApply(payload.altText, ctx).trim() : "";
+  out.altText = (alt || MD_ALT_FALLBACK).slice(0, 400);
+  const c = payload.contents;
+  if (mdIsObject(c)) {
+    out.contents = c.type === "carousel" && Array.isArray(c.contents) ? { ...c, contents: c.contents.map((b) => mdFillBubble(b, ctx)) } : mdFillBubble(c, ctx);
+  }
+  return out;
+}
+// ===== message-designs:end =====
+
 // ===== LINE push（タイムアウト付き。例外は投げず結果で返す） =====
 
 // ===== 店舗が作った Flex Message の差し込み（line_flex_messages。LINE メッセージタブ） =====
@@ -386,16 +500,25 @@ Deno.serve(async () => {
   // 1. リマインダー（何日前 or 当日）有効 & トークンあり の店舗
   let stores;
   try {
-    stores = await fetchAll((from, to) =>
+    const STORE_COLUMNS = "id,name,line_channel_access_token,reminder_enabled,reminder_time,reminder_days_before,reminder_template,reminder_same_day_enabled,reminder_same_day_time,reminder_before_time_enabled,reminder_before_time_minutes";
+    const loadStores = (columns: string) => fetchAll((from, to) =>
       supabase
         .from("stores")
-        .select("id,name,line_channel_access_token,reminder_enabled,reminder_time,reminder_days_before,reminder_template,reminder_same_day_enabled,reminder_same_day_time,reminder_before_time_enabled,reminder_before_time_minutes")
+        .select(columns)
         .or("reminder_enabled.eq.true,reminder_same_day_enabled.eq.true,reminder_before_time_enabled.eq.true")
         .not("line_channel_access_token", "is", null)
         .neq("line_channel_access_token", "")
         .order("id")
         .range(from, to)
     );
+    try {
+      // message_designs = 当日・直前の個別の文面と「自由に作る」デザイン
+      stores = await loadStores(`${STORE_COLUMNS},message_designs`);
+    } catch (e) {
+      // 列がまだ無い環境（マイグレーション未適用）では、今までどおりの文面で送る
+      console.warn("message_designs を読めないため、今までの文面で送ります:", e instanceof Error ? e.message : e);
+      stores = await loadStores(STORE_COLUMNS);
+    }
   } catch (e) {
     console.error("店舗取得エラー:", e);
     return json({ error: "店舗取得に失敗しました" }, 500);
@@ -403,7 +526,7 @@ Deno.serve(async () => {
 
   // 2. 送信時刻に達している店舗だけ対象。店舗ごとに「何日前」「当日」「直前」のジョブ（対象日）を決める
   const nowMs = Date.now();
-  const storeMap = new Map<string, { token: string; name: string; template: unknown; jobs: ReminderJob[] }>();
+  const storeMap = new Map<string, { token: string; name: string; store: Record<string, unknown>; jobs: ReminderJob[] }>();
   for (const s of stores) {
     const jobs: ReminderJob[] = [];
     if (s.reminder_enabled !== false && isReminderTimeReached(s.reminder_time, currentHHMM)) {
@@ -418,7 +541,7 @@ Deno.serve(async () => {
       jobs.push({ kind: "before_time", targetDates: [todayJst, addDays(todayJst, 1)], daysBefore: 0, beforeMinutes: normalizeBeforeTimeMinutes(s.reminder_before_time_minutes) });
     }
     if (jobs.length === 0) continue;
-    storeMap.set(s.id, { token: s.line_channel_access_token, name: s.name || "店舗", template: s.reminder_template || null, jobs });
+    storeMap.set(s.id, { token: s.line_channel_access_token, name: s.name || "店舗", store: s, jobs });
   }
   if (storeMap.size === 0) {
     console.log("送信時刻に達している店舗がありません");
@@ -524,7 +647,7 @@ Deno.serve(async () => {
       const timeOnly = String(reservation.reservation_time || "").slice(0, 5);
       const dateOnly = formatDateOnlyJapanese(reservation.reservation_date);
       const customerName = reservation.customer_name || "お客";
-      const flexMessage = buildFlexMessage(storeInfo.template, {
+      const messageCtx = {
         storeName: storeInfo.name,
         daysBefore: job.daysBefore,
         beforeMinutes: job.beforeMinutes,
@@ -535,7 +658,10 @@ Deno.serve(async () => {
         timeOnly,
         menuText: menu,
         staffName: reservation.staff_name || "",
-      });
+      };
+      // 種類ごとの文面: 自由に作ったデザイン（差し込みだけ行う）/ かんたん（当日・直前は、個別の文面が無ければ予約リマインダーと同じ）
+      const design = resolveMessageDesign(storeInfo.store, job.kind === "before" ? "reminder" : job.kind);
+      const flexMessage = design.type === "flex" ? fillDesignPayload(design.payload, messageCtx) : buildFlexMessage(design.template, messageCtx);
 
       const flexAttach = flexAttachMap.get(reservation.store_id);
       const result = await sendLinePush(storeInfo.token, reservation.line_user_id, flexMessage, claim.id, flexAttach?.messages ?? []);

@@ -17,10 +17,8 @@ import StoreDigestSettings from '@/components/StoreDigestSettings';
 import LineWebhookSecretSettings from '@/components/LineWebhookSecretSettings';
 import ChatSettingsCard from '@/components/ChatSettingsCard';
 import FormHistoryDialog from '@/components/FormHistoryDialog';
-import ReminderTemplateEditor from '@/components/ReminderTemplateEditor';
-import { REMINDER_BEFORE_TIME_OPTIONS, formatMinutesJa } from '@/lib/follow-message-scheduler';
-import FollowTemplateEditor from '@/components/FollowTemplateEditor';
-import { FOLLOW_DAYS_AFTER_OPTIONS } from '@/lib/follow-message-scheduler';
+import MessageSettingsDialog from '@/components/message-settings/MessageSettingsDialog';
+import { omitMessageSettings } from '@/lib/message-settings';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -675,6 +673,7 @@ export default function StoreDetailPage() {
   const [error, setError] = useState<string | null>(null);
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [showHearingImport, setShowHearingImport] = useState(false);
+  const [showMessageSettings, setShowMessageSettings] = useState(false);
   const [hearingImportTab, setHearingImportTab] = useState<'reservation' | 'survey' | 'lottery' | 'wall' | 'richmenu' | 'change'>('reservation');
   // ヒアリングシートからリッチメニューの下書きを作ったあと、リッチメニューのタブを読み込み直す
   const [richMenuPanelKey, setRichMenuPanelKey] = useState(0);
@@ -1167,7 +1166,8 @@ export default function StoreDetailPage() {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
-        body: JSON.stringify(editingStore),
+        // リマインダー・フォローの項目は「リマインド/フォローの設定」で保存するので、ここでは送らない（古い値で上書きしない）
+        body: JSON.stringify(omitMessageSettings(editingStore as unknown as Record<string, unknown>)),
       });
 
       if (response.ok) {
@@ -1882,6 +1882,14 @@ export default function StoreDetailPage() {
                   >
                     変更の依頼
                     {hearingCounts.change > 0 && <span className="ml-1.5 rounded-full bg-red-600 px-1.5 py-0.5 text-[11px] font-semibold leading-none text-white" data-slot="hearing-change-count">{hearingCounts.change}</span>}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setShowMessageSettings(true)}
+                    data-slot="message-settings-button"
+                  >
+                    リマインド/フォローの設定
                   </Button>
                   <Button
               onClick={() => setShowCreateForm(!showCreateForm)}
@@ -2724,6 +2732,16 @@ export default function StoreDetailPage() {
       </div>
 
       {/* 店舗編集モーダル */}
+      {store && (
+        <MessageSettingsDialog
+          storeId={storeId}
+          store={store}
+          open={showMessageSettings}
+          onClose={() => setShowMessageSettings(false)}
+          onSaved={(next) => setStore(next)}
+        />
+      )}
+
       <Dialog open={showStoreEditModal} onOpenChange={setShowStoreEditModal}>
         <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
@@ -2833,295 +2851,9 @@ export default function StoreDetailPage() {
                   </p>
                 </div>
 
-                {/* リマインダー設定（2カラムグリッドの中で横いっぱいに使う） */}
-                <div className="md:col-span-2 space-y-3 rounded-md border p-3">
-                <div className="space-y-2">
-                  <Label>予約リマインダー</Label>
-                  <div className="flex items-center gap-3">
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={editingStore.reminder_enabled !== false}
-                      onClick={() => setEditingStore({...editingStore, reminder_enabled: editingStore.reminder_enabled === false ? true : false})}
-                      className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${editingStore.reminder_enabled !== false ? 'bg-primary' : 'bg-gray-300'}`}
-                    >
-                      <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${editingStore.reminder_enabled !== false ? 'translate-x-6' : 'translate-x-1'}`} />
-                    </button>
-                    <span className="text-sm text-muted-foreground">
-                      {editingStore.reminder_enabled !== false ? '有効' : '無効'}
-                    </span>
-                  </div>
-                  <p className="text-xs text-muted-foreground">
-                    設定した日数前にLINEリマインドメッセージを送信します（通数を1消費します）
-                  </p>
-                  {(editingStore.reminder_enabled !== false || editingStore.reminder_same_day_enabled === true || editingStore.reminder_before_time_enabled === true) && !(editingStore.line_channel_access_token || '').trim() && (
-                    <p className="text-xs text-red-600 font-medium">
-                      ⚠ LINE チャネルアクセストークンが未設定のため、この店舗にはリマインダーが送信されません。上の「LINE チャネルアクセストークン」を設定してください。
-                    </p>
-                  )}
-                </div>
-                {editingStore.reminder_enabled !== false && (
-                  <div className="flex items-start gap-4">
-                    <div className="space-y-2">
-                      <Label>何日前設定</Label>
-                      <Select
-                        value={String(editingStore.reminder_days_before || 1)}
-                        onValueChange={(value) => setEditingStore({...editingStore, reminder_days_before: parseInt(value)})}
-                      >
-                        <SelectTrigger className="w-[140px]">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {Array.from({ length: 7 }, (_, i) => {
-                            const days = i + 1;
-                            return <SelectItem key={days} value={String(days)}>{days === 1 ? '前日（1日前）' : `${days}日前`}</SelectItem>;
-                          })}
-                        </SelectContent>
-                      </Select>
-                    </div>
-                    <div className="space-y-2">
-                      <Label>リマインダー送信時刻</Label>
-                      <Select
-                        value={editingStore.reminder_time || '19:00'}
-                        onValueChange={(value) => setEditingStore({...editingStore, reminder_time: value})}
-                      >
-                        <SelectTrigger className="w-[140px]">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {Array.from({ length: 15 }, (_, i) => {
-                            const hour = i + 7;
-                            const value = `${String(hour).padStart(2, '0')}:00`;
-                            return <SelectItem key={value} value={value}>{value}</SelectItem>;
-                          })}
-                        </SelectContent>
-                      </Select>
-                    </div>
-                  </div>
-                )}
-                {editingStore.reminder_enabled !== false && (
-                  <div className="text-xs text-muted-foreground space-y-1">
-                    <p>
-                      {(editingStore.reminder_days_before || 1) === 1
-                        ? '翌日の予約がある顧客にリマインドが送信されます'
-                        : `${editingStore.reminder_days_before}日後の予約がある顧客にリマインドが送信されます`}
-                    </p>
-                    <p>※ 送信は毎時 0 分にまとめて行います。設定時刻から数分以内に届きます。同じ予約には 1 回だけ送信されます。</p>
-                  </div>
-                )}
-
-                {/* 当日リマインダー（前日などのリマインダーとは独立。reminder_same_day_enabled / reminder_same_day_time） */}
-                <div className="space-y-2 border-t pt-3">
-                  <Label>当日リマインダー</Label>
-                  <div className="flex items-center gap-3">
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={editingStore.reminder_same_day_enabled === true}
-                      onClick={() => setEditingStore({...editingStore, reminder_same_day_enabled: editingStore.reminder_same_day_enabled !== true})}
-                      className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${editingStore.reminder_same_day_enabled === true ? 'bg-primary' : 'bg-gray-300'}`}
-                    >
-                      <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${editingStore.reminder_same_day_enabled === true ? 'translate-x-6' : 'translate-x-1'}`} />
-                    </button>
-                    <span className="text-sm text-muted-foreground">
-                      {editingStore.reminder_same_day_enabled === true ? '有効' : '無効'}
-                    </span>
-                  </div>
-                  <p className="text-xs text-muted-foreground">
-                    予約当日の指定時刻に「本日の予約」をお知らせします。上の予約リマインダー（前日など）とは別に送信されるため、両方 ON なら前日と当日の 2 回届きます（それぞれ通数を 1 消費します）
-                  </p>
-                  {editingStore.reminder_same_day_enabled === true && (
-                    <>
-                      <div className="space-y-2">
-                        <Label>当日の送信時刻</Label>
-                        <Select
-                          value={editingStore.reminder_same_day_time || '09:00'}
-                          onValueChange={(value) => setEditingStore({...editingStore, reminder_same_day_time: value})}
-                        >
-                          <SelectTrigger className="w-[140px]">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {Array.from({ length: 16 }, (_, i) => {
-                              const hour = i + 6;
-                              const value = `${String(hour).padStart(2, '0')}:00`;
-                              return <SelectItem key={value} value={value}>{value}</SelectItem>;
-                            })}
-                          </SelectContent>
-                        </Select>
-                      </div>
-                      <div className="text-xs text-muted-foreground space-y-1">
-                        <p>当日に予約がある顧客へ {editingStore.reminder_same_day_time || '09:00'} に送信します。送信時刻の時点で予約時刻を過ぎている予約には送りません</p>
-                        <p>※ 送信時刻より後に入った当日予約には、次の送信（10 分おき）で届きます。文面は下の「文面を編集」と共通です（既定の見出しだけ「【予約当日メッセージ】」になります）</p>
-                      </div>
-                    </>
-                  )}
-                </div>
-
-                {/* 直前リマインダー（予約時間の N 分前。前日・当日とは独立。reminder_before_time_enabled / reminder_before_time_minutes） */}
-                <div className="space-y-2 border-t pt-3">
-                  <Label>直前リマインダー（予約時間の〇分前）</Label>
-                  <div className="flex items-center gap-3">
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={editingStore.reminder_before_time_enabled === true}
-                      onClick={() => setEditingStore({...editingStore, reminder_before_time_enabled: editingStore.reminder_before_time_enabled !== true})}
-                      className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${editingStore.reminder_before_time_enabled === true ? 'bg-primary' : 'bg-gray-300'}`}
-                    >
-                      <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${editingStore.reminder_before_time_enabled === true ? 'translate-x-6' : 'translate-x-1'}`} />
-                    </button>
-                    <span className="text-sm text-muted-foreground">
-                      {editingStore.reminder_before_time_enabled === true ? '有効' : '無効'}
-                    </span>
-                  </div>
-                  <p className="text-xs text-muted-foreground">
-                    予約時間の指定した時間前に「まもなくご予約のお時間です」とお知らせします。前日・当日のリマインダーとは別に送信されます（通数を 1 消費します）
-                  </p>
-                  {editingStore.reminder_before_time_enabled === true && (
-                    <>
-                      <div className="space-y-2">
-                        <Label>何分前に送るか</Label>
-                        <Select
-                          value={String(editingStore.reminder_before_time_minutes || 60)}
-                          onValueChange={(value) => setEditingStore({...editingStore, reminder_before_time_minutes: parseInt(value)})}
-                        >
-                          <SelectTrigger className="w-[160px]">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {REMINDER_BEFORE_TIME_OPTIONS.map((m) => (
-                              <SelectItem key={m} value={String(m)}>{formatMinutesJa(m)}前</SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                      </div>
-                      <div className="text-xs text-muted-foreground space-y-1">
-                        <p>予約時間の {formatMinutesJa(editingStore.reminder_before_time_minutes || 60)}前に送信します（送信は 10 分おきなので、最大 10 分ほど遅れることがあります）</p>
-                        <p>※ 送信予定時刻を過ぎてから入った予約、時刻の無い予約には送りません。文面は下の「文面を編集」と共通です（既定の見出しだけ「【ご予約{formatMinutesJa(editingStore.reminder_before_time_minutes || 60)}前のお知らせ】」になります）</p>
-                      </div>
-                    </>
-                  )}
-                </div>
-
-                {(editingStore.reminder_enabled !== false || editingStore.reminder_same_day_enabled === true || editingStore.reminder_before_time_enabled === true) && (
-                  <ReminderTemplateEditor
-                    storeName={editingStore.name}
-                    daysBefore={editingStore.reminder_enabled !== false ? (editingStore.reminder_days_before || 1) : 0}
-                    beforeMinutes={editingStore.reminder_enabled === false && editingStore.reminder_same_day_enabled !== true && editingStore.reminder_before_time_enabled === true ? (editingStore.reminder_before_time_minutes || 60) : undefined}
-                    value={editingStore.reminder_template}
-                    onChange={(next) => setEditingStore({ ...editingStore, reminder_template: next })}
-                  />
-                )}
-                </div>
-
-                {/* フォローメッセージ設定（予約リマインダーの直下。reminder_* とは独立した follow_* 設定） */}
-                <div className="md:col-span-2 space-y-3 rounded-md border p-3">
-                <div className="space-y-2">
-                  <Label>フォローメッセージ</Label>
-                  <div className="flex items-center gap-3">
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={editingStore.follow_enabled === true}
-                      onClick={() => setEditingStore({...editingStore, follow_enabled: editingStore.follow_enabled !== true})}
-                      className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${editingStore.follow_enabled === true ? 'bg-primary' : 'bg-gray-300'}`}
-                    >
-                      <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${editingStore.follow_enabled === true ? 'translate-x-6' : 'translate-x-1'}`} />
-                    </button>
-                    <span className="text-sm text-muted-foreground">
-                      {editingStore.follow_enabled === true ? '有効' : '無効'}
-                    </span>
-                  </div>
-                  <p className="text-xs text-muted-foreground">
-                    予約から設定した日数後に、お礼・次回予約のご案内を LINE で自動送信します（通数を1消費します）
-                  </p>
-                  {editingStore.follow_enabled === true && !(editingStore.line_channel_access_token || '').trim() && (
-                    <p className="text-xs text-red-600 font-medium">
-                      ⚠ LINE チャネルアクセストークンが未設定のため、この店舗にはフォローメッセージが送信されません。
-                    </p>
-                  )}
-                </div>
-                {editingStore.follow_enabled === true && (
-                  <>
-                    <div className="space-y-2">
-                      <Label>基準日</Label>
-                      <div className="flex flex-wrap gap-4 text-sm">
-                        <label className="flex items-center gap-2 cursor-pointer">
-                          <input
-                            type="radio"
-                            name="follow_base"
-                            className="h-4 w-4"
-                            checked={(editingStore.follow_base || 'reservation_date') === 'reservation_date'}
-                            onChange={() => setEditingStore({...editingStore, follow_base: 'reservation_date'})}
-                          />
-                          予約日（来店日）から
-                        </label>
-                        <label className="flex items-center gap-2 cursor-pointer">
-                          <input
-                            type="radio"
-                            name="follow_base"
-                            className="h-4 w-4"
-                            checked={editingStore.follow_base === 'created_at'}
-                            onChange={() => setEditingStore({...editingStore, follow_base: 'created_at'})}
-                          />
-                          予約受付日（フォーム送信日）から
-                        </label>
-                      </div>
-                    </div>
-                    <div className="flex items-start gap-4">
-                      <div className="space-y-2">
-                        <Label>何日後に送る</Label>
-                        <Select
-                          value={String(editingStore.follow_days_after || 7)}
-                          onValueChange={(value) => setEditingStore({...editingStore, follow_days_after: parseInt(value)})}
-                        >
-                          <SelectTrigger className="w-[140px]">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {FOLLOW_DAYS_AFTER_OPTIONS.map((days) => (
-                              <SelectItem key={days} value={String(days)}>{days === 1 ? '翌日（1日後）' : `${days}日後`}</SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                      </div>
-                      <div className="space-y-2">
-                        <Label>フォロー送信時刻</Label>
-                        <Select
-                          value={editingStore.follow_time || '12:00'}
-                          onValueChange={(value) => setEditingStore({...editingStore, follow_time: value})}
-                        >
-                          <SelectTrigger className="w-[140px]">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {Array.from({ length: 15 }, (_, i) => {
-                              const hour = i + 7;
-                              const value = `${String(hour).padStart(2, '0')}:00`;
-                              return <SelectItem key={value} value={value}>{value}</SelectItem>;
-                            })}
-                          </SelectContent>
-                        </Select>
-                      </div>
-                    </div>
-                    <div className="text-xs text-muted-foreground space-y-1">
-                      <p>
-                        {(editingStore.follow_base || 'reservation_date') === 'reservation_date' ? '予約日（来店日）' : '予約受付日'}
-                        の{editingStore.follow_days_after || 7}日後 {editingStore.follow_time || '12:00'} にフォローメッセージが送信されます
-                      </p>
-                      <p>※ 送信は毎時 5 分にまとめて行います。設定時刻から 10 分以内に届きます。</p>
-                      <p>※ 送信日までに次の予約が入っている方には送りません。次の予約を基準に改めてフォローが予定されます。</p>
-                      <p>※ 予約リマインダーと同じ日になる場合はフォローを送りません。</p>
-                      <p>※ 有効にすると、今日以降の LINE 予約にもフォローが予定されます。基準日・日数・時刻を変えると未送信の予定も新しい設定で計算し直します。</p>
-                    </div>
-                    <FollowTemplateEditor
-                      storeName={editingStore.name}
-                      value={editingStore.follow_template}
-                      onChange={(next) => setEditingStore({ ...editingStore, follow_template: next })}
-                    />
-                  </>
-                )}
+                {/* 予約リマインダー・当日・直前リマインダー・フォローメッセージの設定は、予約フォームのタブの「リマインド/フォローの設定」に移した */}
+                <div className="md:col-span-2 rounded-md border bg-muted/30 p-3 text-xs text-muted-foreground" data-slot="store-edit-message-settings-note">
+                  予約リマインダー・当日リマインダー・直前リマインダー・フォローメッセージの設定は、「予約フォーム」タブの「リマインド/フォローの設定」ボタンに移動しました。
                 </div>
                 </div>
               </div>
