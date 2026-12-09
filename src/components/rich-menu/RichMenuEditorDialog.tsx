@@ -41,6 +41,7 @@ import type { RichMenuFormOption, RichMenuMessageOption } from '@/lib/line-rich-
 import RichMenuAreaCanvas from './RichMenuAreaCanvas';
 import RichMenuImagePicker from './RichMenuImagePicker';
 import RichMenuPhonePreview from './RichMenuPhonePreview';
+import QuickReplyEditor from '@/components/line-flex/QuickReplyEditor';
 import AudienceEditor, { type AudienceOptions } from '@/components/broadcast/AudienceEditor';
 import { describeAudience } from '@/lib/broadcast-audience';
 import { isRuleEmpty } from '@/lib/line-rich-menu-rules';
@@ -437,6 +438,15 @@ export default function RichMenuEditorDialog({ open, storeId, menu, forms, messa
                             className="w-full rounded-md border bg-background px-3 py-2 text-base md:text-sm"
                           />
                           <p className="text-right text-[11px] text-muted-foreground tabular-nums">{selected.action.text.length} / {RICH_MENU_LIMITS.replyTextMax}</p>
+                          <div className="space-y-1.5 rounded-md border p-2" data-slot="rich-menu-reply-quick-replies">
+                            <p className="text-xs font-medium">クイックリプライ <span className="font-normal text-muted-foreground">（任意。返す文章の下に出る、押すと消えるボタン）</span></p>
+                            <QuickReplyEditor
+                              value={selected.action.quick_replies ?? []}
+                              allowNext={false}
+                              onChange={(next) => setAction({ ...(selected.action as Extract<RichMenuAction, { type: 'reply' }>), quick_replies: next })}
+                            />
+                            <p className="text-[11px] text-muted-foreground">タグを付けたい・カードを返したいときは、「LINE メッセージ」のタブでクイックリプライ付きのメッセージを作り、上の「「LINE メッセージ」から選ぶ」で選びます。</p>
+                          </div>
                         </>
                       ) : messages.length === 0 ? (
                         <p className="text-xs text-amber-700">LINE メッセージがまだありません。「LINE メッセージ」のタブで作ると、ここで選べます（カードや画像も返せます）。</p>

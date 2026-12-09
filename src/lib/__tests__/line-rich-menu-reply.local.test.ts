@@ -106,6 +106,56 @@ describe('応答メッセージのボタンが押されたとき', () => {
     expect(await service.resolveRichMenuReply(OTHER, menuId, 'a1')).toBeNull();
   });
 
+  it('書いた文章を返すボタンには、クイックリプライ（文字を送る / URL を開く）を付けられる', async () => {
+    const saved = await service.saveRichMenu(STORE, menuId, {
+      name: 'いつものメニュー',
+      size: 'small',
+      image_url: 'https://example.com/a.jpg',
+      chat_bar_text: 'メニュー',
+      open_by_default: true,
+      areas: [
+        area('a1', 0, {
+          type: 'reply',
+          mode: 'text',
+          text: 'ご用件をお選びください',
+          quick_replies: [
+            { id: 'q1', label: '予約確認', action: 'message' },
+            { id: 'q2', label: 'ホームページ', action: 'url', url: 'https://example.com' },
+            // 「次のメッセージを返す」はリッチメニューには無いので、文字を送るボタンになる
+            { id: 'q3', label: 'クーポン', action: 'next', message_id: 'msgon0000001', tags: ['x'] },
+          ],
+        }),
+      ],
+    });
+    expect(saved.ok).toBe(true);
+    expect(await service.resolveRichMenuReply(STORE, menuId, 'a1')).toEqual([
+      {
+        type: 'text',
+        text: 'ご用件をお選びください',
+        quickReply: {
+          items: [
+            { type: 'action', action: { type: 'message', label: '予約確認', text: '予約確認' } },
+            { type: 'action', action: { type: 'uri', label: 'ホームページ', uri: 'https://example.com' } },
+            { type: 'action', action: { type: 'message', label: 'クーポン', text: 'クーポン' } },
+          ],
+        },
+      },
+    ]);
+  });
+
+  it('クイックリプライの内容がおかしいと、どのボタンかを付けて知らせる（反映のとき）', async () => {
+    const { validateRichMenu, normalizeRichMenuInput } = await import('@/lib/line-rich-menu');
+    const input = normalizeRichMenuInput({
+      name: 'x',
+      size: 'small',
+      image_url: 'https://example.com/a.jpg',
+      chat_bar_text: 'メニュー',
+      areas: [area('a1', 0, { type: 'reply', mode: 'text', text: '文章', quick_replies: [{ id: 'q1', label: '', action: 'message' }] })],
+    });
+    const errors = validateRichMenu(input, { forPublish: true });
+    expect(JSON.stringify(errors)).toContain('クイックリプライ 1 つ目');
+  });
+
   it('一覧に、選べる LINE メッセージが入る', async () => {
     const overview = await service.getRichMenuOverview(STORE, 'http://localhost');
     expect(overview.messages).toEqual([
