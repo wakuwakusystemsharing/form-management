@@ -8,6 +8,7 @@ import path from 'path';
 import { getAppEnvironment } from '@/lib/env';
 import { createAdminClient } from '@/lib/supabase';
 import type { LineFlexMessage } from '@/types/line-flex';
+import { normalizeQuickReplies } from '@/lib/line-quick-reply';
 import { normalizeLineFlexItems } from '@/lib/line-flex-items';
 
 const FILE = 'line_flex_messages.json';
@@ -78,6 +79,7 @@ function normalizeRow(row: Record<string, unknown>): LineFlexMessage {
     branches: parse<LineFlexMessage['branches']>(row.branches, {}) ?? {},
     branch_payloads: parse<LineFlexMessage['branch_payloads']>(row.branch_payloads, {}) ?? {},
     show_choice_text: row.show_choice_text !== false,
+    quick_replies: normalizeQuickReplies(parse<unknown>(row.quick_replies, [])),
     created_at: typeof row.created_at === 'string' ? row.created_at : new Date().toISOString(),
     updated_at: typeof row.updated_at === 'string' ? row.updated_at : new Date().toISOString(),
   };
@@ -123,16 +125,7 @@ export async function insertLineFlexMessage(row: LineFlexMessage): Promise<LineF
     writeAll(rows);
     return row;
   }
-  let { data, error } = await client().from('line_flex_messages').insert(toDbRow(row)).select('*').single();
-  // あいさつメッセージの列が未適用の環境では、その設定を使っていないメッセージだけ列なしで保存する
-  if (error && isMissingGreetingColumn(error)) {
-    if (row.send_on_follow === true) throw new Error(`LINE メッセージの保存に失敗しました: ${GREETING_COLUMN_HINT}`);
-    return createLineFlexMessageWithout(row);
-  }
-  // 分岐の列が未適用の環境では、分岐の無いメッセージだけ列なしで保存する
-  if (error && isMissingBranchColumn(error) && !usesBranching(row)) ({ data, error } = await client().from('line_flex_messages').insert(withoutBranchColumns(toDbRow(row))).select('*').single());
-  if (error) throw new Error(`LINE メッセージの保存に失敗しました: ${branchColumnHint(error)}`);
-  return normalizeRow(data as Record<string, unknown>);
+  return writeWithColumnFallback(row, toDbRow(row), '保存', (dbRow) => client().from('line_flex_messages').insert(dbRow).select('*').single());
 }
 
 export async function updateLineFlexMessage(row: LineFlexMessage): Promise<LineFlexMessage> {
@@ -146,18 +139,7 @@ export async function updateLineFlexMessage(row: LineFlexMessage): Promise<LineF
   }
   const { id, store_id, created_at, reply_count, tap_counts, ...rest } = toDbRow(row);
   void created_at; void reply_count; void tap_counts;
-  let { data, error } = await client().from('line_flex_messages').update(rest).eq('id', id).eq('store_id', store_id).select('*').single();
-  if (error && isMissingGreetingColumn(error)) {
-    if (row.send_on_follow === true) throw new Error(`LINE メッセージの更新に失敗しました: ${GREETING_COLUMN_HINT}`);
-    const restNoGreeting = withoutGreetingColumn(rest);
-    ({ data, error } = await client().from('line_flex_messages').update(restNoGreeting).eq('id', id).eq('store_id', store_id).select('*').single());
-    if (error && isMissingBranchColumn(error) && !usesBranching(row)) ({ data, error } = await client().from('line_flex_messages').update(withoutBranchColumns(restNoGreeting)).eq('id', id).eq('store_id', store_id).select('*').single());
-    if (error) throw new Error(`LINE メッセージの更新に失敗しました: ${branchColumnHint(error)}`);
-    return normalizeRow(data as Record<string, unknown>);
-  }
-  if (error && isMissingBranchColumn(error) && !usesBranching(row)) ({ data, error } = await client().from('line_flex_messages').update(withoutBranchColumns(rest)).eq('id', id).eq('store_id', store_id).select('*').single());
-  if (error) throw new Error(`LINE メッセージの更新に失敗しました: ${branchColumnHint(error)}`);
-  return normalizeRow(data as Record<string, unknown>);
+  return writeWithColumnFallback(row, rest, '更新', (dbRow) => client().from('line_flex_messages').update(dbRow).eq('id', id).eq('store_id', store_id).select('*').single());
 }
 
 export async function deleteLineFlexMessage(storeId: string, id: string): Promise<boolean> {
@@ -211,40 +193,52 @@ export async function incrementLineFlexTap(id: string, key: string): Promise<voi
   if (error) console.warn('[line-flex] tap_counts 更新に失敗:', error.message);
 }
 
-// ---- あいさつメッセージの列（20261117000000_add_line_flex_send_on_follow.sql）が未適用の環境への備え ----
-const GREETING_COLUMN_HINT = 'あいさつメッセージのデータベース更新（マイグレーション）がまだ適用されていません';
-function isMissingGreetingColumn(error: { message?: string; code?: string }): boolean {
-  return (error?.message ?? '').includes('send_on_follow');
-}
-function withoutGreetingColumn(dbRow: Record<string, unknown>): Record<string, unknown> {
-  const out = { ...dbRow };
-  delete out.send_on_follow;
-  return out;
-}
-async function createLineFlexMessageWithout(row: LineFlexMessage): Promise<LineFlexMessage> {
-  const dbRow = withoutGreetingColumn(toDbRow(row));
-  let { data, error } = await client().from('line_flex_messages').insert(dbRow).select('*').single();
-  if (error && isMissingBranchColumn(error) && !usesBranching(row)) ({ data, error } = await client().from('line_flex_messages').insert(withoutBranchColumns(dbRow)).select('*').single());
-  if (error) throw new Error(`LINE メッセージの保存に失敗しました: ${branchColumnHint(error)}`);
-  return normalizeRow(data as Record<string, unknown>);
-}
-
-// ---- 分岐の列（20261116000000_add_line_flex_branching.sql）が未適用の環境への備え ----
+// ---- あとから足した列（マイグレーション）が未適用の環境への備え ----
+// その機能を使っていないメッセージは、未適用の列を外して保存し直す。使っているメッセージは、理由を出して止める。
+// - クイックリプライ: 20261211000000_add_line_flex_quick_replies.sql
+// - あいさつメッセージ: 20261117000000_add_line_flex_send_on_follow.sql
+// - 分岐: 20261116000000_add_line_flex_branching.sql
+type DbError = { message?: string; code?: string };
 const BRANCH_COLUMNS = ['branches', 'branch_payloads', 'show_choice_text'];
-function isMissingBranchColumn(error: { message?: string; code?: string }): boolean {
-  const m = error?.message ?? '';
-  return BRANCH_COLUMNS.some((c) => m.includes(c)) || (error?.code === 'PGRST204' && /column/i.test(m));
-}
+const OPTIONAL_COLUMN_GROUPS: Array<{ columns: string[]; uses: (row: LineFlexMessage) => boolean; hint: string }> = [
+  { columns: ['quick_replies'], uses: (row) => (row.quick_replies ?? []).length > 0, hint: 'クイックリプライのデータベース更新（マイグレーション）がまだ適用されていません' },
+  { columns: ['send_on_follow'], uses: (row) => row.send_on_follow === true, hint: 'あいさつメッセージのデータベース更新（マイグレーション）がまだ適用されていません' },
+  // クイックリプライの「次のメッセージを返す」も分岐の対応表を使う（usesBranching が branches を見る）
+  { columns: BRANCH_COLUMNS, uses: usesBranching, hint: '分岐機能のデータベース更新（マイグレーション）がまだ適用されていません' },
+];
 function usesBranching(row: LineFlexMessage): boolean {
   return row.template === 'scenario' || Object.keys(row.branches ?? {}).length > 0;
 }
-function withoutBranchColumns(dbRow: Record<string, unknown>): Record<string, unknown> {
-  const out = { ...dbRow };
-  for (const c of BRANCH_COLUMNS) delete out[c];
-  return out;
+function isMissingColumnError(error: DbError): boolean {
+  const m = error?.message ?? '';
+  return error?.code === 'PGRST204' && /column/i.test(m);
 }
-function branchColumnHint(error: { message?: string; code?: string }): string {
-  return isMissingBranchColumn(error) ? '分岐機能のデータベース更新（マイグレーション）がまだ適用されていません' : (error.message ?? '');
+
+/**
+ * 保存・更新を行い、未適用の列が原因で失敗したら、その列を外してやり直す（列のまとまりごとに 1 回ずつ）。
+ * エラーの文に名前が出ている列のまとまりを外す。名前が読み取れない「列が無い」エラーは、分岐の列として扱う（今までと同じ）
+ */
+async function writeWithColumnFallback(
+  row: LineFlexMessage,
+  dbRow: Record<string, unknown>,
+  verb: string,
+  exec: (dbRow: Record<string, unknown>) => PromiseLike<{ data: unknown; error: DbError | null }>
+): Promise<LineFlexMessage> {
+  let current = { ...dbRow };
+  for (let attempt = 0; attempt <= OPTIONAL_COLUMN_GROUPS.length; attempt++) {
+    const { data, error } = await exec(current);
+    if (!error) return normalizeRow(data as Record<string, unknown>);
+    const message = error.message ?? '';
+    const present = OPTIONAL_COLUMN_GROUPS.filter((g) => g.columns.some((c) => c in current));
+    const group =
+      present.find((g) => g.columns.some((c) => message.includes(c))) ??
+      (isMissingColumnError(error) ? present.find((g) => g.columns === BRANCH_COLUMNS) : undefined);
+    if (!group) throw new Error(`LINE メッセージの${verb}に失敗しました: ${message}`);
+    if (group.uses(row)) throw new Error(`LINE メッセージの${verb}に失敗しました: ${group.hint}`);
+    current = { ...current };
+    for (const c of group.columns) delete current[c];
+  }
+  throw new Error(`LINE メッセージの${verb}に失敗しました`);
 }
 
 function toDbRow(row: LineFlexMessage): Record<string, unknown> {
@@ -272,6 +266,7 @@ function toDbRow(row: LineFlexMessage): Record<string, unknown> {
     branches: row.branches ?? {},
     branch_payloads: row.branch_payloads ?? {},
     show_choice_text: row.show_choice_text !== false,
+    quick_replies: row.quick_replies ?? [],
     created_at: row.created_at,
     updated_at: row.updated_at,
   };

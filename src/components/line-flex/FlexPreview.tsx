@@ -820,6 +820,7 @@ export default function FlexPreview({
   className,
   maxScale = 1,
   edit,
+  quickReplies,
 }: {
   /** Flex 1 通だけのとき */
   contents: FlexContainer | null;
@@ -834,6 +835,8 @@ export default function FlexPreview({
    * 編集できるのは `main: true` の Flex（無ければ最初の Flex）だけ
    */
   edit?: FlexPreviewEdit;
+  /** クイックリプライのボタンの文字（最後のメッセージの下に並べて見せる。押しても何も起きない） */
+  quickReplies?: string[];
 }) {
   useWebFont();
   const { ref, scale } = useFitScale(maxScale);
@@ -883,6 +886,13 @@ export default function FlexPreview({
               <div className="mt-[4px] text-right text-[11px] text-white/95" style={{ paddingRight: 2 }}>{time}</div>
             </div>
           ))}
+          {quickReplies && quickReplies.length > 0 ? (
+            <div className="mt-[12px] flex gap-[8px] overflow-x-auto pb-[2px]" data-slot="flex-preview-quick-replies" title="クイックリプライ（押すと消えるボタン）">
+              {quickReplies.map((label, i) => (
+                <span key={i} className="shrink-0 rounded-full bg-white px-[14px] py-[7px] text-[13px] text-[#111] shadow-sm">{label || '（文字なし）'}</span>
+              ))}
+            </div>
+          ) : null}
         </div>
         {edit && editMessage && editMessage.type === 'flex' && <EditOverlay phoneRef={phoneRef} contents={editMessage.contents} edit={edit} tick={scale} />}
       </div>

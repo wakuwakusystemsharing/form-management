@@ -13,6 +13,7 @@
  * 名札（エイリアス）は反映のたびに新しく付ける。古い名札を書き換えないので、
  * 途中で失敗しても、いま出ているメニューのタブ切り替えは壊れない
  */
+import { attachQuickReply, buildQuickReply } from '@/lib/line-quick-reply';
 import fs from 'fs';
 import path from 'path';
 import { after } from 'next/server';
@@ -142,7 +143,12 @@ export async function resolveRichMenuReply(storeId: string, menuId: string, area
     const menu = await getRichMenu(storeId, menuId);
     const action = menu?.areas.find((a) => a.id === areaId)?.action;
     if (!action || action.type !== 'reply') return null;
-    if (action.mode === 'text') return action.text ? [{ type: 'text', text: action.text.slice(0, RICH_MENU_LIMITS.replyTextMax) }] : null;
+    if (action.mode === 'text') {
+      if (!action.text) return null;
+      // クイックリプライ（文字を送る / URL を開く）を、返す文章の下に出す
+      const quick = buildQuickReply(action.quick_replies ?? [], { showText: true });
+      return attachQuickReply([{ type: 'text', text: action.text.slice(0, RICH_MENU_LIMITS.replyTextMax) }], quick.quickReply);
+    }
     if (!action.message_id) return null;
     const row = await getLineFlexMessage(storeId, action.message_id);
     if (!row || row.enabled === false) return null;
