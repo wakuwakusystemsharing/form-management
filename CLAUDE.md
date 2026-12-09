@@ -484,6 +484,19 @@ EMAIL_FROM_ADDRESS=                     # 例: 予約通知 <noreply@send.your-d
 - `?tab=customers&customerId=...` で顧客詳細を直接開ける
 - **この節の「PC は Card・テーブル」「スマホだけチップ」は、下の「店舗管理者ページの『顧客管理』タブ」で置き換えた**（一覧はスマホ・パソコンとも同じ 1 人 1 行。`MobileSheet`・固定の「追加」ボタン・`?customerId=` はそのまま）
 
+**来店 QR（店頭の QR を読むと来店として記録し、公式 LINE のショップカードのポイント付与へ送る。読んだ日を起点に、自動配信で後日のメッセージ）:**
+- **公式 LINE のショップカードには、ポイントが付いたことを外に知らせる仕組み（Webhook・API）が無い**（2026-12 に公式ドキュメントで確認）。そこで、店頭には公式の QR の代わりに**このシステムの来店 QR**を置き、読まれたら「だれが・いつ読んだか」を記録してから、公式のポイント付与の URL へ送る。公式の印刷用のポイント付与 QR の中身は固定の短い URL（`https://u.lin.ee/…` → LINE のショップカードの LIFF）で、**QR を読まなくても、LINE の中でその URL を開けばポイントが付く**（本番のテスト店舗で、トークのリンクをタップして確認済み）。**記録できるのは「QR を読んだ」ことまで**（ポイントが実際に付いたかは分からない）。**このシステムの画面から自動で移動したときに付くかは、実機ではまだ確かめていない**（そのために「ショップカードを開く」ボタンを常に出している）
+- **流れ**: QR の中身 = `https://liff.line.me/{来店 QR 用の LIFF ID}?c={合言葉}` → LINE の中で `/checkin/{storeId}`（`src/app/checkin/[storeId]/page.tsx` + `src/components/visit-qr/CheckinApp.tsx`。公開ページ）→ 合言葉を読む（`readVisitCode` = `?c=` と LIFF の `liff.state` の両方。**LIFF の初期化で URL が書き換わる前に読む**）→ `GET /api/checkin/{storeId}`（店舗名と LIFF ID だけ）→ `liff.init` → `POST /api/checkin/{storeId}` に `{ code, id_token }` → 「ご来店ありがとうございます」→ ショップカードの URL があれば `REDIRECT_DELAY_MS` = 0.9 秒後にそこへ移動。**自動の移動は 1 回だけ**（sessionStorage。戻るボタンで戻ってきたときに、また飛ばさない）。URL の無い QR は「閉じる」だけ
+- **サーバー** `recordCheckin(storeId, input, now)`（`src/lib/visit-qr-service.ts`）: その店舗の有効な QR か（ほかの店舗の合言葉・形のおかしい値は 404、停止中は 410）→ 本人確認（LIFF の ID トークンを `verifyLineIdToken`。チャネル ID は `stores.line_channel_id` → 環境変数。local は `line_user_id` の申告）→ 顧客を探す（LINE ユーザー ID。居なければ `ensureFriendCustomer` で作る）→ 読み取りを記録（`visit_qr_scans`。**店舗 × LINE ユーザー × 日（日本時間）で 1 行** = どの QR でも 1 人 1 日 1 回。2 回目は `already: true` で、記録は増やさずショップカードの URL は返す）→ **来店として数える**（`countAsVisit`）
+  - **来店として数える**: その顧客にその日の来店履歴（`customer_visits`）が無ければ 1 件足す（`visit_type: 'walk_in'`・`treatment_notes` = 「来店QR（QR の名前）」・金額なし）→ `recalculateCustomerStats`。**予約して来た人は、予約のときにその日の来店履歴ができているので足さない**（`hasCustomerVisitOn`）。友だち追加だけの顧客（`line_friend_only`）は印を外して顧客一覧に出す。**来店回数に入るので、VIP（10 回以上）などのセグメントの判定・「来店 N 回目」「いつもの来店間隔」「休眠」の自動配信にも効く**。来店の記録に失敗しても、読み取りの記録は成功のまま。**QR を読んだあとで同じ日の予約が入ると、来店が 2 件になる**（逆の順は見ていない）
+- **ショップカードの URL は LINE の URL だけを通す**（`validatePointUrl` = https の `lin.ee` / `*.lin.ee` / `liff.line.me` / `line.me`。登録した人が好きなサイトへ飛ばせないように）。空 = ショップカードなし = 来店の記録だけ（ショップカードを使っていない店舗でも使える）
+- **管理画面**: 店舗管理者ページ → 顧客管理 → 上の切り替えの「来店 QR」（`?tab=customers&customersView=visitqr`。`src/components/visit-qr/VisitQrPanel.tsx` = 準備（LIFF アプリのエンドポイント URL と LIFF ID）/ 来店 QR を作る / 一覧（変更・停止・QR コードの画像）/ 最近の読み取り 20 件）。**QR は削除しない**（「停止」）。1 店舗 `VISIT_QR_MAX_PER_STORE` = 20 個まで。**表示設定** `admin_visible_options.visit_qr`（「店舗管理者に表示するメニュー」の「顧客管理」の下の「来店 QR を表示」。**未設定は非表示** = `defaultHidden`。運営が開いたときは常に表示）
+- **店舗ごとに LIFF アプリが 1 つ要る**（運営の作業。寄せ書きと同じ）: 店舗の LINE ログインのチャネル（公式 LINE と同じプロバイダー）に LIFF アプリを足し、エンドポイント URL に `{このシステム}/checkin/{storeId}` を入れ、LIFF ID を「準備」に保存する（`visit_qr_settings.liff_id`）。LIFF ID が無いあいだは QR コードを出せない（`visitQrStatus` = `no_liff`）
+- **自動配信のきっかけ「来店 QR を読んだあとに」**（`AutomationTrigger` の `{ type: 'checkin', days_after, qr_ids }`。テンプレートの 10 個目。**来店 QR が 1 つも無い店舗では出さない** = `AudienceOptions.visitQrs`。純粋ロジック `src/lib/broadcast-checkin.ts`）: 1 日 1 回の判定（`runDueAutomations`）の中で動き、読んだ日から `days_after`（1〜365）日たった人に、**読み取り 1 回につき 1 回**送る（marker = `checkin:{読んだ日}`。`checkinTriggerMarkers` が対象の読み取りを新しい順に返し、`pickAutomationTargets` がまだ送っていない最初の 1 つを使う = 回数券のきっかけと同じ形）。送る日を過ぎてから `AUTOMATION_CHECKIN_WINDOW_DAYS` = 14 日以内の読み取りだけ（**ON にした時点で、最近読んだ人にも送られる** = 画面に注意書き）。`qr_ids` を入れると、その QR を読んだ人だけ。読み取りは `selectTargets` が、このきっかけのときだけ読んで `CustomerFacts.checkins` に入れる（`checkinSinceDate` より前は読まない。読めなければ、だれにも送らない）。**「◯ 時間後」はできない**（自動配信が 1 日 1 回のため）。Edge Function の変更なし
+- API（管理 = `authorizeStoreAccess`）: `GET/POST /api/stores/{storeId}/visit-qr`、`PUT .../visit-qr/{id}`（名前 / ショップカードの URL / 有効・停止）、`GET .../visit-qr/{id}/qr`（PNG）、`PUT .../visit-qr/settings`（`{ liff_id }`）。公開: `GET/POST /api/checkin/{storeId}`。**画面・API に LINE ユーザー ID を返さない**
+- 純粋ロジック `src/lib/visit-qr.ts`、保存 `src/lib/visit-qr-repository.ts`（local は `data/visit_qr.json` = `{ settings, codes, scans }`。合言葉の形は流入経路と同じ `SOURCE_CODE_PATTERN`）。マイグレーション `20261213000000_add_visit_qr.sql`（`visit_qr_settings` / `visit_qr_codes` / `visit_qr_scans`、DB 関数 `visit_qr_increment_scan`。RLS ポリシー無し = service_role のみ。**staging / production へは Dashboard の SQL Editor で手動適用**。未適用でも既存の機能は動き、一覧が空・保存すると「マイグレーションがまだ適用されていません」と出る）。**staging は Vercel のログイン保護で、お客様の LINE から読み取りの画面を開けない**ので、読み取りは本番のテスト店舗で確かめる
+- Vitest: `visit-qr.test.ts` / `visit-qr.local.test.ts` / `broadcast-checkin.test.ts` / `admin-api-auth.test.ts` / `store-admin-tabs.test.ts`
+
 **回数券（第 1 弾 = 店舗側の台帳（種類・渡す・使う・履歴・残りの表示）、第 2 弾 = LINE での残り確認・使ったあと / 期限前のお知らせ、第 3 弾 = 予約フォームで回数券を使う（予約した時点で減らす・キャンセルで戻す）。第 4 弾 = 配信の条件・自動配信のきっかけに回数券、第 5 弾 = 回数券の分析。オンライン購入 は未実装）:**
 - 店頭で売った回数券を、お客様ごとに記録して残りと期限を管理する。**支払いは扱わない**（金額は記録だけ。売上・分析には入れない）。**店舗が手で減らした回数**は、予約のキャンセルでも自動では戻さない（戻すときは履歴の「取り消す」。予約フォームでお客様が使った回数は自動で戻る = 下の「第 3 弾」）
 - 券の形は 2 つ（`TicketKind`）: `count` = 回数型（使うたびに 1 回減る。残り = `total_count − used_count`）/ `period` = 期間型（通い放題。期限まで何回でも。`used_count` は使った回数の記録で、止めない）。**券は渡した時点の名前・回数・金額を持つ**（あとで種類を変えても、渡し済みの券は変わらない）
@@ -600,7 +613,7 @@ EMAIL_FROM_ADDRESS=                     # 例: 予約通知 <noreply@send.your-d
 - マスター管理者・システム管理者が開いた場合は常に全表示（`/api/auth/role` の判定を `isUpperAdminUser` に保持）。**同じブラウザにテナント管理者のセッションが残っていると店舗管理者ページは自動的にそのセッションで開く**ため、全表示になる。ページ上部に「〜として閲覧中」のバナーを出し、「店舗管理者の見え方で確認」（`previewAsStoreAdmin`、sessionStorage `store_admin_preview_{storeId}`）で店舗設定を適用した表示に切り替えられる
 - 定義・正規化は `src/lib/store-admin-tabs.ts`（`STORE_ADMIN_TABS` / `resolveVisibleTabs()`）
 - マイグレーション: `20260902000000_add_admin_visible_tabs.sql`
-- **項目単位の表示**: `stores.admin_visible_options` JSONB（`reservation_forms` / `survey_forms` / `lottery_forms` = 各タブの「フォーム管理」、`customer_reservation_history` = 顧客詳細の予約履歴・来店履歴・統計情報、`customer_lottery_history` = 顧客詳細の抽選履歴、`customer_survey_history` = 顧客詳細のアンケートの回答、`customer_tickets` = 回数券（顧客管理の「回数券」・顧客詳細と予約詳細の回数券の欄。**未設定は非表示**）、`survey_analytics` = アンケート管理の「分析」（「アンケート管理」に連動）、`calendar` = 「カレンダー」タブ（「予約管理」に連動。予約管理が非表示でも個別に表示できる）、`calendar_events` = カレンダーで予定を入れる・変更する（「予約管理」に連動）、`calendar_event_titles` = Google カレンダーで入れた予定の中身をカレンダーに表示（**未設定は非表示**）、`calendar_extra` = カレンダーに表示するマイカレンダーを店舗管理者が選ぶ（**未設定は非表示**）、`rich_menu` = 「リッチメニュー」タブ（**未設定は非表示**。チェックを入れた店舗だけ）、`chat` = 「トーク」タブ（**未設定は非表示**。チェックを入れ、かつ運営がトーク機能を ON にした店舗だけ）、`feature_guide` = 「機能ガイド」タブ（**未設定は非表示**。チェックを入れた店舗だけ。「設定」を隠していても出せる）、`store_digest` = 設定タブの「今日の予約まとめ・月次レポート」の欄（「設定」に連動。隠すのは設定の欄だけで、すでに ON の送信は止めない。ダッシュボードの「月次レポートを見る」はそのまま））。**未設定キーは親タブに連動**（予約管理 OFF → 顧客詳細の予約・来店・統計も非表示、抽選管理 OFF → 抽選履歴も非表示）。明示的に true/false を保存すると連動より優先。判定は `resolveAdminVisibleOptions(tabs, options, upperAdmin)`。設定 UI は `StoreAdminMenuSettings.tsx` の各タブ配下のチェック（「連動に戻す」で未設定へ）。マイグレーション: `20260904000000_add_admin_visible_options.sql`
+- **項目単位の表示**: `stores.admin_visible_options` JSONB（`reservation_forms` / `survey_forms` / `lottery_forms` = 各タブの「フォーム管理」、`customer_reservation_history` = 顧客詳細の予約履歴・来店履歴・統計情報、`customer_lottery_history` = 顧客詳細の抽選履歴、`customer_survey_history` = 顧客詳細のアンケートの回答、`customer_tickets` = 回数券（顧客管理の「回数券」・顧客詳細と予約詳細の回数券の欄。**未設定は非表示**）、`visit_qr` = 来店 QR（顧客管理の「来店 QR」。**未設定は非表示**）、`survey_analytics` = アンケート管理の「分析」（「アンケート管理」に連動）、`calendar` = 「カレンダー」タブ（「予約管理」に連動。予約管理が非表示でも個別に表示できる）、`calendar_events` = カレンダーで予定を入れる・変更する（「予約管理」に連動）、`calendar_event_titles` = Google カレンダーで入れた予定の中身をカレンダーに表示（**未設定は非表示**）、`calendar_extra` = カレンダーに表示するマイカレンダーを店舗管理者が選ぶ（**未設定は非表示**）、`rich_menu` = 「リッチメニュー」タブ（**未設定は非表示**。チェックを入れた店舗だけ）、`chat` = 「トーク」タブ（**未設定は非表示**。チェックを入れ、かつ運営がトーク機能を ON にした店舗だけ）、`feature_guide` = 「機能ガイド」タブ（**未設定は非表示**。チェックを入れた店舗だけ。「設定」を隠していても出せる）、`store_digest` = 設定タブの「今日の予約まとめ・月次レポート」の欄（「設定」に連動。隠すのは設定の欄だけで、すでに ON の送信は止めない。ダッシュボードの「月次レポートを見る」はそのまま））。**未設定キーは親タブに連動**（予約管理 OFF → 顧客詳細の予約・来店・統計も非表示、抽選管理 OFF → 抽選履歴も非表示）。明示的に true/false を保存すると連動より優先。判定は `resolveAdminVisibleOptions(tabs, options, upperAdmin)`。設定 UI は `StoreAdminMenuSettings.tsx` の各タブ配下のチェック（「連動に戻す」で未設定へ）。マイグレーション: `20260904000000_add_admin_visible_options.sql`
 
 **公式 LINE 向け Flex Message（テナント側 店舗ページ → 「LINE メッセージ」タブ。設計: `docs/LINE Flexメッセージ_実装設計.md`）:**
 - 公式 LINE 管理画面では作れない Flex Message をテンプレート（予約導線カード / メニュー・料金カルーセル / 料金表（リスト）/ 店舗紹介カード / クーポン・キャンペーン / お知らせ・営業案内 / スタッフ紹介カルーセル / ご利用の流れ。上級者は JSON 直接編集・`custom` = プルダウンの一番上）から作り、**キーワード自動応答**（Webhook。完全一致。「予約確認」「キャンセル」は予約不可、同店舗で重複不可）/ **【ご予約確認】・リマインダー・フォローへの差し込み** / **テスト送信**（LINE 連携済み顧客へ push）に使う。ボタンの URL は計測リンク `/go/{id}/{key}` に置き換えてタップ数を数える（`track_taps`）。**LIFF の URL（`https://liff.line.me/…`。`isLiffUrl`）は計測リンクにしない**（計測リンク = このアプリの URL から 302 で LIFF を開くと「トークから開いた」扱いにならず、`liff.sendMessages` が失敗して予約内容がトークに送られない。予約は保存されるのに【ご予約確認】が返らない不具合があった）。`instrumentFlexLinks` は配信（`/go/b/…`）でも使うので、配信・自動配信（キャンセルが出た時 / 空き状況のカード）の予約フォームのボタンも直接リンクになり、**そのボタンのタップ数と、配信の成果の「タップした人の予約」は数えられない**（「受け取った人の予約」は出る）
@@ -989,6 +1002,13 @@ export async function GET(req, { params }) {
 - `DELETE /api/stores/{storeId}/customers/{customerId}` - 顧客削除（`customer_visits` は CASCADE、`reservations.customer_id` は SET NULL）
 - `GET /api/stores/{storeId}/customers/analytics` - 顧客分析データ（セグメント分布、月別新規、性別/年齢、`line_friend_rate` + `line_friend_connected` + `line_linked_customers`、平均来店間隔、リピート率、売上ランキング）
 
+### 来店 QR API:
+- `GET/POST /api/stores/{storeId}/visit-qr` - 来店 QR の一覧（+ LIFF ID・最近の読み取り）/ 作成（`{ name, point_url? }`）
+- `PUT /api/stores/{storeId}/visit-qr/{id}` - 名前 / ショップカードの URL / 有効・停止（削除は無い）
+- `GET /api/stores/{storeId}/visit-qr/{id}/qr` - QR コードの PNG
+- `PUT /api/stores/{storeId}/visit-qr/settings` - 来店 QR 用の LIFF ID（`{ liff_id }`）
+- `GET/POST /api/checkin/{storeId}` - 読み取りの画面が使う（公開。POST = `{ code, id_token }` で読み取りを記録し、ショップカードの URL を返す）
+
 ### 回数券 API:
 - `GET /api/stores/{storeId}/tickets` - `?customer_id=` でそのお客様の券・履歴・渡せる種類。指定なしで、種類の一覧と終了していない券（お客様の名前つき）
 - `POST /api/stores/{storeId}/tickets` - お客様に回数券を渡す（`{ customer_id, plan_id, purchased_on?, expires_on?, price?, note? }`）
@@ -1156,6 +1176,7 @@ export async function GET(req, { params }) {
 - `store_digest_settings` / `store_digest_staff` / `store_digest_logs` - 朝の「今日の予約まとめ」・月次レポートの設定（合言葉つき）/ LINE で受け取るスタッフ / 送信の記録
 - `chat_settings` / `chat_threads` / `chat_messages` / `chat_usage_monthly` - 1 対 1 トーク（店舗ごとの設定 = 行なしは OFF / 会話 = 店舗 × LINE ユーザーで 1 本 / メッセージ / 店舗 × 月の利用量）
 - `ticket_plans` / `customer_tickets` / `customer_ticket_logs` / `ticket_settings` - 回数券（種類 / お客様の持っている券 / 渡した・使った・手直しの履歴 / お客様へのお知らせの設定）
+- `visit_qr_settings` / `visit_qr_codes` / `visit_qr_scans` - 来店 QR（店舗ごとの LIFF ID / 店頭に置く QR / 読み取りの記録 = 1 人 1 日 1 行）
 - `wall_boards` / `wall_posts` / `wall_reports` / `wall_consents` / `wall_moderation_logs` / `wall_topics` / `wall_empathies` - 寄せ書きウォール（ボード設定 / 付箋 / 通報 / 同意 / 公開操作の記録 / お題 / 共感。投稿者・共感した人は hash のみ）
 
 **RLS（Row Level Security）:**
@@ -1201,6 +1222,7 @@ export async function GET(req, { params }) {
 - `20261210000000_add_lottery_expiry_notice.sql` - 抽選の期限前のお知らせ: lottery_entries.expiry_notified_at
 - `20261211000000_add_line_flex_quick_replies.sql` - LINE メッセージのクイックリプライ: line_flex_messages.quick_replies
 - `20261212000000_add_store_message_designs.sql` - リマインダー 3 種類・フォローの文面の設定: stores.message_designs
+- `20261213000000_add_visit_qr.sql` - 来店 QR: visit_qr_settings / visit_qr_codes / visit_qr_scans、DB 関数 `visit_qr_increment_scan`
 - `20261201000000_add_customer_address.sql` - customers.address（顧客の住所。アンケートの回答を顧客情報に入れる機能で使う）
 - `20261130000000_add_chat_events_usage.sql` - 1 対 1 トークの自動の記録と利用量: chat_usage_monthly、DB 関数 `chat_add_usage` / `chat_record_system_events`、`chat_record_inbound` の差し替え
 - `20261009000000_add_wall.sql` - 寄せ書きウォールの 5 テーブル・RLS・DB 関数 `wall_insert_post_checked` / `wall_add_report`

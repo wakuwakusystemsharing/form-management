@@ -19,6 +19,8 @@ export interface AudienceOptions {
   surveys: SurveyChoiceOption[];
   /** 回数券の種類（1 つも無い店舗では、回数券の条件を出さない） */
   ticketPlans?: Array<{ id: string; name: string }>;
+  /** 来店 QR（自動配信のきっかけ「来店 QR を読んだあとに」に使う。1 つも無い店舗では、きっかけを出さない） */
+  visitQrs?: Array<{ id: string; name: string }>;
 }
 
 type ConditionKey = 'tags' | 'segments' | 'menus' | 'forms' | 'last_visit' | 'visits' | 'upcoming_reservation' | 'gender' | 'birth_month' | 'survey' | 'exclude_tags' | 'tickets';

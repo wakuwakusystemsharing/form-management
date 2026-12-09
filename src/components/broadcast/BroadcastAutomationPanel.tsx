@@ -18,6 +18,7 @@ import AudienceEditor, { type AudienceOptions } from './AudienceEditor';
 import BroadcastItemsEditor, { type ItemJsonState } from './BroadcastItemsEditor';
 import { describeAudience, normalizeAudience } from '@/lib/broadcast-audience';
 import { AUTOMATION_TEMPLATES, AUTOMATION_WINDOW_DAYS, describeAutomationTrigger } from '@/lib/broadcast-automation';
+import { AUTOMATION_CHECKIN_WINDOW_DAYS, CHECKIN_DAYS_MAX, CHECKIN_DAYS_MIN } from '@/lib/broadcast-checkin';
 import { AUTOMATION_TICKET_WINDOW_DAYS, TICKET_REMAINING_MAX, TICKET_TRIGGER_EVENTS, TICKET_WITHIN_DAYS_MAX } from '@/lib/broadcast-tickets';
 import { VISIT_CYCLE_MAX_DAYS, VISIT_CYCLE_MIN_DAYS, VISIT_CYCLE_OFFSET_MAX } from '@/lib/broadcast-visit-cycle';
 import {
@@ -269,7 +270,7 @@ function WeeklyAvailabilityCardEditor({ trigger, onChange }: { trigger: WeeklyAv
 }
 
 /** きっかけごとの入力欄 */
-function TriggerFields({ trigger, onChange, tags, forms, plans, staff, automationTime }: { trigger: AutomationTrigger; onChange: (t: AutomationTrigger) => void; tags: string[]; forms: Array<{ id: string; name: string }>; plans: Array<{ id: string; name: string }>; staff: Array<{ id: string; name: string }>; automationTime: string }) {
+function TriggerFields({ trigger, onChange, tags, forms, plans, qrs, staff, automationTime }: { trigger: AutomationTrigger; onChange: (t: AutomationTrigger) => void; tags: string[]; forms: Array<{ id: string; name: string }>; plans: Array<{ id: string; name: string }>; qrs: Array<{ id: string; name: string }>; staff: Array<{ id: string; name: string }>; automationTime: string }) {
   switch (trigger.type) {
     case 'dormant':
       return (
@@ -327,6 +328,23 @@ function TriggerFields({ trigger, onChange, tags, forms, plans, staff, automatio
             </div>
           )}
           <p className="text-[11px] text-amber-700">選んだタグのどれかが付いているお客様に、タグごとに 1 回送ります。ON にした時点ですでにタグが付いているお客様にも送られるので、下の人数を確認してください。</p>
+        </div>
+      );
+    case 'checkin':
+      return (
+        <div className="space-y-2" data-slot="checkin-trigger-fields">
+          <div className="flex flex-wrap items-center gap-2 text-xs">来店 QR を読んだ日から <NumberInput value={trigger.days_after} min={CHECKIN_DAYS_MIN} max={CHECKIN_DAYS_MAX} suffix="日後に送る" onChange={(days_after) => onChange({ ...trigger, days_after })} /></div>
+          {qrs.length > 1 && (
+            <div className="flex flex-wrap items-center gap-1 text-xs">
+              <span className="mr-1 text-muted-foreground">QR:</span>
+              <Chip active={trigger.qr_ids.length === 0} onClick={() => onChange({ ...trigger, qr_ids: [] })}>どの来店 QR でも</Chip>
+              {qrs.map((q) => (
+                <Chip key={q.id} active={trigger.qr_ids.includes(q.id)} onClick={() => onChange({ ...trigger, qr_ids: trigger.qr_ids.includes(q.id) ? trigger.qr_ids.filter((x) => x !== q.id) : [...trigger.qr_ids, q.id] })}>{q.name}</Chip>
+              ))}
+            </div>
+          )}
+          <p className="text-[11px] text-muted-foreground">読み取り 1 回につき 1 回送ります（同じお客様の読み取りは 1 日 1 回まで記録されます）。送る日を過ぎてから {AUTOMATION_CHECKIN_WINDOW_DAYS} 日以内の読み取りが対象なので、ON にした時点で、最近読んだお客様にも送られます。下の人数を確認してください。</p>
+          <p className="text-[11px] text-muted-foreground">公式のショップカードのポイントが実際に付いたかどうかは見ていません（QR を読んだ日が起点です）。これからの予約がある人に送りたくないときは、「さらに絞り込む」で「今後の予約なし」を足してください。</p>
         </div>
       );
     case 'ticket':
@@ -655,8 +673,11 @@ export default function BroadcastAutomationPanel({ storeId, options, messages, s
   const formName = (id: string) => options.forms.find((f) => f.id === id)?.name ?? id;
   const ticketPlans = options.ticketPlans ?? [];
   const planName = (id: string) => ticketPlans.find((p) => p.id === id)?.name ?? '回数券';
-  // 回数券のきっかけは、回数券の種類がある店舗にだけ出す
-  const templates = AUTOMATION_TEMPLATES.filter((t) => t.id !== 'ticket' || ticketPlans.length > 0);
+  const visitQrs = options.visitQrs ?? [];
+  const qrName = (id: string) => visitQrs.find((q) => q.id === id)?.name ?? '来店 QR';
+  // 回数券のきっかけは回数券の種類がある店舗に、来店 QR のきっかけは来店 QR がある店舗にだけ出す
+  const templateShown = (id: string, current?: string) => (id !== 'ticket' || ticketPlans.length > 0 || current === 'ticket') && (id !== 'checkin' || visitQrs.length > 0 || current === 'checkin');
+  const templates = AUTOMATION_TEMPLATES.filter((t) => templateShown(t.id));
   const hasEnabled = rules.some((r) => r.enabled);
 
   return (
@@ -700,7 +721,7 @@ export default function BroadcastAutomationPanel({ storeId, options, messages, s
                   <Badge variant="outline" className={r.enabled ? 'border-green-300 bg-green-50 text-green-700' : 'text-muted-foreground'} data-slot="status-chip">{r.enabled ? 'ON' : 'OFF'}</Badge>
                 </div>
                 {r.trigger.type === 'weekly_availability' && <p className="text-xs text-muted-foreground">予約フォーム: {r.trigger.form_id ? formName(r.trigger.form_id) : '未選択'}</p>}
-                <p className="text-xs text-muted-foreground">きっかけ: {describeAutomationTrigger(r.trigger, { planName })}{r.resend_after_days ? `（次に送るまで ${r.resend_after_days} 日あける）` : ''}</p>
+                <p className="text-xs text-muted-foreground">きっかけ: {describeAutomationTrigger(r.trigger, { planName, qrName })}{r.resend_after_days ? `（次に送るまで ${r.resend_after_days} 日あける）` : ''}</p>
                 {Object.keys(r.audience).length > 0 && <p className="text-xs text-muted-foreground">絞り込み: {describeAudience(r.audience, { formName, planName })}</p>}
                 <p className="text-xs text-muted-foreground">内容: {r.trigger.type === 'reservation_cancelled' || r.trigger.type === 'weekly_availability' ? `「${r.trigger.card.title}」カード${r.items.length > 0 ? ` + ${describeBroadcastItems(r.items)}` : ''}` : describeBroadcastItems(r.items)}</p>
                 <p className="text-xs tabular-nums">直近 30 日の送信 {recent[r.id] ?? 0} 人{r.last_run_date ? ` ・ 最後の判定 ${r.last_run_date}` : ''}</p>
@@ -732,11 +753,11 @@ export default function BroadcastAutomationPanel({ storeId, options, messages, s
                 <section className="space-y-3 rounded-lg border p-3">
                   <h4 className="text-sm font-medium">① きっかけ</h4>
                   <div className="flex flex-wrap gap-1">
-                    {AUTOMATION_TEMPLATES.filter((t) => t.id !== 'ticket' || ticketPlans.length > 0 || trigger.type === 'ticket').map((t) => (
+                    {AUTOMATION_TEMPLATES.filter((t) => templateShown(t.id, trigger.type)).map((t) => (
                       <Chip key={t.id} active={trigger.type === t.id} onClick={() => { if (trigger.type !== t.id) setTrigger(t.trigger); }}>{t.label}</Chip>
                     ))}
                   </div>
-                  <TriggerFields trigger={trigger} onChange={setTrigger} tags={options.tags} forms={options.forms} plans={ticketPlans} staff={preview?.staff ?? []} automationTime={automationTime} />
+                  <TriggerFields trigger={trigger} onChange={setTrigger} tags={options.tags} forms={options.forms} plans={ticketPlans} qrs={visitQrs} staff={preview?.staff ?? []} automationTime={automationTime} />
                   <div className="flex flex-wrap items-center gap-2 text-xs">
                     同じお客様に次に送るまで
                     <Input type="number" inputMode="numeric" min={1} value={resend} onChange={(e) => setResend(e.target.value.replace(/[^0-9]/g, ''))} placeholder="—" className="h-8 w-20 text-xs" />
