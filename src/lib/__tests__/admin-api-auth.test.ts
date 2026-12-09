@@ -108,6 +108,7 @@ const CASES: Case[] = [
   { name: '来店 QR の作成', load: () => import('@/app/api/stores/[storeId]/visit-qr/route'), method: 'POST', url: '/api/stores/storea/visit-qr', params: { storeId: 'storea' }, body: { name: 'x' } },
   { name: '来店 QR の変更', load: () => import('@/app/api/stores/[storeId]/visit-qr/[id]/route'), method: 'PUT', url: '/api/stores/storea/visit-qr/q1', params: { storeId: 'storea', id: 'q1' }, body: { active: false } },
   { name: '来店 QR の画像', load: () => import('@/app/api/stores/[storeId]/visit-qr/[id]/qr/route'), method: 'GET', url: '/api/stores/storea/visit-qr/q1/qr', params: { storeId: 'storea', id: 'q1' } },
+  { name: '来店 QR の読み取りの履歴', load: () => import('@/app/api/stores/[storeId]/visit-qr/scans/route'), method: 'GET', url: '/api/stores/storea/visit-qr/scans?customer_id=c1', params: { storeId: 'storea' } },
   { name: '来店 QR の設定', load: () => import('@/app/api/stores/[storeId]/visit-qr/settings/route'), method: 'PUT', url: '/api/stores/storea/visit-qr/settings', params: { storeId: 'storea' }, body: { liff_id: '' } },
   { name: '回数券の一覧', load: () => import('@/app/api/stores/[storeId]/tickets/route'), method: 'GET', url: '/api/stores/storea/tickets', params: { storeId: 'storea' } },
   { name: '回数券を渡す', load: () => import('@/app/api/stores/[storeId]/tickets/route'), method: 'POST', url: '/api/stores/storea/tickets', params: { storeId: 'storea' }, body: { customer_id: 'c1', plan_id: 'p1' } },

@@ -19,6 +19,7 @@ import {
 } from '@/lib/visit-qr';
 import {
   getVisitQrByCode,
+  getVisitQrCustomerNames,
   getVisitQrById,
   getVisitQrLiffId,
   getVisitQrStore,
@@ -46,7 +47,7 @@ export interface VisitQrOverview {
   codes: VisitQrView[];
   max: number;
   /** 最近の読み取り（新しい順に 20 件。お客様の名前つき。LINE ユーザー ID は返さない） */
-  recent: Array<{ id: string; qr_name: string; customer_id: string | null; scanned_at: string }>;
+  recent: Array<{ id: string; qr_name: string; customer_id: string | null; customer_name: string | null; scanned_at: string }>;
 }
 
 function toView(qr: VisitQrCode, liffId: string | null): VisitQrView {
@@ -60,12 +61,24 @@ export function visitQrEndpointUrl(origin: string, storeId: string): string {
 export async function getVisitQrOverview(storeId: string, origin: string): Promise<VisitQrOverview> {
   const [liffId, codes, scans] = await Promise.all([getVisitQrLiffId(storeId), listVisitQrCodes(storeId), listVisitQrScans(storeId, { limit: 20 })]);
   const nameOf = new Map(codes.map((c) => [c.id, c.name]));
+  const customerNames = await getVisitQrCustomerNames(storeId, scans.map((s) => s.customer_id ?? ''));
   return {
     liff_id: liffId,
     endpoint_url: visitQrEndpointUrl(origin, storeId),
     codes: codes.map((c) => toView(c, liffId)),
     max: VISIT_QR_MAX_PER_STORE,
-    recent: scans.map((s) => ({ id: s.id, qr_name: nameOf.get(s.qr_id) ?? '削除された QR', customer_id: s.customer_id, scanned_at: s.scanned_at })),
+    recent: scans.map((s) => ({ id: s.id, qr_name: nameOf.get(s.qr_id) ?? '削除された QR', customer_id: s.customer_id, customer_name: (s.customer_id && customerNames.get(s.customer_id)) || null, scanned_at: s.scanned_at })),
+  };
+}
+
+/** 顧客詳細に出す、そのお客様の読み取りの履歴（新しい順に 50 件まで。LINE ユーザー ID は返さない） */
+export const CUSTOMER_CHECKIN_LIMIT = 50;
+export async function getCustomerCheckins(storeId: string, customerId: string): Promise<{ scans: Array<{ id: string; qr_name: string; scanned_at: string }>; has_more: boolean }> {
+  const [codes, scans] = await Promise.all([listVisitQrCodes(storeId), listVisitQrScans(storeId, { customerId, limit: CUSTOMER_CHECKIN_LIMIT + 1 })]);
+  const nameOf = new Map(codes.map((c) => [c.id, c.name]));
+  return {
+    scans: scans.slice(0, CUSTOMER_CHECKIN_LIMIT).map((s) => ({ id: s.id, qr_name: nameOf.get(s.qr_id) ?? '削除された QR', scanned_at: s.scanned_at })),
+    has_more: scans.length > CUSTOMER_CHECKIN_LIMIT,
   };
 }
 
