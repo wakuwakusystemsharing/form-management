@@ -3,6 +3,7 @@ import { reservationEventCalendarId } from '@/lib/form-calendar';
 import { createAdminClient } from '@/lib/supabase';
 import { phoneForReservationLimit } from '@/lib/reservation-limit';
 import { parseRichMenuPostback } from '@/lib/line-rich-menu';
+import { lineLoadingSecondsForEvent, startLineLoading } from '@/lib/line-loading';
 import { resolveRichMenuReply } from '@/lib/line-rich-menu-service';
 import { createReservationEvent, deleteCalendarEvent, listCalendarEvents } from '@/lib/google-calendar';
 import { normalizeForm } from '@/lib/form-normalizer';
@@ -599,6 +600,11 @@ async function handleLineWebhook(req: NextRequest): Promise<NextResponse> {
   }
   // 1 対 1 トーク: このあとの自動の返信を、この店舗・このお客様の会話に残す
   setChatReplyTarget(storeId, userId);
+
+  // 返事を待つあいだのローディング（「予約を変更」の流れ・リッチメニューの文字を出さないボタン）。
+  // 返信より後に届くと「…」が残るので、ここで待ってから進む（最長 1.5 秒で打ち切り。失敗しても返信は今までどおり）
+  const loadingSeconds = lineLoadingSecondsForEvent(event);
+  if (loadingSeconds) await startLineLoading(accessToken, userId, loadingSeconds);
 
   // あいさつメッセージ: 友だち追加（ブロック解除を含む）されたら、LINE メッセージの「友だち追加されたときに送る」が ON のものを返す
   if (event.type === 'follow') {
