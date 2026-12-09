@@ -145,7 +145,7 @@ export const GUIDE_REQUESTS: GuideRequest[] = [
     id: 'req-reminder-text',
     request: 'リマインダーの文章や送る時間を変えたい',
     verdict: 'can',
-    answer: '文章・何日前か・時刻を変えられます（運営が設定します）。当日・直前のお知らせも足せます。',
+    answer: '文章・何日前か・時刻を変えられます（運営が設定します）。当日・直前のお知らせも足せ、それぞれ別の文面にできます。画像やボタンを入れたカードにもできます。',
     cardIds: ['auto-reminder'],
   },
   {
