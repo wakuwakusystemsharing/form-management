@@ -4,6 +4,7 @@ import {
   isNotificationEmailFormat,
   normalizeExtraNotificationEmails,
   resolveStoreNotificationEmails,
+  sendToStoreRecipients,
 } from '@/lib/store-notification-emails';
 import { normalizeForm } from '@/lib/form-normalizer';
 import { buildSyncedConfig, FORM_SYNC_SECTION_IDS } from '@/lib/form-sync';
@@ -30,7 +31,7 @@ describe('店舗側通知メールの送り先', () => {
   });
 
   it('合わせて上限まで', () => {
-    const extras = Array.from({ length: 10 }, (_, i) => `x${i}@example.com`);
+    const extras = Array.from({ length: 20 }, (_, i) => `x${i}@example.com`);
     const out = resolveStoreNotificationEmails({ notification_email: 'a@example.com', notification_emails: extras }, '');
     expect(out).toHaveLength(STORE_NOTIFICATION_EMAILS_MAX);
     expect(out[0]).toBe('a@example.com');
@@ -39,7 +40,32 @@ describe('店舗側通知メールの送り先', () => {
   it('追加のアドレスの正規化: 文字列だけ・上限まで（入力途中の空欄は残す）', () => {
     expect(normalizeExtraNotificationEmails(['a@example.com', 1, null, ''])).toEqual(['a@example.com', '']);
     expect(normalizeExtraNotificationEmails('a@example.com')).toEqual([]);
-    expect(normalizeExtraNotificationEmails(Array.from({ length: 10 }, () => 'a@example.com'))).toHaveLength(STORE_NOTIFICATION_EMAILS_MAX - 1);
+    expect(normalizeExtraNotificationEmails(Array.from({ length: 20 }, () => 'a@example.com'))).toHaveLength(STORE_NOTIFICATION_EMAILS_MAX - 1);
+    expect(STORE_NOTIFICATION_EMAILS_MAX).toBe(10);
+  });
+
+  it('送りすぎで断られた（429）ときだけ、待ってから送り直す', async () => {
+    const calls: string[] = [];
+    const replies: Record<string, Array<{ ok: boolean; error?: string }>> = {
+      'a@example.com': [{ ok: false, error: 'Resend 429' }, { ok: true }],
+      'b@example.com': [{ ok: false, error: 'Resend 422' }],
+      'c@example.com': [{ ok: false, error: 'Resend 429' }, { ok: false, error: 'Resend 429' }, { ok: false, error: 'Resend 429' }],
+      'd@example.com': [{ ok: true }],
+    };
+    const out = await sendToStoreRecipients(Object.keys(replies), async (to) => {
+      calls.push(to);
+      return replies[to].shift() ?? { ok: false, error: 'none' };
+    }, { waitMs: 0 });
+    expect(calls).toEqual(['a@example.com', 'a@example.com', 'b@example.com', 'c@example.com', 'c@example.com', 'c@example.com', 'd@example.com']);
+    expect(out).toEqual({ sent: 2, failed: 2 });
+  });
+
+  it('送信が例外になっても、ほかの送り先には送る', async () => {
+    const out = await sendToStoreRecipients(['a@example.com', 'b@example.com'], async (to) => {
+      if (to === 'a@example.com') throw new Error('boom');
+      return { ok: true };
+    }, { waitMs: 0 });
+    expect(out).toEqual({ sent: 1, failed: 1 });
   });
 
   it('メールアドレスの形', () => {
