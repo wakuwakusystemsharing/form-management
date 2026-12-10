@@ -301,6 +301,30 @@ export async function listVisitQrScans(storeId: string, opts: { since?: string; 
   }
 }
 
+/** 顧客の名前（その店舗の顧客だけ。読めなければ空） */
+export async function getVisitQrCustomerNames(storeId: string, ids: string[]): Promise<Map<string, string>> {
+  const map = new Map<string, string>();
+  const unique = [...new Set(ids.filter(Boolean))];
+  if (unique.length === 0) return map;
+  try {
+    if (isLocal()) {
+      const file = path.join(DATA_DIR, 'customers.json');
+      if (!fs.existsSync(file)) return map;
+      const rows = JSON.parse(fs.readFileSync(file, 'utf-8'));
+      for (const c of Array.isArray(rows) ? rows : []) {
+        if (c && c.store_id === storeId && unique.includes(c.id)) map.set(String(c.id), typeof c.name === 'string' ? c.name : '');
+      }
+      return map;
+    }
+    const { data, error } = await client().from('customers').select('id, name').eq('store_id', storeId).in('id', unique);
+    if (error) return map;
+    for (const c of data ?? []) map.set(String(c.id), typeof c.name === 'string' ? c.name : '');
+  } catch (e) {
+    console.warn('[visit-qr] 顧客の名前の取得エラー:', e);
+  }
+  return map;
+}
+
 /** その顧客に、その日の来店履歴がすでにあるか（予約して来た人が QR も読んだとき、来店を二重に数えないため） */
 export async function hasCustomerVisitOn(storeId: string, customerId: string, date: string): Promise<boolean> {
   if (isLocal()) {

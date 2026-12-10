@@ -659,6 +659,7 @@ export default function StoreAdminPage() {
       showLotteryHistory={adminOptions.customer_lottery_history}
       showSurveyHistory={adminOptions.customer_survey_history}
       showTickets={adminOptions.customer_tickets}
+      showVisitQr={adminOptions.visit_qr}
       chatHref={showChat ? `/${storeId}/admin?tab=chat&chatCustomer=${encodeURIComponent(selectedCustomerId ?? '')}` : undefined}
       onTagClick={(tag) => {
         setCustomersTagFilter(tag);
