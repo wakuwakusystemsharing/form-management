@@ -18,6 +18,7 @@ import { reservationNominationFee } from '@/lib/nomination-fee';
 import { calculateTotalAmount, createCustomerVisit, deleteCustomerVisitByReservation, recalculateCustomerStats } from '@/lib/customer-utils';
 import { rescheduleFollowMessageForReservation } from '@/lib/follow-message-repository';
 import { sendEmail } from '@/lib/email-sender';
+import { resolveStoreNotificationEmails } from '@/lib/store-notification-emails';
 import { formatDeadlineJst } from '@/lib/cancel-rules';
 import { hasDeployedFeature } from '@/lib/form-deploy-features';
 import { mergeStaffSchedule } from '@/lib/staff-schedule';
@@ -268,11 +269,17 @@ export function buildChangeNotificationEmail(args: {
 async function notifyStoreOfChange(store: ChangeStore, config: FormConfig | null, before: any, after: any): Promise<void> {
   try {
     if (!config || (config.cancel_rules as { notify_store_on_cancel?: boolean } | undefined)?.notify_store_on_cancel !== true) return;
-    const recipient = (config.calendar_settings?.notification_email || '').trim() || (store.owner_email || '').trim();
-    if (!recipient) return;
+    const recipients = resolveStoreNotificationEmails(config.calendar_settings, store.owner_email);
+    if (recipients.length === 0) return;
     const mail = buildChangeNotificationEmail({ storeName: store.name || '', before, after, changedAt: new Date() });
-    const result = await sendEmail({ to: recipient, subject: mail.subject, body: mail.body, fromName: store.name || undefined });
-    if (!result.ok) console.warn('[reservation-change] notify mail skipped/failed:', result.error);
+    for (const recipient of recipients) {
+      try {
+        const result = await sendEmail({ to: recipient, subject: mail.subject, body: mail.body, fromName: store.name || undefined });
+        if (!result.ok) console.warn('[reservation-change] notify mail skipped/failed:', result.error);
+      } catch (e) {
+        console.error('[reservation-change] notify mail error:', e);
+      }
+    }
   } catch (e) {
     console.error('[reservation-change] notify mail error:', e);
   }
