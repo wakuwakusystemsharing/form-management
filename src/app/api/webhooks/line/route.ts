@@ -13,6 +13,7 @@ import { cancelFollowMessageForReservation, restoreFollowMessageForUser } from '
 import { buildCancelDeadlineMessage, buildCancelNotificationEmail, isCancelAllowed, resolveCancelRules, type CancelRules } from '@/lib/cancel-rules';
 import { resolveStayCancelFee } from '@/lib/stay-reservation';
 import { sendEmail } from '@/lib/email-sender';
+import { resolveStoreNotificationEmails } from '@/lib/store-notification-emails';
 import { findLineFlexReplyForText, handleLineFlexPostback, listLineFlexAttachments, listLineFlexGreetingMessages } from '@/lib/line-flex-service';
 import { handleBroadcastOptCommand } from '@/lib/broadcast-opt-out';
 import { STAFF_REGISTER_KEYWORD } from '@/lib/store-digest';
@@ -1003,8 +1004,8 @@ async function handleLineWebhook(req: NextRequest): Promise<NextResponse> {
 
     // キャンセルルール: 店舗へメール通知（宛先: フォームの店舗側通知メール > オーナーのメール。失敗しても続行）
     if (cancelRules.notify_store_on_cancel) {
-      const recipient = (targetFormConfig?.calendar_settings?.notification_email || '').trim() || (store.owner_email || '').trim();
-      if (recipient) {
+      // 送り先ごとに 1 通ずつ（1 つ目 + 追加のアドレス。どれも空ならオーナーのメール）
+      for (const recipient of resolveStoreNotificationEmails(targetFormConfig?.calendar_settings, store.owner_email)) {
         try {
           const mail = buildCancelNotificationEmail({ storeName: store.name || '', reservation: target, cancelledAt: new Date(), cancelFee: cancelFee.percent > 0 ? cancelFee : null });
           const result = await sendEmail({ to: recipient, subject: mail.subject, body: mail.body, fromName: store.name || undefined });

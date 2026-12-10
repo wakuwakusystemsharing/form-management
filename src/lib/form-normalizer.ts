@@ -3,6 +3,7 @@
  * 旧形式と新形式の互換性を保つ
  */
 
+import { normalizeExtraNotificationEmails } from './store-notification-emails';
 import { Form, SpecialBusinessDay } from '@/types/form';
 import { normalizeManualFormSettings } from './manual-form-settings';
 import { sanitizeFormCalendar } from './form-calendar';
@@ -574,6 +575,11 @@ export function normalizeForm(form: Form | Record<string, unknown>): Form {
           const v = existingConfig?.calendar_settings?.notification_email
             ?? (typedConfig?.calendar_settings as Form['config']['calendar_settings'])?.notification_email;
           return typeof v === 'string' ? v : '';
+        })(),
+        ...(() => {
+          const extras = normalizeExtraNotificationEmails(existingConfig?.calendar_settings?.notification_emails
+            ?? (typedConfig?.calendar_settings as Form['config']['calendar_settings'])?.notification_emails);
+          return extras.length > 0 ? { notification_emails: extras } : {};
         })(),
         notify_store_email_on_line: (existingConfig?.calendar_settings?.notify_store_email_on_line
           ?? (typedConfig?.calendar_settings as Form['config']['calendar_settings'])?.notify_store_email_on_line) === true,
