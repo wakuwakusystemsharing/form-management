@@ -16,6 +16,7 @@ import StaySettingsEditor from './StaySettingsEditor';
 import CancelFeeTiersEditor from './CancelFeeTiersEditor';
 import WaitlistSettingsEditor from './WaitlistSettingsEditor';
 import TicketBookingSettingsEditor from './TicketBookingSettingsEditor';
+import { STORE_NOTIFICATION_EMAILS_MAX, isNotificationEmailFormat, resolveStoreNotificationEmails } from '@/lib/store-notification-emails';
 
 // ON / OFF トグル（お名前 / 電話番号 / メッセージ欄の設定で使用）
 const ToggleSwitch: React.FC<{ checked: boolean; onChange: (v: boolean) => void; theme: ThemeType; disabled?: boolean }> = ({ checked, onChange, theme, disabled }) => {
@@ -1742,7 +1743,7 @@ const BusinessRulesEditor: React.FC<BusinessRulesEditorProps> = ({ form, onUpdat
                 </label>
                 <InfoTooltip
                   theme={theme}
-                  text={'Web 予約が入った際の店舗側通知メールの送信先。\n空のときは店舗オーナーのメールアドレス（基本情報）に送信されます。\nLINE 予約フォームでは、下の「LINE予約フォームでも店舗通知メールを送る」を ON にしたときに使います。'}
+                  text={'Web 予約が入った際の店舗側通知メールの送信先。\n「メールアドレスを追加」で、送り先を増やせます（合わせて 5 件まで）。\n空のときは店舗オーナーのメールアドレス（基本情報）に送信されます。\nLINE 予約フォームでは、下の「LINE予約フォームでも店舗通知メールを送る」を ON にしたときに使います。'}
                 />
               </div>
               <input
@@ -1763,6 +1764,62 @@ const BusinessRulesEditor: React.FC<BusinessRulesEditorProps> = ({ form, onUpdat
                 }}
                 className={themeClasses.input}
               />
+              {/* 追加の送り先（2 つ目から。1 つ目と合わせて STORE_NOTIFICATION_EMAILS_MAX 件まで） */}
+              {(() => {
+                const extras = Array.isArray(form.config?.calendar_settings?.notification_emails) ? form.config.calendar_settings.notification_emails : [];
+                const setExtras = (next: string[]) => {
+                  const calendar = { ...form.config?.calendar_settings } as Form['config']['calendar_settings'];
+                  if (next.length > 0) calendar.notification_emails = next;
+                  else delete calendar.notification_emails;
+                  onUpdate({ ...form, config: { ...form.config, calendar_settings: calendar } });
+                };
+                const canAdd = extras.length < STORE_NOTIFICATION_EMAILS_MAX - 1;
+                return (
+                  <div data-slot="notification-emails-extra">
+                    {extras.map((email, i) => {
+                      const invalid = email.trim() !== '' && !isNotificationEmailFormat(email);
+                      return (
+                        <div key={i} className="mt-2">
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="email"
+                              placeholder={`追加のメールアドレス（${i + 2} つ目）`}
+                              aria-label={`店舗側通知メール ${i + 2} つ目`}
+                              value={email}
+                              onChange={(e) => setExtras(extras.map((v, j) => (j === i ? e.target.value : v)))}
+                              className={themeClasses.input}
+                              data-slot="notification-email-extra-input"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setExtras(extras.filter((_, j) => j !== i))}
+                              className={`shrink-0 text-xs underline ${themeClasses.text.secondary}`}
+                              data-slot="notification-email-extra-remove"
+                            >
+                              削除
+                            </button>
+                          </div>
+                          {invalid && <p className="mt-1 text-xs text-red-500">メールアドレスの形を確認してください</p>}
+                        </div>
+                      );
+                    })}
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={!canAdd}
+                        onClick={() => setExtras([...extras, ''])}
+                        className={`rounded-md border px-3 py-1.5 text-xs font-medium disabled:opacity-50 ${themeClasses.text.secondary}`}
+                        data-slot="notification-email-add"
+                      >
+                        ＋ メールアドレスを追加
+                      </button>
+                      <span className={`text-xs ${themeClasses.text.secondary}`}>
+                        {canAdd ? `合わせて ${STORE_NOTIFICATION_EMAILS_MAX} 件まで。入れたアドレスすべてに同じ通知メールが届きます。` : `送り先は ${STORE_NOTIFICATION_EMAILS_MAX} 件までです。`}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })()}
               {/* LINE 予約フォームでも店舗通知メールを送る（LINE タイプのフォームだけ。Web 予約フォームは常に送る） */}
               {form.config?.form_type !== 'web' && (
                 <div className="flex items-center justify-between mt-3" data-slot="notify-store-email-on-line">
@@ -1855,9 +1912,9 @@ const BusinessRulesEditor: React.FC<BusinessRulesEditorProps> = ({ form, onUpdat
               <p className={`text-sm ${theme === 'light' ? 'text-[rgb(220,125,35)]' : 'text-cyan-200'}`}>
                 • メールアドレスフィールド: {(form.config?.calendar_settings?.show_customer_email === true || form.config?.form_type === 'web') ? `表示（送信時に確認メール自動送信）${form.config?.form_type === 'web' ? '・Web予約は必須' : ''}` : '非表示'}
               </p>
-              {form.config?.calendar_settings?.notification_email && (
+              {resolveStoreNotificationEmails(form.config?.calendar_settings, '').length > 0 && (
                 <p className={`text-sm ${theme === 'light' ? 'text-[rgb(220,125,35)]' : 'text-cyan-200'}`}>
-                  • 店舗側通知メール: {form.config.calendar_settings.notification_email}
+                  • 店舗側通知メール: {resolveStoreNotificationEmails(form.config?.calendar_settings, '').join(' / ')}
                 </p>
               )}
               {form.config?.form_type !== 'web' && (
@@ -2020,7 +2077,7 @@ const BusinessRulesEditor: React.FC<BusinessRulesEditorProps> = ({ form, onUpdat
             </div>
             {cancelRules.notify_store_on_cancel && (
               <p className={`text-xs ${themeClasses.text.tertiary}`}>
-                通知先: {form.config?.calendar_settings?.notification_email || '店舗オーナーのメールアドレス（店舗設定）'}
+                通知先: {resolveStoreNotificationEmails(form.config?.calendar_settings, '').join(' / ') || '店舗オーナーのメールアドレス（店舗設定）'}
               </p>
             )}
           </div>

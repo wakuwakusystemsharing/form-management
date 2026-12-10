@@ -3,13 +3,14 @@
  *
  * /api/reservations から非ブロッキングで呼び出される。
  * - お客様向け: customer_email が存在すれば送信
- * - 店舗向け:  form.config.calendar_settings.notification_email > store.owner_email
- *             の優先順位でフォールバック
+ * - 店舗向け:  form.config.calendar_settings の店舗側通知メール（1 つ目 + 追加のアドレスすべて）。
+ *             どれも空なら store.owner_email（resolveStoreNotificationEmails）
  */
 
 import type { Store } from '@/types/store';
 import type { Form } from '@/types/form';
 import { sendEmail } from './email-sender';
+import { resolveStoreNotificationEmails } from './store-notification-emails';
 import { buildCustomerConfirmationEmail, buildStoreNotificationEmail, type EmailReservationLike } from './email-templates';
 
 type ReservationLike = EmailReservationLike;
@@ -25,8 +26,8 @@ export async function sendReservationEmails({
 }): Promise<void> {
   // お客様向けメール
   const customerEmail = (reservation.customer_email || '').trim();
-  const overrideEmailPreview = (form.config?.calendar_settings?.notification_email || '').trim();
-  const storeRecipientPreview = overrideEmailPreview || (store.owner_email || '').trim();
+  const storeRecipients = resolveStoreNotificationEmails(form.config?.calendar_settings, store.owner_email);
+  const storeRecipientPreview = storeRecipients.join(', ');
   console.log(
     `[reservation-email] start reservation=${reservation.id} customer="${customerEmail || '-'}" store="${storeRecipientPreview || '-'}" replyTo="${(store.owner_email || '').trim() || '-'}"`
   );
@@ -53,25 +54,31 @@ export async function sendReservationEmails({
   }
 
   // 店舗向けメール
-  const overrideEmail = (form.config?.calendar_settings?.notification_email || '').trim();
-  const storeRecipient = overrideEmail || (store.owner_email || '').trim();
-  if (storeRecipient) {
+  // 送り先ごとに 1 通ずつ送る（1 件が失敗しても、ほかの送り先には送る。送り先どうしのアドレスは見えない）
+  if (storeRecipients.length > 0) {
+    let built: ReturnType<typeof buildStoreNotificationEmail> | null = null;
     try {
-      const built = buildStoreNotificationEmail({ store, reservation, form });
-      const result = await sendEmail({
-        to: storeRecipient,
-        subject: built.subject,
-        body: built.body,
-        fromName: built.fromName,
-        replyTo: built.replyTo,
-      });
-      if (!result.ok) {
-        console.warn(`[reservation-email] store mail skipped/failed: ${result.error}`);
-      } else {
-        console.log(`[reservation-email] store mail sent id=${result.id || '-'}`);
-      }
+      built = buildStoreNotificationEmail({ store, reservation, form });
     } catch (err) {
       console.error('[reservation-email] store mail error:', err);
+    }
+    for (const storeRecipient of built ? storeRecipients : []) {
+      try {
+        const result = await sendEmail({
+          to: storeRecipient,
+          subject: built!.subject,
+          body: built!.body,
+          fromName: built!.fromName,
+          replyTo: built!.replyTo,
+        });
+        if (!result.ok) {
+          console.warn(`[reservation-email] store mail skipped/failed: ${result.error}`);
+        } else {
+          console.log(`[reservation-email] store mail sent id=${result.id || '-'}`);
+        }
+      } catch (err) {
+        console.error('[reservation-email] store mail error:', err);
+      }
     }
   } else {
     console.warn('[reservation-email] no store recipient (notification_email/owner_email both empty)');
