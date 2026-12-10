@@ -143,6 +143,22 @@ describe('来店 QR の読み取り', () => {
     expect((await repo.listVisitQrScans(STORE)).some((s) => s.line_user_id === 'U_c')).toBe(false);
   });
 
+  it('最近の読み取りにはお客様の名前が付き、お客様ごとの履歴を読める（LINE ユーザー ID は返さない）', async () => {
+    const overview = await service.getVisitQrOverview(STORE, ORIGIN);
+    expect(overview.recent.find((r) => r.customer_id === 'c_b')?.customer_name).toBe('予約 済');
+    const scansRoute = await import('@/app/api/stores/[storeId]/visit-qr/scans/route');
+    const get = (storeId: string, q: string) => scansRoute.GET(new Request(`${ORIGIN}/api/stores/${storeId}/visit-qr/scans${q}`), { params: Promise.resolve({ storeId }) });
+    const res = await get(STORE, '?customer_id=c_b');
+    const json = await res.json();
+    expect(json.scans).toHaveLength(1);
+    expect(json.scans[0].qr_name).toBe('レジ横');
+    expect(json.has_more).toBe(false);
+    expect(JSON.stringify(json)).not.toContain('U_b');
+    // 他店舗からは見えない・お客様の指定が無ければ 400
+    expect((await (await get(OTHER, '?customer_id=c_b')).json()).scans).toEqual([]);
+    expect((await get(STORE, '')).status).toBe(400);
+  });
+
   it('ショップカードの URL が無い QR は、記録だけ（URL は null）', async () => {
     const created = await service.createVisitQr(STORE, { name: '受付' });
     if (!created.ok) throw new Error('作成に失敗');

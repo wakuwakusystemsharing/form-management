@@ -12,7 +12,8 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { useToast } from '@/components/ui/use-toast';
-import { VISIT_QR_NAME_MAX, VISIT_QR_STATUS_MESSAGES, type VisitQrStatus } from '@/lib/visit-qr';
+import { VISIT_QR_NAME_MAX, VISIT_QR_STATUS_MESSAGES, validatePointUrl, type VisitQrStatus } from '@/lib/visit-qr';
+import { decodeQrImageFile } from '@/lib/qr-image';
 
 interface QrView {
   id: string;
@@ -29,6 +30,7 @@ interface Recent {
   id: string;
   qr_name: string;
   customer_id: string | null;
+  customer_name: string | null;
   scanned_at: string;
 }
 
@@ -115,6 +117,23 @@ export default function VisitQrPanel({ storeId, onOpenCustomer }: VisitQrPanelPr
     }
   };
 
+  /** QR コードの画像を選んでもらい、中身の URL を読む（画像はサーバーに送らない） */
+  const readQrImage = async (file: File | null | undefined, apply: (url: string) => void) => {
+    if (!file) return;
+    const text = await decodeQrImageFile(file);
+    if (!text) {
+      toast({ title: 'QR コードを読み取れませんでした', description: 'QR コードがはっきり写っている画像を選んでください（公式 LINE の管理画面で保存した画像がおすすめです）。', variant: 'destructive' });
+      return;
+    }
+    const v = validatePointUrl(text);
+    if (!v.ok || !v.value) {
+      toast({ title: 'ショップカードの QR コードではないようです', description: `読み取った内容: ${text.slice(0, 80)}`, variant: 'destructive' });
+      return;
+    }
+    apply(v.value);
+    toast({ title: 'QR コードから URL を読み取りました', description: v.value });
+  };
+
   const create = async () => {
     if (await send('create', base, 'POST', { name, point_url: pointUrl }, '来店 QR を作成しました')) {
       setName('');
@@ -165,8 +184,24 @@ export default function VisitQrPanel({ storeId, onOpenCustomer }: VisitQrPanelPr
             </div>
           </div>
           <p className="text-xs text-muted-foreground">
-            URL は、公式 LINE の管理画面 → ショップカード → ポイント付与 → 印刷用の QR コードを作り、その QR コードをスマホで読むと分かります（https://u.lin.ee/… の形）。空のままなら、来店の記録だけを行います。
+            公式 LINE の管理画面 → ショップカード → ポイント付与 → 印刷用の QR コードを作って画像を保存し、下の「QR コードの画像から読み取る」でその画像を選ぶと、URL が入ります。空のままなら、来店の記録だけを行います。
           </p>
+          <div>
+            <label className="inline-flex cursor-pointer items-center rounded-md border bg-background px-3 py-2 text-xs font-semibold hover:bg-muted" data-slot="visit-qr-image-button">
+              QR コードの画像から読み取る
+              <input
+                type="file"
+                accept="image/*"
+                className="sr-only"
+                data-slot="visit-qr-image-input"
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = '';
+                  await readQrImage(file, setPointUrl);
+                }}
+              />
+            </label>
+          </div>
           <Button type="button" onClick={create} disabled={!!busy || !name.trim() || reachedMax} data-slot="visit-qr-create">
             {busy === 'create' ? '作成中…' : '作成する'}
           </Button>
@@ -186,6 +221,19 @@ export default function VisitQrPanel({ storeId, onOpenCustomer }: VisitQrPanelPr
                 <div className="space-y-2">
                   <Input value={editing.name} maxLength={VISIT_QR_NAME_MAX} onChange={(e) => setEditing({ ...editing, name: e.target.value })} aria-label="名前" />
                   <Input value={editing.point_url} onChange={(e) => setEditing({ ...editing, point_url: e.target.value })} placeholder="ショップカードのポイント付与の URL（任意）" aria-label="ショップカードのポイント付与の URL" />
+                  <label className="inline-flex cursor-pointer items-center rounded-md border bg-background px-3 py-1.5 text-xs font-semibold hover:bg-muted">
+                    QR コードの画像から読み取る
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="sr-only"
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = '';
+                        await readQrImage(file, (url) => setEditing((cur) => (cur ? { ...cur, point_url: url } : cur)));
+                      }}
+                    />
+                  </label>
                   <div className="flex gap-2">
                     <Button
                       type="button"
@@ -244,12 +292,15 @@ export default function VisitQrPanel({ storeId, onOpenCustomer }: VisitQrPanelPr
       </AnalyticsCard>
 
       {recent.length > 0 && (
-        <AnalyticsCard title="最近の読み取り" hint="新しい順に 20 件。読んだお客様は来店 1 回として記録され、顧客詳細の来店履歴に「来店QR」と出ます。">
+        <AnalyticsCard title="最近の読み取り" hint="新しい順に 20 件。読んだお客様は来店 1 回として記録されます。お客様ごとの読み取りの履歴は、顧客詳細の「来店 QR の読み取り」で見られます。">
           <ul className="divide-y text-sm" data-slot="visit-qr-recent">
             {recent.map((r) => (
               <li key={r.id} className="flex items-center justify-between gap-3 py-2">
                 <span className="text-muted-foreground">{formatJst(r.scanned_at)}</span>
-                <span className="min-w-0 flex-1 truncate">{r.qr_name}</span>
+                <span className="min-w-0 flex-1 truncate">
+                  <span className="font-medium">{r.customer_name || 'お客様（名前なし）'}</span>
+                  <span className="ml-2 text-xs text-muted-foreground">{r.qr_name}</span>
+                </span>
                 {r.customer_id && onOpenCustomer && (
                   <Button type="button" variant="outline" size="sm" onClick={() => onOpenCustomer(r.customer_id as string)}>
                     顧客を開く
