@@ -1743,7 +1743,7 @@ const BusinessRulesEditor: React.FC<BusinessRulesEditorProps> = ({ form, onUpdat
                 </label>
                 <InfoTooltip
                   theme={theme}
-                  text={'Web 予約が入った際の店舗側通知メールの送信先。\n「メールアドレスを追加」で、送り先を増やせます（合わせて 5 件まで）。\n空のときは店舗オーナーのメールアドレス（基本情報）に送信されます。\nLINE 予約フォームでは、下の「LINE予約フォームでも店舗通知メールを送る」を ON にしたときに使います。'}
+                  text={'Web 予約が入った際の店舗側通知メールの送信先。\n「メールアドレスを追加」で、送り先を増やせます（合わせて 10 件まで）。\n空のときは店舗オーナーのメールアドレス（基本情報）に送信されます。\nLINE 予約フォームでは、下の「LINE予約フォームでも店舗通知メールを送る」を ON にしたときに使います。'}
                 />
               </div>
               <input

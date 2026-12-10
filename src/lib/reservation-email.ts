@@ -10,7 +10,7 @@
 import type { Store } from '@/types/store';
 import type { Form } from '@/types/form';
 import { sendEmail } from './email-sender';
-import { resolveStoreNotificationEmails } from './store-notification-emails';
+import { resolveStoreNotificationEmails, sendToStoreRecipients } from './store-notification-emails';
 import { buildCustomerConfirmationEmail, buildStoreNotificationEmail, type EmailReservationLike } from './email-templates';
 
 type ReservationLike = EmailReservationLike;
@@ -62,23 +62,18 @@ export async function sendReservationEmails({
     } catch (err) {
       console.error('[reservation-email] store mail error:', err);
     }
-    for (const storeRecipient of built ? storeRecipients : []) {
-      try {
-        const result = await sendEmail({
-          to: storeRecipient,
-          subject: built!.subject,
-          body: built!.body,
-          fromName: built!.fromName,
-          replyTo: built!.replyTo,
-        });
-        if (!result.ok) {
-          console.warn(`[reservation-email] store mail skipped/failed: ${result.error}`);
-        } else {
-          console.log(`[reservation-email] store mail sent id=${result.id || '-'}`);
-        }
-      } catch (err) {
-        console.error('[reservation-email] store mail error:', err);
-      }
+    if (built) {
+      const mail = built;
+      await sendToStoreRecipients(
+        storeRecipients,
+        (to) => sendEmail({ to, subject: mail.subject, body: mail.body, fromName: mail.fromName, replyTo: mail.replyTo }),
+        {
+          onResult: (_to, result) => {
+            if (!result.ok) console.warn(`[reservation-email] store mail skipped/failed: ${result.error}`);
+            else console.log(`[reservation-email] store mail sent id=${result.id || '-'}`);
+          },
+        },
+      );
     }
   } else {
     console.warn('[reservation-email] no store recipient (notification_email/owner_email both empty)');

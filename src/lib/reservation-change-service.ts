@@ -18,7 +18,7 @@ import { reservationNominationFee } from '@/lib/nomination-fee';
 import { calculateTotalAmount, createCustomerVisit, deleteCustomerVisitByReservation, recalculateCustomerStats } from '@/lib/customer-utils';
 import { rescheduleFollowMessageForReservation } from '@/lib/follow-message-repository';
 import { sendEmail } from '@/lib/email-sender';
-import { resolveStoreNotificationEmails } from '@/lib/store-notification-emails';
+import { resolveStoreNotificationEmails, sendToStoreRecipients } from '@/lib/store-notification-emails';
 import { formatDeadlineJst } from '@/lib/cancel-rules';
 import { hasDeployedFeature } from '@/lib/form-deploy-features';
 import { mergeStaffSchedule } from '@/lib/staff-schedule';
@@ -272,14 +272,11 @@ async function notifyStoreOfChange(store: ChangeStore, config: FormConfig | null
     const recipients = resolveStoreNotificationEmails(config.calendar_settings, store.owner_email);
     if (recipients.length === 0) return;
     const mail = buildChangeNotificationEmail({ storeName: store.name || '', before, after, changedAt: new Date() });
-    for (const recipient of recipients) {
-      try {
-        const result = await sendEmail({ to: recipient, subject: mail.subject, body: mail.body, fromName: store.name || undefined });
-        if (!result.ok) console.warn('[reservation-change] notify mail skipped/failed:', result.error);
-      } catch (e) {
-        console.error('[reservation-change] notify mail error:', e);
-      }
-    }
+    await sendToStoreRecipients(
+      recipients,
+      (to) => sendEmail({ to, subject: mail.subject, body: mail.body, fromName: store.name || undefined }),
+      { onResult: (_to, result) => { if (!result.ok) console.warn('[reservation-change] notify mail skipped/failed:', result.error); } },
+    );
   } catch (e) {
     console.error('[reservation-change] notify mail error:', e);
   }
