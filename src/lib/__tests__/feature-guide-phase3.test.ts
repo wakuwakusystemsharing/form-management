@@ -125,12 +125,20 @@ describe('店舗ごとの絞り込み', () => {
     // どのタブにもひも付かない機能（運営が設定するもの）は載る
     expect(ids).toContain('lm-keyword');
     expect(ids).toContain('ops-gcal');
+    // LINE メッセージのタブを出していない店舗: 店舗の画面で作るカードは載せず、「設定は運営が行います」のまま
+    expect(ids).not.toContain('lm-store-tab');
+    expect(data.cards.find((c) => c.id === 'lm-keyword')?.operatorNote).toBe('設定は運営が行います');
   });
 
   it('チェックを入れた項目のカードが載る', () => {
     const data = scopeGuideViewData(store, scopeOf(null, { rich_menu: true, feature_guide: true, chat: true }));
     const ids = data.cards.map((c) => c.id);
     expect(ids).toEqual(expect.arrayContaining(['rm-create', 'chat-talk', 'ops-feature-guide']));
+    // LINE メッセージのタブを出している店舗: 店舗の画面で作るカードが載り、「設定は運営が行います」を付けない
+    const lm = scopeGuideViewData(store, scopeOf(null, { line_messages: true }));
+    expect(lm.cards.find((c) => c.id === 'lm-store-tab')?.detail?.where).toContain('店舗管理者ページ');
+    expect(lm.cards.filter((c) => c.category === 'line_messages').every((c) => !c.operatorNote)).toBe(true);
+    expect(lm.cards.find((c) => c.id === 'ops-gcal')?.operatorNote).toBe('設定は運営が行います');
     // トークは、運営がトーク機能を OFF にしている店舗では載せない（呼び出し側が chat を false にして渡す）
     expect(scopeGuideViewData(store, scopeOf(null, { chat: true }, { chat: false })).cards.some((c) => c.id === 'chat-talk')).toBe(false);
   });

@@ -4,6 +4,7 @@
  * LINE メッセージの分岐ボタンの「回答の集計」（一覧のプレビュー編集の下に出す）
  * 質問ごとに、選択肢を選んだ人数と押された回数を棒で表示する。個人は出さない（顧客詳細の LINE タブで見る）
  */
+import { fetchWithAuth } from '@/lib/client-auth';
 import React, { useEffect, useState } from 'react';
 import type { BranchAnswerSummary } from '@/lib/line-flex-branch';
 
@@ -15,7 +16,7 @@ export default function LineFlexAnswerSummary({ storeId, messageId, version }: {
     let cancelled = false;
     (async () => {
       try {
-        const res = await fetch(`/api/stores/${encodeURIComponent(storeId)}/line-messages/${messageId}/answers`, { credentials: 'include', cache: 'no-store' });
+        const res = await fetchWithAuth(`/api/stores/${encodeURIComponent(storeId)}/line-messages/${messageId}/answers`, { credentials: 'include', cache: 'no-store' });
         const json = await res.json().catch(() => ({}));
         if (cancelled) return;
         if (res.ok && json.summary) {

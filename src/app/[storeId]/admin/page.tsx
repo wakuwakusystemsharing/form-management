@@ -26,6 +26,7 @@ import MonthlyReportView from '@/components/MonthlyReportView';
 import { buildStoreAdminNav, resolveAdminVisibleOptions, resolveVisibleTabs } from '@/lib/store-admin-tabs';
 import ReservationCalendar from '@/components/ReservationCalendar';
 import RichMenuPanel from '@/components/rich-menu/RichMenuPanel';
+import LineFlexPanel from '@/components/line-flex/LineFlexPanel';
 import StoreFeatureGuide from '@/components/feature-guide/StoreFeatureGuide';
 import ChatPanel from '@/components/chat/ChatPanel';
 import StoreDashboard, { ReservationStatusChip } from '@/components/dashboard/StoreDashboard';
@@ -204,7 +205,7 @@ export default function StoreAdminPage() {
     };
   }, [storeId, user, chatOptionOn]);
   const showChat = chatOptionOn && chatState.enabled;
-  const navIds = buildStoreAdminNav(visibleTabIds, { calendar: adminOptions.calendar, richMenu: adminOptions.rich_menu, chat: showChat, guide: adminOptions.feature_guide });
+  const navIds = buildStoreAdminNav(visibleTabIds, { calendar: adminOptions.calendar, richMenu: adminOptions.rich_menu, lineMessages: adminOptions.line_messages, chat: showChat, guide: adminOptions.feature_guide });
   const activeTab = navIds.includes(requestedTab as (typeof navIds)[number]) ? requestedTab : navIds[0];
   const wallTabVisible = visibleTabIds.includes('walls');
   const customersTabVisible = visibleTabIds.includes('customers');
@@ -1194,6 +1195,18 @@ export default function StoreAdminPage() {
           </div>
         );
 
+      case 'linemessages':
+        return (
+          <div className="space-y-5 p-4 lg:p-6">
+            <div>
+              <h2 className="admin-page-title text-lg font-semibold">LINE メッセージ</h2>
+              <p className="text-sm text-muted-foreground">公式 LINE で使うカード型のメッセージを作り、自動の返信や予約のメッセージに使います</p>
+            </div>
+            <StoreAdminGuide tab="linemessages" />
+            <LineFlexPanel storeId={storeId} showGuide={false} />
+          </div>
+        );
+
       case 'richmenu':
         return (
           <div className="space-y-5 p-4 lg:p-6">
@@ -1373,6 +1386,7 @@ export default function StoreAdminPage() {
         visibleTabs={visibleTabsForUser}
         showCalendar={adminOptions.calendar}
         showRichMenu={adminOptions.rich_menu}
+        showLineMessages={adminOptions.line_messages}
         showChat={showChat}
         showGuide={adminOptions.feature_guide}
         chatUnread={chatState.unread}
@@ -1398,6 +1412,7 @@ export default function StoreAdminPage() {
         visibleTabs={visibleTabsForUser}
         showCalendar={adminOptions.calendar}
         showRichMenu={adminOptions.rich_menu}
+        showLineMessages={adminOptions.line_messages}
         showChat={showChat}
         showGuide={adminOptions.feature_guide}
         chatUnread={chatState.unread}
@@ -1424,6 +1439,7 @@ export default function StoreAdminPage() {
       visibleTabs={visibleTabsForUser}
       showCalendar={adminOptions.calendar}
       showRichMenu={adminOptions.rich_menu}
+      showLineMessages={adminOptions.line_messages}
       showChat={showChat}
       showGuide={adminOptions.feature_guide}
       chatUnread={chatState.unread}

@@ -39,6 +39,7 @@ describe('resolveAdminVisibleOptions', () => {
       calendar_event_titles: false,        // 未設定は非表示
       calendar_extra: false,               // 未設定は非表示
       rich_menu: false,                    // 未設定は非表示
+      line_messages: false,                // 未設定は非表示
       chat: false,                         // 未設定は非表示
       feature_guide: false,                // 未設定は非表示
     });
@@ -54,7 +55,7 @@ describe('resolveAdminVisibleOptions', () => {
     expect(all.calendar_events).toBe(true);
     expect(all.customer_tickets).toBe(false);
     expect(resolveAdminVisibleOptions(null, { customer_tickets: true }).customer_tickets).toBe(true);
-    expect(Object.entries(all).filter(([k]) => k !== 'rich_menu' && k !== 'chat' && k !== 'feature_guide' && k !== 'calendar_event_titles' && k !== 'calendar_extra' && k !== 'customer_tickets' && k !== 'visit_qr').every(([, v]) => v)).toBe(true);
+    expect(Object.entries(all).filter(([k]) => k !== 'rich_menu' && k !== 'line_messages' && k !== 'chat' && k !== 'feature_guide' && k !== 'calendar_event_titles' && k !== 'calendar_extra' && k !== 'customer_tickets' && k !== 'visit_qr').every(([, v]) => v)).toBe(true);
     // 機能ガイド: チェックを入れた店舗だけ。「設定」を隠していても出せる。運営が開いたときは常に表示
     expect(resolveAdminVisibleOptions(['dashboard', 'settings'], null).feature_guide).toBe(false);
     expect(resolveAdminVisibleOptions(['dashboard'], { feature_guide: true }).feature_guide).toBe(true);
@@ -103,6 +104,18 @@ describe('resolveAdminVisibleOptions', () => {
     expect(buildStoreAdminNav(resolveVisibleTabs(null), { calendar: false, chat: true })).toEqual(['dashboard', 'reservations', 'customers', 'chat', 'surveys', 'lotteries', 'walls', 'broadcasts', 'settings']);
     expect(buildStoreAdminNav(['dashboard'], { calendar: false, chat: true })).toEqual(['dashboard', 'chat']);
     expect(buildStoreAdminNav(resolveVisibleTabs(null), { calendar: true, richMenu: true })).not.toContain('chat');
+  });
+  it('LINE メッセージは、チェックを入れた店舗だけに出る（未設定は非表示）。並びは配信のすぐ下', () => {
+    expect(resolveAdminVisibleOptions(null, null).line_messages).toBe(false);
+    expect(resolveAdminVisibleOptions(['dashboard', 'broadcasts'], null).line_messages).toBe(false);
+    // 「配信」を隠していても、ここだけ出せる
+    expect(resolveAdminVisibleOptions(['dashboard'], { line_messages: true }).line_messages).toBe(true);
+    // 運営が開いたときは常に表示
+    expect(resolveAdminVisibleOptions(null, null, true).line_messages).toBe(true);
+    expect(normalizeAdminVisibleOptions({ line_messages: true })).toEqual({ line_messages: true });
+    expect(buildStoreAdminNav(resolveVisibleTabs(null), { calendar: false, richMenu: true, lineMessages: true })).toEqual(['dashboard', 'reservations', 'customers', 'surveys', 'lotteries', 'walls', 'broadcasts', 'linemessages', 'richmenu', 'settings']);
+    expect(buildStoreAdminNav(['dashboard'], { calendar: false, lineMessages: true })).toEqual(['dashboard', 'linemessages']);
+    expect(buildStoreAdminNav(resolveVisibleTabs(null), { calendar: true, richMenu: true })).not.toContain('linemessages');
   });
   it('メニューの並び: リッチメニューは配信のすぐ後ろ', () => {
     expect(buildStoreAdminNav(resolveVisibleTabs(null), { calendar: false, richMenu: true })).toEqual(['dashboard', 'reservations', 'customers', 'surveys', 'lotteries', 'walls', 'broadcasts', 'richmenu', 'settings']);
