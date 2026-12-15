@@ -208,11 +208,11 @@ describe('対応が必要なもの', () => {
 
 describe('メニューのまとまり', () => {
   it('出しているタブだけを、まとまりごとに並べる。空のまとまりは出さない', () => {
-    const groups = groupStoreAdminNav(['dashboard', 'reservations', 'calendar', 'customers', 'chat', 'surveys', 'lotteries', 'walls', 'broadcasts', 'richmenu', 'guide', 'settings']);
+    const groups = groupStoreAdminNav(['dashboard', 'reservations', 'calendar', 'customers', 'chat', 'surveys', 'lotteries', 'walls', 'broadcasts', 'linemessages', 'richmenu', 'guide', 'settings']);
     expect(groups.map((g) => [g.label, g.ids])).toEqual([
       ['毎日', ['dashboard', 'calendar', 'reservations', 'chat']],
       ['お客様', ['customers', 'surveys']],
-      ['集客', ['broadcasts', 'richmenu', 'lotteries', 'walls']],
+      ['集客', ['broadcasts', 'linemessages', 'richmenu', 'lotteries', 'walls']],
       ['そのほか', ['guide', 'settings']],
     ]);
     expect(groupStoreAdminNav(['dashboard', 'settings']).map((g) => g.label)).toEqual(['毎日', 'そのほか']);

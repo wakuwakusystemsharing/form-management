@@ -18,7 +18,7 @@ import { describeLineFlexItems } from '@/lib/line-flex-items';
 import type { LineFlexMessage } from '@/types/line-flex';
 import { fetchWithAuth } from '@/lib/client-auth';
 
-export default function LineFlexPanel({ storeId }: { storeId: string }) {
+export default function LineFlexPanel({ storeId, showGuide = true }: { storeId: string; /** false = 上の「使い方」を出さない（店舗管理者ページは、タブの「このページの使い方」を出すため） */ showGuide?: boolean }) {
   const { toast } = useToast();
   const [messages, setMessages] = useState<LineFlexMessage[]>([]);
   const [loading, setLoading] = useState(true);
@@ -40,7 +40,7 @@ export default function LineFlexPanel({ storeId }: { storeId: string }) {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch(`/api/stores/${encodeURIComponent(storeId)}/line-messages`, { credentials: 'include', cache: 'no-store' });
+      const res = await fetchWithAuth(`/api/stores/${encodeURIComponent(storeId)}/line-messages`, { credentials: 'include', cache: 'no-store' });
       const json = await res.json().catch(() => ({}));
       if (res.ok) setMessages(Array.isArray(json.messages) ? json.messages : []);
       else toast({ title: json.error || 'LINE メッセージの取得に失敗しました', variant: 'destructive' });
@@ -92,7 +92,7 @@ export default function LineFlexPanel({ storeId }: { storeId: string }) {
   const remove = async () => {
     if (!deleting) return;
     try {
-      const res = await fetch(`/api/stores/${encodeURIComponent(storeId)}/line-messages/${deleting.id}`, { method: 'DELETE', credentials: 'include' });
+      const res = await fetchWithAuth(`/api/stores/${encodeURIComponent(storeId)}/line-messages/${deleting.id}`, { method: 'DELETE', credentials: 'include' });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(json.error || '削除に失敗しました');
       toast({ title: '削除しました' });
@@ -109,7 +109,7 @@ export default function LineFlexPanel({ storeId }: { storeId: string }) {
   return (
     <div className="space-y-4" data-slot="line-flex-panel">
       {/* 使い方 */}
-      <Card data-slot="guide" className="border-[#06C755]/30 bg-[#06C755]/5">
+      {showGuide && <Card data-slot="guide" className="border-[#06C755]/30 bg-[#06C755]/5">
         <CardContent className="p-4">
           <button type="button" className="flex w-full items-center justify-between text-left" onClick={() => setGuideOpen((v) => !v)}>
             <span className="font-medium text-sm">公式 LINE の Flex Message とは / 使い方</span>
@@ -138,7 +138,7 @@ export default function LineFlexPanel({ storeId }: { storeId: string }) {
             </div>
           )}
         </CardContent>
-      </Card>
+      </Card>}
 
       <div className="flex items-center justify-between gap-2">
         <h3 className="font-semibold">LINE メッセージ <span className="text-sm font-normal text-muted-foreground">{messages.length} 件</span></h3>

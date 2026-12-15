@@ -744,7 +744,7 @@ export default function LineFlexEditorDialog({ storeId, store, forms, others = [
         quick_replies: normalizeQuickReplies(quickReplies),
       };
       const url = savedId ? `/api/stores/${storeId}/line-messages/${savedId}` : `/api/stores/${storeId}/line-messages`;
-      const res = await fetch(url, { method: savedId ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include', body: JSON.stringify(body) });
+      const res = await fetchWithAuth(url, { method: savedId ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include', body: JSON.stringify(body) });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(json.error || '保存に失敗しました');
       const saved = json.message as LineFlexMessage;
@@ -763,7 +763,7 @@ export default function LineFlexEditorDialog({ storeId, store, forms, others = [
   const searchCustomers = async (q: string) => {
     setCustomerQuery(q);
     try {
-      const res = await fetch(`/api/stores/${storeId}/customers?search=${encodeURIComponent(q)}&limit=20`, { credentials: 'include' });
+      const res = await fetchWithAuth(`/api/stores/${storeId}/customers?search=${encodeURIComponent(q)}&limit=20`, { credentials: 'include' });
       if (!res.ok) return;
       const json = await res.json();
       const list = (Array.isArray(json.customers) ? json.customers : []) as CustomerOption[];
@@ -777,7 +777,7 @@ export default function LineFlexEditorDialog({ storeId, store, forms, others = [
     if (!savedId || !testTarget) return;
     setTestSending(true);
     try {
-      const res = await fetch(`/api/stores/${storeId}/line-messages/${savedId}/test`, {
+      const res = await fetchWithAuth(`/api/stores/${storeId}/line-messages/${savedId}/test`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
