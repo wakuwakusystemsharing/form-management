@@ -55,6 +55,7 @@ export const STORE_ADMIN_OPTION_KEYS = [
   'calendar_event_titles',
   'calendar_extra',
   'rich_menu',
+  'line_messages',
   'chat',
   'feature_guide',
 ] as const;
@@ -95,6 +96,7 @@ export const STORE_ADMIN_OPTIONS: StoreAdminOptionDef[] = [
   { key: 'calendar_event_titles', tab: 'reservations', label: 'カレンダーに予定の中身を表示', description: 'Google カレンダーに入っている予約以外の予定の、タイトルとメモをカレンダーのタブに出します（未設定は「予定あり」とだけ表示）。私用の予定を入れている店舗では、確認してからチェックを入れてください', followsTab: 'reservations', independent: true, defaultHidden: true },
   { key: 'calendar_extra', tab: 'reservations', label: 'カレンダーに表示するマイカレンダーを選ぶ', description: '連携している Google アカウントのマイカレンダーから、カレンダーのタブに出すものを店舗管理者が選べるようにします（見る・予定を入れるためのもので、予約フォームの空きには影響しません）。私用のカレンダーも選べるので、確認してからチェックを入れてください。店舗の Google アカウントで連携している店舗だけで使えます', followsTab: 'reservations', independent: true, defaultHidden: true },
   { key: 'rich_menu', tab: 'broadcasts', label: 'リッチメニューを表示', description: '公式 LINE のトーク画面の下に出るメニューを、店舗管理者が作って反映できるタブ。チェックを入れた店舗だけに出ます', followsTab: 'broadcasts', independent: true, defaultHidden: true },
+  { key: 'line_messages', tab: 'broadcasts', label: 'LINE メッセージを表示', description: '公式 LINE で使うカード型のメッセージ（キーワード自動応答・あいさつメッセージ・予約確認やリマインダーへの差し込み・分岐）を、店舗管理者が作る・変える・消すタブ。保存すると、公式 LINE の自動の返信がすぐに変わります。チェックを入れた店舗だけに出ます', followsTab: 'broadcasts', independent: true, defaultHidden: true },
   { key: 'chat', tab: 'customers', label: 'トークを表示', description: 'お客様が公式 LINE に送ったメッセージを読んで返信するタブ。運営がトーク機能を ON にした店舗で、チェックを入れたときだけ出ます', followsTab: 'customers', independent: true, defaultHidden: true },
   { key: 'store_digest', tab: 'settings', label: '今日の予約まとめ・月次レポートを表示', description: '朝の「今日の予約まとめ」と月次レポートを、メールや LINE で受け取る設定の欄', followsTab: 'settings' },
   { key: 'feature_guide', tab: 'settings', label: '機能ガイドを表示', description: 'このシステムで何ができるかをまとめた「機能ガイド」のタブ。その店舗で表示している機能だけが載ります。チェックを入れた店舗だけに出ます', followsTab: 'settings', independent: true, defaultHidden: true },
@@ -150,17 +152,17 @@ export function resolveAdminVisibleOptions(
  * （未設定は「予約管理」に連動。admin_visible_tabs に足すと、タブを絞り込んでいる既存の店舗で
  *  「予約管理は出ているのにカレンダーだけ出ない」になるため、タブの一覧には入れない）
  */
-export type StoreAdminNavId = StoreAdminTabId | 'calendar' | 'richmenu' | 'chat' | 'guide';
+export type StoreAdminNavId = StoreAdminTabId | 'calendar' | 'linemessages' | 'richmenu' | 'chat' | 'guide';
 
-const STORE_ADMIN_NAV_ORDER: StoreAdminNavId[] = ['dashboard', 'reservations', 'calendar', 'customers', 'chat', 'surveys', 'lotteries', 'walls', 'broadcasts', 'richmenu', 'guide', 'settings'];
+const STORE_ADMIN_NAV_ORDER: StoreAdminNavId[] = ['dashboard', 'reservations', 'calendar', 'customers', 'chat', 'surveys', 'lotteries', 'walls', 'broadcasts', 'linemessages', 'richmenu', 'guide', 'settings'];
 
 /**
- * 表示するタブ + カレンダー・リッチメニュー・トーク・機能ガイド（表示するとき）を、メニューの並び順で返す。
+ * 表示するタブ + カレンダー・LINE メッセージ・リッチメニュー・トーク・機能ガイド（表示するとき）を、メニューの並び順で返す。
  * トークは「表示の設定（admin_visible_options.chat）が ON」かつ「運営がトーク機能を ON にした店舗」のときだけ、呼び出し側が chat = true を渡す
  */
-export function buildStoreAdminNav(visibleTabs: StoreAdminTabId[], show: { calendar: boolean; richMenu?: boolean; chat?: boolean; guide?: boolean }): StoreAdminNavId[] {
+export function buildStoreAdminNav(visibleTabs: StoreAdminTabId[], show: { calendar: boolean; richMenu?: boolean; lineMessages?: boolean; chat?: boolean; guide?: boolean }): StoreAdminNavId[] {
   return STORE_ADMIN_NAV_ORDER.filter((id) =>
-    id === 'calendar' ? show.calendar : id === 'richmenu' ? !!show.richMenu : id === 'chat' ? !!show.chat : id === 'guide' ? !!show.guide : visibleTabs.includes(id)
+    id === 'calendar' ? show.calendar : id === 'richmenu' ? !!show.richMenu : id === 'linemessages' ? !!show.lineMessages : id === 'chat' ? !!show.chat : id === 'guide' ? !!show.guide : visibleTabs.includes(id)
   );
 }
 
@@ -168,7 +170,7 @@ export function buildStoreAdminNav(visibleTabs: StoreAdminTabId[], show: { calen
 export const STORE_ADMIN_NAV_GROUPS: { label: string; ids: StoreAdminNavId[] }[] = [
   { label: '毎日', ids: ['dashboard', 'calendar', 'reservations', 'chat'] },
   { label: 'お客様', ids: ['customers', 'surveys'] },
-  { label: '集客', ids: ['broadcasts', 'richmenu', 'lotteries', 'walls'] },
+  { label: '集客', ids: ['broadcasts', 'linemessages', 'richmenu', 'lotteries', 'walls'] },
   { label: 'そのほか', ids: ['guide', 'settings'] },
 ];
 

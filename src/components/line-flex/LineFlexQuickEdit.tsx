@@ -156,7 +156,7 @@ export default function LineFlexQuickEdit({ storeId, message, forms, others, onS
         items,
         show_choice_text: message.show_choice_text,
       };
-      const res = await fetch(`/api/stores/${encodeURIComponent(storeId)}/line-messages/${message.id}`, {
+      const res = await fetchWithAuth(`/api/stores/${encodeURIComponent(storeId)}/line-messages/${message.id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',

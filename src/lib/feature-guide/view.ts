@@ -139,6 +139,9 @@ export function scopeGuideViewData(data: GuideViewData, scope: GuideStoreScope):
     if (state === 'hidden') continue;
     if (state === 'operator') {
       cards.push({ ...card, operatorNote: GUIDE_OPERATOR_NOTE_FOR_STORE, detail: card.detail ? { ...card.detail, where: '' } : null });
+    } else if (scope.options.line_messages === true && card.category === 'line_messages' && card.operatorNote) {
+      // 「LINE メッセージ」のタブを出している店舗では、店舗管理者も作れるので「設定は運営が行います」を付けない
+      cards.push({ ...card, operatorNote: undefined });
     } else {
       cards.push(card);
     }
