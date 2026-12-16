@@ -16,6 +16,7 @@ import { sanitizeFewLeftMark } from './slot-mark';
 import { sanitizeWaitlistSettings } from './waitlist';
 import { sanitizeTicketBooking } from './ticket-booking';
 import { sanitizeStaySettings } from './stay-pricing';
+import { sanitizeCategoryDurations } from './visit-duration';
 
 /**
  * ✕にする時間帯の曜日指定を検証する。
@@ -340,6 +341,7 @@ export function normalizeForm(form: Form | Record<string, unknown>): Form {
               duration: typeof op.duration === 'number' && Number.isFinite(op.duration) && op.duration > 0
                 ? Math.floor(op.duration)
                 : undefined,
+              ...(sanitizeCategoryDurations(op.category_durations) ? { category_durations: sanitizeCategoryDurations(op.category_durations) } : {}),
               hidden_menu_ids: Array.isArray(op.hidden_menu_ids)
                 ? op.hidden_menu_ids.filter((x): x is string => typeof x === 'string')
                 : [],

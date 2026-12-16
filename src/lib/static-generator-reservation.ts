@@ -29,6 +29,8 @@ import { flattenConfigSubOptions, normalizeSubOptions, resolveSubOptionsHint, re
 import type { FlatMenuOption, SubOptionHost } from './sub-options';
 import { PRICE_RANGE_RUNTIME_JS, itemPriceText } from './price-range';
 import { REQUIRED_OPTIONS_RUNTIME_JS } from './required-options';
+import { VISIT_DURATION_RUNTIME_JS } from './visit-duration';
+import { maxSelectHint, resolveMaxSelect } from './max-select';
 import { MENU_CAPACITY_RUNTIME_JS, collectMenuCapacities } from './menu-capacity';
 import { MENU_AVAILABILITY_RUNTIME_JS } from './menu-availability';
 import { ADDITIONAL_QUESTION_MAX_DEPTH, flattenAdditionalQuestions } from './additional-question-tree';
@@ -348,6 +350,7 @@ ${EXTRA_MESSAGE_RUNTIME_JS}
 ${SUB_OPTIONS_RUNTIME_JS}
 ${PRICE_RANGE_RUNTIME_JS}
 ${REQUIRED_OPTIONS_RUNTIME_JS}
+${VISIT_DURATION_RUNTIME_JS}
 ${MENU_CAPACITY_RUNTIME_JS}
 ${MENU_AVAILABILITY_RUNTIME_JS}
 ${WAITLIST_RUNTIME_JS}
@@ -1732,6 +1735,15 @@ class BookingForm {
                 if (field.type === 'checkbox') {
                     document.querySelectorAll('input[data-field-id="' + field.id + '"][data-field-type="checkbox"]').forEach(function(cb) {
                         cb.addEventListener('change', function() {
+                            // 選べる数の上限（data-max-select。未設定 = 制限なし）: 超えたぶんは選ばずに案内する
+                            const maxWrap = cb.closest('.custom-field-checkboxes[data-max-select]');
+                            const maxSelect = maxWrap ? parseInt(maxWrap.getAttribute('data-max-select'), 10) : 0;
+                            if (cb.checked && maxSelect > 0
+                                && document.querySelectorAll('input[data-field-id="' + field.id + '"][data-field-type="checkbox"]:checked').length > maxSelect) {
+                                cb.checked = false;
+                                alert('「' + oneLine(field.title) + '」は ' + maxSelect + ' つまで選択できます。別のものを選ぶ場合は、選択中のものをタップして解除してください。');
+                                return;
+                            }
                             // ボタンデザインの選択状態をラベルに反映
                             const lbl = cb.closest('.choice-label');
                             if (lbl) lbl.classList.toggle('selected', cb.checked);
@@ -2040,6 +2052,26 @@ class BookingForm {
     }
     
     // 選択メニュー・オプションから所要時間のみ取得（スロット判定用）
+    // 選択中のメニュー・カテゴリー共通オプションのカテゴリー ID
+    getSelectedCategoryIds() {
+        const ids = [];
+        const add = (map) => Object.keys(map || {}).forEach(id => { if ((map[id] || []).length > 0 && ids.indexOf(id) === -1) ids.push(id); });
+        const allowCross = this.config.menu_structure?.allow_cross_category_selection || false;
+        if (allowCross && this.state.selectedMenus && Object.keys(this.state.selectedMenus).length > 0) {
+            add(this.state.selectedMenus);
+        } else if (this.state.selectedMenu) {
+            const category = (this.config.menu_structure?.categories || []).find(c => (c.menus || []).some(m => m.id === this.state.selectedMenu.id));
+            if (category) ids.push(category.id);
+        }
+        add(this.state.selectedCategoryOptions);
+        return ids;
+    }
+
+    // ご来店回数の追加所要時間（全メニュー共通 + カテゴリーごと。src/lib/visit-duration.ts）
+    getVisitDuration() {
+        return resolveVisitDuration(this.config.visit_count_selection, this.state.visitCount, this.getSelectedCategoryIds());
+    }
+
     getDurations() {
         let menuDuration = 0;
         let optionsDuration = 0;
@@ -2286,12 +2318,7 @@ class BookingForm {
         }).join('\\n');
         const summaryHtml = summaryLines.map((line, i) => i === 0 ? \`<div style="margin-bottom:0.5rem;">\${line}</div>\` : \`<div style="font-size:0.75rem;color:#6b7280;margin-left:0.5rem;">\${line}</div>\`).join('');
         // ご来店回数の追加所要時間（＋◯◯分）を合計時間に加算（カレンダーイベントの長さにも反映される）
-        if (this.config.visit_count_selection?.enabled && this.state.visitCount) {
-            const visitOptForDuration = this.config.visit_count_selection.options?.find(o => o.value === this.state.visitCount);
-            if (visitOptForDuration && visitOptForDuration.duration) {
-                totalDuration += visitOptForDuration.duration;
-            }
-        }
+        totalDuration += this.getVisitDuration();
         // 指名料（スタッフを指名したときだけ、予約 1 件につき 1 回。合計金額に含める）
         const nominationFee = this.getNominationFee();
         totalPrice += nominationFee;
@@ -2597,12 +2624,7 @@ class BookingForm {
         
         // メニュー＋オプション時間は共通ヘルパーで取得
         const { menuDuration, optionsDuration } = this.getDurations();
-        let visitDuration = 0;
-        if (this.state.visitCount && this.config.visit_count_selection?.enabled) {
-            const visitOption = this.config.visit_count_selection.options?.find(opt => opt.value === this.state.visitCount);
-            if (visitOption?.duration) visitDuration = visitOption.duration;
-        }
-        const totalDuration = menuDuration + optionsDuration + visitDuration;
+        const totalDuration = menuDuration + optionsDuration + this.getVisitDuration();
 
         // 現在の日時を取得
         const now = new Date();
@@ -4980,10 +5002,11 @@ ${formDesign.bodyEnd}</body>
         const optionsHtml = field.options.map(opt =>
           `<label class="choice-label"><input type="checkbox" value="${this.escapeHtml(opt.value)}" data-field-id="${field.id}" data-field-type="checkbox"> ${this.escapeHtml(opt.label)}</label>`
         ).join('');
+        const maxSelect = resolveMaxSelect(field);
         return `
             <div class="field" id="custom-field-wrap-${field.id}">
-                <label class="field-label">${label}</label>
-                <div class="custom-field-checkboxes${choiceGroupClass(field)}">${optionsHtml}</div>
+                <label class="field-label">${label}${maxSelect ? `<span class="max-select-hint" style="margin-left:0.5rem;font-size:0.75rem;font-weight:400;color:#6b7280;">（${maxSelectHint(maxSelect)}）</span>` : ''}</label>
+                <div class="custom-field-checkboxes${choiceGroupClass(field)}"${maxSelect ? ` data-max-select="${maxSelect}"` : ''}>${optionsHtml}</div>
             </div>`;
       }
       if (field.type === 'date') {

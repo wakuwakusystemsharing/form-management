@@ -8,6 +8,7 @@
  * - 送信時は保険として `capLiffMessages` で 5 通に収める（あふれた分は最後の 1 通に改行区切りでまとめる）
  * - 静的 HTML に埋め込む同じ処理は `EXTRA_MESSAGE_RUNTIME_JS`（`xmResolve` / `xmCapMessages`）
  */
+import { resolveMaxSelect } from './max-select';
 import type { AdditionalQuestion, FormConfig, MenuCategory, MenuItem, MenuOption, OptionExtraMessage } from '@/types/form';
 import type { SurveyConfig, SurveyFollowUpQuestion, SurveyQuestionOption } from '@/types/survey';
 
@@ -96,7 +97,10 @@ function additionalQuestionsWorst(list: AdditionalQuestion[] | undefined): numbe
   for (const q of list || []) {
     if (!q || !isChoiceType(q.type)) continue;
     // 選択肢の下に付けた追加質問（入れ子）も、その選択肢を選んだときに送られうるものとして数える
-    n += combine(q.type, (q.options || []).map((o) => hasExtraMessage(o?.extra_message) + additionalQuestionsWorst(o?.additional_questions)));
+    const counts = (q.options || []).map((o) => hasExtraMessage(o?.extra_message) + additionalQuestionsWorst(o?.additional_questions));
+    // 選べる数に上限がある複数選択は、多いほうから上限の数だけ
+    const max = resolveMaxSelect(q);
+    n += combine(q.type, max ? counts.sort((a, b) => b - a).slice(0, max) : counts);
   }
   return n;
 }
