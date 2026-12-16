@@ -29,6 +29,7 @@ import { consumeTicketForReservation, prepareTicketForBooking } from '@/lib/tick
 import { applyNominationFeeToCustomerInfo } from '@/lib/nomination-fee';
 import { isStayMode, prepareStayReservation, type StayPrepared } from '@/lib/stay-reservation';
 import { sanitizeStaySettings } from '@/lib/stay-pricing';
+import { categoryIdsOfSelection, resolveVisitDuration } from '@/lib/visit-duration';
 import { occupiedCountByNight } from '@/lib/stay-availability';
 import { checkStayNightsFree, insertStayReservationChecked, newStayReservationId } from '@/lib/stay-service';
 import {
@@ -1325,21 +1326,18 @@ export async function POST(request: Request) {
         console.error('[API] Store calendar lookup error:', storeError);
       } else if (targetCalendarId) {
         // フォーム設定の予約イベント色（'1'〜'11' 以外は既定色扱い）と
-        // ご来店回数の追加所要時間（選択肢の duration をイベントの長さに加算）
+        // ご来店回数の追加所要時間（全メニュー共通 + カテゴリーごと。イベントの長さに加算）
         let eventColorId: string | null = null;
         let visitExtraMinutes = 0;
         try {
           const formConfigForColor = await getFormConfig(body.form_id);
           const v = formConfigForColor?.calendar_settings?.event_color_id;
           if (typeof v === 'string' && /^([1-9]|1[01])$/.test(v)) eventColorId = v;
-          const visitValue = customerInfo.visit_count;
-          const visitOptions = formConfigForColor?.visit_count_selection?.options;
-          if (visitValue && Array.isArray(visitOptions)) {
-            const vo = visitOptions.find((op: any) => op && op.value === visitValue);
-            if (vo && typeof vo.duration === 'number' && vo.duration > 0) {
-              visitExtraMinutes = Math.floor(vo.duration);
-            }
-          }
+          visitExtraMinutes = resolveVisitDuration(
+            formConfigForColor?.visit_count_selection,
+            customerInfo.visit_count,
+            categoryIdsOfSelection(formConfigForColor, selectedMenus, body.selected_options)
+          );
         } catch {
           // 設定の取得失敗は既定色・加算なしで続行
         }
