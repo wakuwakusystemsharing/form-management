@@ -14,6 +14,7 @@ import TagInput from '@/components/customers/TagInput';
 import StaffScheduleEditor from './StaffScheduleEditor';
 import CategoryContentBlocksEditor from './CategoryContentBlocksEditor';
 import SubOptionsEditor from './SubOptionsEditor';
+import VisitCategoryDurationEditor from './VisitCategoryDurationEditor';
 import MenuAvailabilityEditor from './MenuAvailabilityEditor';
 import { toMenuAvailabilityValue, validateMenuAvailability, menuAvailabilityFieldsToSave, type MenuAvailabilityValue } from '@/lib/menu-availability';
 import MenuCapacityEditor, { toMenuCapacityValue, type MenuCapacityValue } from './MenuCapacityEditor';
@@ -359,6 +360,7 @@ const AdditionalQuestionsEditor: React.FC<{
                         type: newType,
                         choice_style: parsed.choice_style,
                         options: needsOptions ? (q.options || [{ label: '', value: '' }]) : undefined,
+                        ...(newType === 'checkbox' ? {} : { max_select: undefined }),
                       });
                     }}
                     className={`w-full ${themeClasses.input} text-sm`}
@@ -387,6 +389,26 @@ const AdditionalQuestionsEditor: React.FC<{
                         ))}
                       </select>
                       <span className={`text-[10px] ${themeClasses.text.tertiary}`}>1 列で表示。行全体をタップで選べます</span>
+                    </div>
+                  )}
+                  {q.type === 'checkbox' && (
+                    <div className="mt-1" data-slot="aq-max-select">
+                      <label className="flex items-center gap-2">
+                        <span className={`text-xs ${themeClasses.text.secondary} whitespace-nowrap`}>選択できる最大数</span>
+                        <select
+                          value={q.max_select ?? ''}
+                          onChange={(e) => updateQuestion(index, { max_select: e.target.value ? Number(e.target.value) : undefined })}
+                          className={`${themeClasses.input} text-sm w-28`}
+                        >
+                          <option value="">制限なし</option>
+                          {Array.from({ length: Math.max((q.options || []).length - 1, q.max_select ?? 0) }, (_, i) => i + 1).map((n) => (
+                            <option key={n} value={n}>{n}つまで</option>
+                          ))}
+                        </select>
+                      </label>
+                      <p className={`text-[10px] ${themeClasses.text.tertiary} mt-0.5`}>
+                        上限を選ぶと、質問名の横に「（2つまで選択できます）」のように表示されます（選択肢の数より少ない数を選べます）
+                      </p>
                     </div>
                   )}
                 </div>
@@ -4032,10 +4054,16 @@ const MenuStructureEditor: React.FC<MenuStructureEditorProps> = ({ form, onUpdat
                     </button>
                     {(opt.duration ?? 0) > 0 && (
                       <span className={`text-xs ${themeClasses.text.tertiary}`}>
-                        選択時に所要時間へ ＋{opt.duration}分（カレンダーの予定の長さに反映）
+                        選択時に所要時間へ ＋{opt.duration}分（どのメニューでも。カレンダーの予定の長さに反映）
                       </span>
                     )}
                   </div>
+                  <VisitCategoryDurationEditor
+                    value={opt.category_durations}
+                    categories={(form.config?.menu_structure?.categories || []).map((c) => ({ id: c.id, name: c.display_name || c.name }))}
+                    onChange={(category_durations) => updateVisitOption(index, { category_durations })}
+                    theme={theme}
+                  />
                 </div>
               ))}
             </div>

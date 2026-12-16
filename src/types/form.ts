@@ -36,6 +36,8 @@ export interface AdditionalQuestion {
   // radio / checkbox の表示形式（未設定 = ボタン式。'checkbox' = チェックボックス式 1 列）と大きさ（未設定 = 中）。純粋ロジック: src/lib/choice-style.ts
   choice_style?: ChoiceStyle;
   choice_size?: ChoiceSize;
+  // checkbox（複数選択）で選べる数の上限（未設定 = 制限なし。src/lib/max-select.ts）
+  max_select?: number;
   // 選択したボタン（メニュー / オプション / カスタム項目の選択肢）のすぐ下に表示する（既定 false = 項目の後ろにまとめて表示）
   show_below_choice?: boolean;
 }
@@ -372,6 +374,8 @@ export interface FormConfig {
       value: string;            // "first", "repeat"
       label: string;            // "初回", "2回目以降"（編集可能）
       duration?: number;        // 追加所要時間（分）。選択時に合計時間・カレンダーイベントの長さへ加算
+      // カテゴリーごとの追加所要時間（そのカテゴリーのメニュー・オプションを選んだときだけ加算。src/lib/visit-duration.ts）
+      category_durations?: Array<{ category_ids: string[]; duration: number }>;
       hidden_menu_ids?: string[];   // この選択肢のとき非表示にするメニューID（空 = 全表示）
       hidden_option_ids?: string[]; // この選択肢のとき非表示にするオプションID
       hidden_custom_field_ids?: string[]; // この選択肢のとき非表示にするカスタムフィールドID（空 = 全表示）

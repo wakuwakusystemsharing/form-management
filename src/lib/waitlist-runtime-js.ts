@@ -101,13 +101,7 @@ function wlDateText(date, time) {
 // 所要時間（カレンダーの〇✕と同じ数え方: メニュー + オプション + ご来店回数の追加時間）
 function wlDuration(form) {
     var d = form.getDurations();
-    var visit = 0;
-    var vc = form.config.visit_count_selection;
-    if (form.state.visitCount && vc && vc.enabled) {
-        var opt = (vc.options || []).filter(function(o) { return o.value === form.state.visitCount; })[0];
-        if (opt && opt.duration) visit = opt.duration;
-    }
-    return (d.menuDuration || 0) + (d.optionsDuration || 0) + visit;
+    return (d.menuDuration || 0) + (d.optionsDuration || 0) + form.getVisitDuration();
 }
 
 function wlModal() { return document.getElementById('waitlist-modal'); }
