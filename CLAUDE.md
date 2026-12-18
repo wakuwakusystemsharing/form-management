@@ -771,6 +771,13 @@ EMAIL_FROM_ADDRESS=                     # 例: 予約通知 <noreply@send.your-d
 - 後日抽選: `src/lib/lottery-deferred-service.ts`。応募（entered）→ 抽選実行（provisional）→ 手動修正 → 確定（drawn / lost）+ 当選者へ Bot push。仮当選はお客様には応募済みとして見せる。管理 UI は `LotteryDeferredPanel.tsx`
 - マイグレーション: `20260903000000_add_lottery.sql`（テーブル・RLS・DB 関数・監査ログの form_type 追加）/ `20260903000001_add_store_line_channel_id.sql`
 
+**プロダクトヘルススコア（マスター管理者のページ → 「ヘルススコア」タブ。`src/components/product-health/ProductHealthPanel.tsx`）:**
+- 店舗がこのシステムをどれくらい使っているかを 0〜100 点にしたもの（店舗ごと）と、機能ごとの利用状況（何店舗が使っているか）。**いまあるデータだけから、開いたときに計算する**（保存しない・DB の変更なし・画面を開いた回数などの新しい記録はしていない）。件数と日付だけを扱う
+- 純粋ロジック `src/lib/product-health.ts`: `computeProductHealth(raw, now)` → 店舗ごとの行（点数の高い順）。**配点は固定**（`HEALTH_SCORE_MAX`）: 予約の動き 40（直近 30 日に受け付けた予約 = `created_at`・キャンセル除く・手動含む の数 30 = `bookingVolumePoints` + その前の 30 日との比べ 10 = `bookingTrendPoints`）/ 管理画面の利用 20（`adminRecencyPoints`。店舗管理者の最後のログイン（`auth.users.last_sign_in_at`）・手動予約・配信の作成・トークの返信・回数券を渡した日 のうち、いちばん新しい日。**ログインしたままの店舗は古く出る = 目安**）/ 使っている機能の数 25（予約フォーム以外の機能 1 つ 5 点・5 つまで）/ 初期設定 15（Google カレンダー・公式 LINE のトークン・公開中の予約フォーム 各 5）。状態 `HEALTH_LEVELS` = 好調 75〜 / ふつう 50〜 / 要フォロー 25〜 / 動きなし。`alerts` = 気になる点（予約が減った・管理画面が 90 日使われていない など。作って 30 日以内の店舗 = `is_new` には出さないものがある）
+- **機能の一覧は `HEALTH_FEATURES`**（`activity` = 直近 30 日の動き / `setting` = いまの設定。予約フォームそのもの = `core` は「使っている機能の数」に数えない）。**店舗が使う機能を足したら、ここと `product-health-service.ts` の読み込みに足す**。まとめは `summarizeHealth` / `summarizeHealthFeatures`、CSV は `healthStoresCsv` / `healthFeaturesCsv`（BOM つき）。名前に「テスト」「デモ」などを含む店舗は画面のチェックで集計から外せる（`isTestStoreName`。既定 ON）
+- 読み込み `src/lib/product-health-service.ts` の `getProductHealthReport`: 表ごとに全店舗ぶんを 1 回ずつ読む（必要な列だけ）。**表・列が無い環境では、その機能を 0 件として `unavailable` に名前を入れ、ほかは返す**（画面に黄色で出す）。local は店舗・予約・アンケート・抽選だけ。LINE のトークンは「設定しているか」だけを見て、外に返さない
+- API `GET /api/master-admin/product-health?format=csv&type=stores|features&exclude_test=1`（**マスター管理者だけ**）。Vitest: `product-health.test.ts`。**Supabase に対する読み込みは、実物の DB では確かめていない**（staging で画面を開いて確かめる）
+
 **機能ガイド（このシステムで何ができるかの資料。設計と進み具合: `docs/機能ガイドページ_構成案.md`。第 1 弾 = 全カードの「ひとことで」「できること」と運営向けのページ、第 2 弾 = 「くわしく」・逆引き・早見表、第 3 弾 = 店舗管理者のタブ・クローザー用のリンク・印刷、第 4 弾 = 画面の画像 まで実装済み）:**
 - クローザー（商談担当）・構築担当・ミーティング担当・店舗管理者の 4 種類の読み手に、同じ内容を出し分けて見せる。**内容は 1 か所にだけ書く**: `src/lib/feature-guide/` の `cards-form.ts`（予約フォーム / 予約のあと / 自動で送るメッセージ）・`cards-manage.ts`（予約管理 / 顧客管理 / アンケート）・`cards-engage.ts`（抽選 / 寄せ書き / LINE メッセージ / 配信 / リッチメニュー / トーク）・`cards-ops.ts`（店舗の運営まわり / 運営だけができること）。型 `GuideCard { id, category, title, summary（① ひとことで）, can（② できること）, notes（② できないこと・注意）, fitFor（こんな店舗に）, setBy（store / operator）, storeTab, storeOption }`
 - **「くわしく」（3 段目）と読み手ごとの欄**は、カードの ID をキーにして `details-form.ts` / `details-manage.ts` / `details-engage.ts` / `details-ops.ts` に書く（`GuideCardDetail { where（設定の場所）, detail（細かい決まり）, prerequisites（始める前に必要なもの）, pitfalls（つまずきやすい所）, pitch（商談での伝え方の下書き）, trigger（提案のきっかけの下書き） }`。**すべてのカードに必要**）。出し分けは `guideDetailFor(card, audience)`: `prerequisites` / `pitfalls` = 構築担当・ミーティング担当、`pitch` = クローザー・ミーティング担当、`trigger` = ミーティング担当、`where` = 運営が設定する機能のときは店舗管理者に出さない。「くわしく」は構築担当にだけ最初から開いて見せる
@@ -1031,6 +1038,9 @@ export async function GET(req, { params }) {
 - `GET /api/stores/{storeId}/feature-guide` - 店舗管理者向けの機能ガイドの内容（店舗管理者に見せる欄だけ。店舗ごとの絞り込みは画面側）
 - `GET/POST/DELETE /api/master-admin/feature-guide-link` - クローザー用のリンクの 状態 / 発行・出し直し / 停止（マスター管理者だけ）
 - `GET /guide/{合言葉}` - クローザー向けの機能ガイドのページ（公開。合言葉が合うときだけ内容を出す）
+
+### プロダクトヘルススコア API:
+- `GET /api/master-admin/product-health` - 全店舗の点数と、機能ごとの利用状況の材料（`format=csv`、`type` = stores / features、`exclude_test=1`。マスター管理者だけ）
 
 ### リッチメニュー API:
 - `GET/POST /api/stores/{storeId}/rich-menus` - 一覧（+ 選べる予約フォーム・LINE のいまの設定との食い違い）/ 下書きを作る

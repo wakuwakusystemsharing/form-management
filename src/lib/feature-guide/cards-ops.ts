@@ -178,6 +178,19 @@ export const OPS_GUIDE_CARDS: GuideCard[] = [
     setBy: 'operator',
   },
   {
+    id: 'op-product-health',
+    category: 'operator',
+    title: 'プロダクトヘルススコア',
+    summary: '店舗がこのシステムをどれくらい使っているかを 0〜100 点で確認できます。どの機能がよく使われているかも分かります。',
+    can: [
+      '店舗ごとの点数と、気になる点（予約が減っている・管理画面が使われていない など）を見る',
+      '機能ごとに、何店舗が使っているかを見る',
+      '店舗ごと・機能ごとの CSV をダウンロードする',
+    ],
+    notes: ['マスター管理者だけが見られます', '点数は直近 30 日の動きから出す目安です'],
+    setBy: 'operator',
+  },
+  {
     id: 'op-hearing-sheet',
     category: 'operator',
     title: 'ヒアリングシート',
