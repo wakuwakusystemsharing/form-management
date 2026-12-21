@@ -215,6 +215,60 @@ export default function LotteryFormEditor({ form, onUpdate, userRole = 'service_
 
         {/* 賞品と確率 */}
         <TabsContent value="prizes" className="flex-1 overflow-y-auto mt-6">
+          {/* フォームの「賞品」の並べ方（横に並べる = 今までどおり / 縦 1 列 = 左に画像、右に名前と説明） */}
+          <div className="mb-6 rounded-lg border p-4" data-slot="lottery-prize-layout">
+            <Label className="text-sm font-medium">フォームでの賞品の並べ方</Label>
+            <p className="mt-1 text-xs text-muted-foreground">お客様が開く抽選フォームの「賞品」の欄の見せ方です。変えたあとは「更新」（保存＆デプロイ）が必要です。</p>
+            <div className="mt-3 grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="フォームでの賞品の並べ方">
+              {([
+                { id: 'row', title: '横に並べる', note: '賞品のカードを横に並べ、指で横に送って見ます（今までどおり）。' },
+                { id: 'list', title: '縦 1 列に並べる', note: '賞品を上から順に 1 つずつ並べます。左に画像、右に賞品名と説明が出るので、説明が長くても読みやすくなります。' },
+              ] as const).map((o) => {
+                const active = (config.presentation.prize_layout === 'list' ? 'list' : 'row') === o.id;
+                return (
+                  <button
+                    key={o.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    data-slot={`lottery-prize-layout-${o.id}`}
+                    onClick={() => {
+                      const presentation = { ...config.presentation };
+                      if (o.id === 'list') presentation.prize_layout = 'list'; else delete presentation.prize_layout;
+                      setConfig({ presentation });
+                    }}
+                    className={`flex items-start gap-3 rounded-md border p-3 text-left ${active ? 'border-foreground ring-1 ring-foreground' : 'hover:bg-muted/40'}`}
+                  >
+                    {/* 並べ方の小さな図 */}
+                    <span className="mt-0.5 flex h-12 w-16 shrink-0 gap-1 rounded bg-muted p-1" aria-hidden="true">
+                      {o.id === 'row' ? (
+                        [0, 1, 2].map((i) => (
+                          <span key={i} className="flex flex-1 flex-col gap-0.5 rounded-sm bg-background p-0.5">
+                            <span className="h-4 rounded-sm bg-muted-foreground/40" />
+                            <span className="h-1 rounded-sm bg-muted-foreground/30" />
+                          </span>
+                        ))
+                      ) : (
+                        <span className="flex flex-1 flex-col gap-1">
+                          {[0, 1].map((i) => (
+                            <span key={i} className="flex flex-1 items-center gap-1 rounded-sm bg-background p-0.5">
+                              <span className="h-full w-4 rounded-sm bg-muted-foreground/40" />
+                              <span className="h-1 flex-1 rounded-sm bg-muted-foreground/30" />
+                            </span>
+                          ))}
+                        </span>
+                      )}
+                    </span>
+                    <span>
+                      <span className="block text-sm font-medium">{o.title}</span>
+                      <span className="block text-xs text-muted-foreground">{o.note}</span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           <LotteryPrizeEditor
             lotteryType={config.lottery_type}
             prizes={config.prizes}

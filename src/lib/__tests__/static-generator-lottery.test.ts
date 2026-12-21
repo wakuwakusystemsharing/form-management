@@ -460,3 +460,43 @@ describe('StaticLotteryGenerator: 詳細設定（現在の確率 / 抽選終了�
     expect(banner.textContent).toBe('賞品がなくなったので抽選は終了いたしました。');
   }, 20000);
 });
+
+describe('賞品の並べ方（presentation.prize_layout）', () => {
+  it('未設定は横に並べる = 今までの HTML のまま（文字をまとめる箱を足さない・設定にキーを持たない）', () => {
+    const form = makeForm();
+    expect('prize_layout' in form.config.presentation).toBe(false);
+    expect('prize_layout' in makeForm({ presentation: { prize_layout: 'row' } }).config.presentation).toBe(false);
+    expect('prize_layout' in makeForm({ presentation: { prize_layout: 'grid' } }).config.presentation).toBe(false);
+    const html = gen.generateHTML(form, 'production');
+    expect(html).toContain('<div class="prize-list" id="prizeList">');
+    expect(html).not.toContain('<div class="prize-body">');
+  });
+
+  it('縦 1 列: 画像のあとに、名前・説明・確率 / 残りをまとめた箱を出す（在庫の表示の書き換えに使う印は同じ）', async () => {
+    const form = makeForm({
+      presentation: { prize_layout: 'list', show_probability: true, show_stock: true },
+      consolation_prize: { id: 'z', name: '参加賞', probability: 0, stock: null },
+    });
+    expect(form.config.presentation.prize_layout).toBe('list');
+    const html = gen.generateHTML(form, 'production');
+    expect(html).toContain('<div class="prize-list prize-list--list" id="prizeList">');
+    const { JSDOM } = await import('jsdom');
+    const doc = new JSDOM(html).window.document;
+    const cards = Array.from(doc.querySelectorAll('#prizeList .prize-card'));
+    expect(cards).toHaveLength(3);
+    for (const card of cards) {
+      expect(card.children).toHaveLength(2);
+      expect(card.children[0].classList.contains('prize-image')).toBe(true);
+      expect(card.children[1].className).toBe('prize-body');
+    }
+    const first = cards[0];
+    expect((first.querySelector('img.prize-image') as HTMLImageElement).getAttribute('src')).toBe('https://img/a.png');
+    expect(first.querySelector('.prize-body .prize-name')!.textContent).toBe('A賞');
+    expect(first.querySelector('.prize-body .prize-desc')!.textContent).toBe('30% "OFF"');
+    expect(first.querySelector('.prize-body [data-prize-prob="a"]')!.textContent).toBe('10%');
+    expect(first.querySelector('.prize-body [data-prize-stock="a"]')!.textContent).toBe('残り3');
+    expect(cards[1].querySelector('.prize-image.placeholder')).not.toBeNull();
+    expect(cards[2].classList.contains('consolation')).toBe(true);
+    expect(cards[2].querySelector('.prize-name small')!.textContent).toBe('残念賞');
+  });
+});
