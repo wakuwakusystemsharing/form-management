@@ -224,6 +224,8 @@ export function normalizeLotteryConfig(raw: unknown): LotteryConfig {
   }
   const scratchImage = optStr(pres.scratch_image_url);
   if (scratchImage !== undefined) config.presentation.scratch_image_url = scratchImage;
+  // 賞品の並べ方: 縦 1 列のときだけキーを持つ（未設定 = 横に並べる = 今までどおり）
+  if (pres.prize_layout === 'list') config.presentation.prize_layout = 'list';
   const loseMessage = optStr(pres.lose_message);
   if (loseMessage !== undefined) config.presentation.lose_message = loseMessage;
   if (msgs.expiry_notice && typeof msgs.expiry_notice === 'object') {

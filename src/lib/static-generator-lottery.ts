@@ -116,7 +116,7 @@ export class StaticLotteryGenerator {
 
             <section class="section">
                 <h2 class="field-label">賞品</h2>
-                <div class="prize-list" id="prizeList">
+                <div class="prize-list${config.presentation.prize_layout === 'list' ? ' prize-list--list' : ''}" id="prizeList">
                     ${config.prizes.map((p, i) => this.renderPrizeCard(p, i, config)).join('\n')}
                     ${config.consolation_prize ? this.renderPrizeCard(config.consolation_prize, -1, config, true) : ''}
                 </div>
@@ -307,9 +307,22 @@ export class StaticLotteryGenerator {
     if (config.presentation.show_stock && prize.stock !== null && prize.stock !== undefined) {
       meta.push(`<span class="prize-stock" data-prize-stock="${this.escapeAttr(prize.id)}" data-stock="${prize.stock}">${config.lottery_type === 'deferred' ? `${prize.stock}名` : `残り${prize.stock}`}</span>`);
     }
+    const imageHtml = prize.image_url ? `<img class="prize-image" src="${this.escapeAttr(prize.image_url)}" alt="">` : '<div class="prize-image placeholder" aria-hidden="true">🎁</div>';
+    // 縦 1 列: 左に画像、右に名前・説明（文字をまとめる箱を足す）。横に並べるときの HTML は今までどおり
+    if (config.presentation.prize_layout === 'list') {
+      return `
+                    <div class="prize-card${isConsolation ? ' consolation' : ''}" style="--rank:${rank}">
+                        ${imageHtml}
+                        <div class="prize-body">
+                            <div class="prize-name">${this.escapeHtml(prize.name)}${isConsolation ? '<small>残念賞</small>' : ''}</div>
+                            ${prize.description ? `<div class="prize-desc">${this.escapeHtml(prize.description)}</div>` : ''}
+                            ${meta.length ? `<div class="prize-meta">${meta.join(' ・ ')}</div>` : ''}
+                        </div>
+                    </div>`;
+    }
     return `
                     <div class="prize-card${isConsolation ? ' consolation' : ''}" style="--rank:${rank}">
-                        ${prize.image_url ? `<img class="prize-image" src="${this.escapeAttr(prize.image_url)}" alt="">` : '<div class="prize-image placeholder" aria-hidden="true">🎁</div>'}
+                        ${imageHtml}
                         <div class="prize-name">${this.escapeHtml(prize.name)}${isConsolation ? '<small>残念賞</small>' : ''}</div>
                         ${prize.description ? `<div class="prize-desc">${this.escapeHtml(prize.description)}</div>` : ''}
                         ${meta.length ? `<div class="prize-meta">${meta.join(' ・ ')}</div>` : ''}
@@ -1844,6 +1857,13 @@ export class StaticLotteryGenerator {
         .prize-desc { font-size: 12px; color: #555; margin-top: 2px; line-height: 1.4; }
         .prize-meta { font-size: 12px; color: #777; margin-top: 6px; }
         .prize-stock.sold-out { color: #b91c1c; font-weight: 700; }
+        /* 賞品を縦 1 列に並べる（左に画像、右に名前・説明） */
+        .prize-list--list { flex-direction: column; overflow-x: visible; scroll-snap-type: none; padding: 4px 0 6px; }
+        .prize-list--list .prize-card { flex: 0 0 auto; display: flex; align-items: flex-start; gap: 12px; padding: 12px; }
+        .prize-list--list .prize-image { flex: 0 0 96px; width: 96px; height: 96px; }
+        .prize-list--list .prize-body { flex: 1 1 auto; min-width: 0; }
+        .prize-list--list .prize-name { margin-top: 0; font-size: 16px; overflow-wrap: anywhere; }
+        .prize-list--list .prize-desc { font-size: 13px; margin-top: 4px; line-height: 1.5; white-space: pre-line; overflow-wrap: anywhere; }
         .prize-prob.changed, .prize-note.changed { color: var(--primary-color); font-weight: 700; }
         .closed-banner { margin: 0 0 14px; padding: 12px 14px; border-radius: 8px; background: #fdecec; border: 1px solid #f5b5b5; color: #b91c1c; font-size: 14px; font-weight: 700; text-align: center; }
         .prize-note { font-size: 12px; color: #777; text-align: right; }

@@ -1,5 +1,6 @@
 'use client';
 
+import { copyOptionsToMenus, describeOptionCopyResult, listOptionCopyTargets, type OptionCopyMode, type OptionCopyResult } from '@/lib/menu-option-copy';
 import { SELECT_SEARCH_DEFAULT_UNKNOWN_LABEL, SELECT_SEARCH_UNKNOWN_LABEL_MAX } from '@/lib/searchable-select';
 import { CHOICE_SIZE_OPTIONS, CHOICE_TYPE_SELECT_OPTIONS, choiceTypeKey, isCheckboxStyle, parseChoiceTypeKey, resolveChoiceSize } from '@/lib/choice-style';
 import type { ChoiceSize } from '@/lib/choice-style';
@@ -186,6 +187,8 @@ interface MenuItemModalProps {
   form: Form; // Form object for store_id
   /** カテゴリー共通オプションの編集として使う（「オプションのオプション」の欄を出す） */
   asCategoryOption?: boolean;
+  /** メニューオプションを別のメニューにコピーする（渡したときだけ「別のメニューにコピー」を出す。戻り値 = コピー先ごとの結果） */
+  onCopyOptions?: (options: MenuOption[], targetMenuIds: string[], mode: OptionCopyMode) => OptionCopyResult['results'];
 }
 
 interface MenuOptionModalProps {
@@ -1159,9 +1162,15 @@ const MenuItemModal: React.FC<MenuItemModalProps> = ({
   genderEnabled,
   theme = 'dark',
   form,
-  asCategoryOption = false
+  asCategoryOption = false,
+  onCopyOptions
 }) => {
   const [name, setName] = useState('');
+  // メニューオプションを別のメニューにコピー（src/lib/menu-option-copy.ts）
+  const [copyOpen, setCopyOpen] = useState(false);
+  const [copyTargets, setCopyTargets] = useState<string[]>([]);
+  const [copyMode, setCopyMode] = useState<OptionCopyMode>('append');
+  const [copyNote, setCopyNote] = useState<string | null>(null);
   // オプションのオプション（カテゴリー共通オプションとして編集しているときだけ使う）
   const [subOptions, setSubOptions] = useState<SubOptionsEditorValue>(toSubOptionsEditorValue(null));
   const [price, setPrice] = useState('');
@@ -1358,6 +1367,22 @@ const MenuItemModal: React.FC<MenuItemModalProps> = ({
   if (!isOpen) return null;
 
   const themeClasses = getThemeClasses(theme);
+
+  // コピー先の候補（いまのメニュー構成から毎回作る = コピーのあとの個数もすぐ変わる）
+  const copyGroups = onCopyOptions ? listOptionCopyTargets(form.config?.menu_structure?.categories || [], menuItem?.id) : [];
+  const copySelectable = copyGroups.flatMap((g) => g.menus.filter((m) => !m.blocked));
+  // 候補から消えたメニュー（削除された など）は、選んでいないものとして扱う
+  const copyChosen = copyTargets.filter((id) => copySelectable.some((m) => m.id === id));
+  const handleCopyOptions = () => {
+    if (!onCopyOptions || options.length === 0 || copyChosen.length === 0) return;
+    if (copyMode === 'replace') {
+      const losing = copySelectable.filter((m) => copyChosen.includes(m.id) && m.option_count > 0);
+      if (losing.length > 0 && !window.confirm(`選んだメニューのうち ${losing.length} つには、すでにオプションがあります。いまのオプションを消して、このメニューのオプションに置き換えますか？`)) return;
+    }
+    const results = onCopyOptions(options, copyChosen, copyMode);
+    setCopyNote(describeOptionCopyResult(results, copyMode));
+    setCopyTargets([]);
+  };
 
   return (
     <>
@@ -1695,6 +1720,16 @@ const MenuItemModal: React.FC<MenuItemModalProps> = ({
                   <h4 className={`text-md font-medium ${themeClasses.text.primary} border-b ${themeClasses.divider} pb-2 flex-1`}>
                     メニューオプション
                   </h4>
+                  {onCopyOptions && !asCategoryOption && (
+                    <button
+                      type="button"
+                      onClick={() => { setCopyOpen(v => !v); setCopyNote(null); }}
+                      className={`mr-2 px-3 py-1 text-sm rounded-md ${copyOpen ? themeClasses.button.primary : themeClasses.button.secondary}`}
+                      data-slot="menu-options-copy-button"
+                    >
+                      別のメニューにコピー
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => setOptionsHeadingOpen(v => !v)}
@@ -1710,6 +1745,75 @@ const MenuItemModal: React.FC<MenuItemModalProps> = ({
                     オプション追加
                   </button>
                 </div>
+
+                {copyOpen && onCopyOptions && !asCategoryOption && (
+                  <div className={`rounded-md p-3 space-y-3 ${themeClasses.card}`} data-slot="menu-options-copy">
+                    <p className={`text-xs ${themeClasses.text.secondary}`}>
+                      このメニューのオプション（下の一覧に出ているもの。{options.length} 個）を、選んだメニューにコピーします。料金・所要時間・オプションのオプション・追加質問などの設定もそのままコピーします。コピーしたあとは別々のオプションになるので、片方を変えても、もう片方は変わりません。
+                    </p>
+                    {options.length === 0 ? (
+                      <p className={`text-sm ${themeClasses.text.secondary}`}>このメニューには、まだオプションがありません。</p>
+                    ) : copyGroups.length === 0 ? (
+                      <p className={`text-sm ${themeClasses.text.secondary}`}>コピー先にできるメニューが、ほかにありません。</p>
+                    ) : (
+                      <>
+                        <div className="flex items-center gap-3 text-xs">
+                          <span className={themeClasses.text.secondary}>コピー先のメニュー</span>
+                          <button type="button" className="underline" onClick={() => setCopyTargets(copySelectable.map((m) => m.id))}>すべて選ぶ</button>
+                          <button type="button" className="underline" onClick={() => setCopyTargets([])}>選択を外す</button>
+                        </div>
+                        <div className="max-h-56 overflow-y-auto space-y-2" data-slot="menu-options-copy-targets">
+                          {copyGroups.map((g) => (
+                            <div key={g.category_id}>
+                              <p className={`text-xs font-medium ${themeClasses.text.tertiary}`}>{g.category_name}</p>
+                              {g.menus.map((m) => (
+                                <label key={m.id} className={`flex items-center gap-2 py-0.5 text-sm ${m.blocked ? 'opacity-50' : ''} ${themeClasses.label}`} title={m.blocked || undefined}>
+                                  <input
+                                    type="checkbox"
+                                    className="h-4 w-4 rounded"
+                                    disabled={!!m.blocked}
+                                    checked={copyChosen.includes(m.id)}
+                                    onChange={(e) => { setCopyNote(null); setCopyTargets(prev => e.target.checked ? [...prev.filter((id) => id !== m.id), m.id] : prev.filter((id) => id !== m.id)); }}
+                                  />
+                                  <span>{m.name}</span>
+                                  <span className={`text-xs ${themeClasses.text.tertiary}`}>
+                                    {m.blocked ? '（サブメニューのあるメニューにはコピーできません）' : `（いまのオプション ${m.option_count} 個）`}
+                                  </span>
+                                </label>
+                              ))}
+                            </div>
+                          ))}
+                        </div>
+                        <div className="space-y-1 text-sm">
+                          <label className={`flex items-start gap-2 ${themeClasses.label}`}>
+                            <input type="radio" name="menu-options-copy-mode" className="mt-1" checked={copyMode === 'append'} onChange={() => setCopyMode('append')} />
+                            <span>コピー先のオプションに足す<span className={`block text-xs ${themeClasses.text.tertiary}`}>いまのオプションは残します。同じ名前のオプションがすでにあるときは、そのオプションは足しません。</span></span>
+                          </label>
+                          <label className={`flex items-start gap-2 ${themeClasses.label}`}>
+                            <input type="radio" name="menu-options-copy-mode" className="mt-1" checked={copyMode === 'replace'} onChange={() => setCopyMode('replace')} />
+                            <span>コピー先のオプションを置き換える<span className={`block text-xs ${themeClasses.text.tertiary}`}>コピー先のいまのオプションを消して、このメニューと同じオプションにします。</span></span>
+                          </label>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-3">
+                          <button
+                            type="button"
+                            onClick={handleCopyOptions}
+                            disabled={copyChosen.length === 0}
+                            className={`px-3 py-1 text-sm rounded-md ${themeClasses.button.primary} disabled:opacity-40 disabled:cursor-not-allowed`}
+                            data-slot="menu-options-copy-run"
+                          >
+                            {copyChosen.length > 0 ? `${copyChosen.length} つのメニューにコピーする` : 'コピー先を選んでください'}
+                          </button>
+                          <span className={`text-xs ${themeClasses.text.tertiary}`}>コピーはすぐに行われます（このメニューの編集を「キャンセル」しても、コピーは元に戻りません）。</span>
+                        </div>
+                      </>
+                    )}
+                    {copyNote && <p className="rounded bg-green-50 px-3 py-2 text-sm text-green-800" data-slot="menu-options-copy-note">{copyNote}</p>}
+                    <p className={`text-xs ${themeClasses.text.tertiary}`}>
+                      コピーするのはオプションだけです（「オプションを 1 つ以上選ぶ（必須）」と、オプション欄の見出しはコピーしません）。予約フォームに出すには、フォームの「更新」が必要です。
+                    </p>
+                  </div>
+                )}
 
                 {optionsHeadingOpen && (
                   <div className={`rounded-md p-3 ${themeClasses.card}`} data-slot="menu-options-heading">
@@ -2176,6 +2280,12 @@ const MenuStructureEditor: React.FC<MenuStructureEditorProps> = ({ form, onUpdat
         : [...c.menus, menuItem];
       return { ...c, menus };
     }));
+  };
+  // メニューオプションを別のメニューにコピー（コピー先だけを書き換える。開いているメニュー自身は変えない）
+  const handleCopyMenuOptions = (options: MenuOption[], targetMenuIds: string[], mode: OptionCopyMode) => {
+    const copied = copyOptionsToMenus(categories, options, targetMenuIds, mode, { sourceMenuId: selectedMenuItem?.id });
+    if (copied.results.length > 0) updateCategories(copied.categories);
+    return copied.results;
   };
   const handleDeleteMenuItem = (categoryId: string, menuId: string) => {
     if (window.confirm('このメニューを削除しますか？')) {
@@ -5408,6 +5518,7 @@ const MenuStructureEditor: React.FC<MenuStructureEditorProps> = ({ form, onUpdat
         isOpen={menuModalOpen}
         onClose={() => setMenuModalOpen(false)}
         onSave={handleSaveMenuItem}
+        onCopyOptions={handleCopyMenuOptions}
         menuItem={selectedMenuItem}
         categoryId={activeMenuCategoryId}
         genderEnabled={form.config?.gender_selection?.enabled || false}
