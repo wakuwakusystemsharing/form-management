@@ -91,6 +91,8 @@ export interface LotteryConfig {
     scratch_image_url?: string;
     show_probability: boolean;
     show_stock: boolean;
+    /** フォームの「賞品」の並べ方。未設定 / row = 横に並べる（今までどおり）/ list = 縦 1 列（左に画像、右に名前と説明） */
+    prize_layout?: 'row' | 'list';
     confetti: boolean;
     win_title: string;                   // 例: おめでとうございます！
     lose_title: string;                  // 例: 残念、今回ははずれでした
