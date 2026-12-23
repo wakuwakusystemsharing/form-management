@@ -9,6 +9,7 @@ import { applyFollowSettingsToScheduledRows, backfillFollowMessagesForStore } fr
 import { authorizeStoreAccess, authorizeUpperAdminStoreAccess, resolveStoreViewer } from '@/lib/store-access';
 import { sanitizeStoreUpdate, toStoreView } from '@/lib/store-view';
 import { parseBuildNumberInput } from '@/lib/store-build-number';
+import { parseLineOfficialNameInput } from '@/lib/store-line-official-name';
 import { prepareMessageDesigns } from '@/lib/message-designs';
 
 const TIME_HH00_RE = /^([01]\d|2[0-3]):00$/;
@@ -234,13 +235,20 @@ export async function PUT(
     const env = getAppEnvironment();
 
     // 構築ナンバー: 空 = 未設定 / 1〜100 だけ
-    const touchesBuildNumber = !!body && 'build_number' in body;
-    if (touchesBuildNumber) {
+    if (body && 'build_number' in body) {
       const parsed = parseBuildNumberInput(body.build_number);
       if (parsed.error !== undefined) {
         return NextResponse.json({ error: parsed.error }, { status: 400 });
       }
       body.build_number = parsed.value;
+    }
+    // 公式LINE名: 空 = 未設定 / 50 文字まで
+    if (body && 'line_official_name' in body) {
+      const parsed = parseLineOfficialNameInput(body.line_official_name);
+      if (parsed.error !== undefined) {
+        return NextResponse.json({ error: parsed.error }, { status: 400 });
+      }
+      body.line_official_name = parsed.value;
     }
 
     const followError = validateFollowSettings(body || {});
@@ -331,19 +339,28 @@ export async function PUT(
       .eq('id', storeId)
       .select()
       .single();
-    let { data: updatedStore, error } = await runUpdate(updateData);
+    let currentData: Record<string, unknown> = updateData;
+    let { data: updatedStore, error } = await runUpdate(currentData);
 
-    // 構築ナンバーの列（stores.build_number）が未適用の環境: 未設定のままなら列を外して保存し直す（ほかの項目は今までどおり保存できる）
-    if (error && touchesBuildNumber && error.code === 'PGRST204' && /build_number/.test(String(error.message || ''))) {
-      if ((updateData as Record<string, unknown>).build_number !== null) {
+    // あとから足した列（構築ナンバー・公式LINE名）が未適用の環境: 未設定のままなら列を外して保存し直す（ほかの項目は今までどおり保存できる）
+    const optionalColumns: Array<{ key: string; label: string }> = [
+      { key: 'build_number', label: '構築ナンバー' },
+      { key: 'line_official_name', label: '公式LINE名' },
+    ];
+    for (let i = 0; i < optionalColumns.length && error && error.code === 'PGRST204'; i++) {
+      const message = String(error.message || '');
+      const missing = optionalColumns.find((c) => c.key in currentData && message.includes(c.key));
+      if (!missing) break;
+      if (currentData[missing.key] !== null) {
         return NextResponse.json(
-          { error: 'マイグレーションがまだ適用されていません（stores.build_number）。構築ナンバーは、適用したあとに保存できます' },
+          { error: `マイグレーションがまだ適用されていません（stores.${missing.key}）。${missing.label}は、適用したあとに保存できます` },
           { status: 400 }
         );
       }
-      const { build_number: _omit, ...rest } = updateData as Record<string, unknown>;
-      void _omit;
-      ({ data: updatedStore, error } = await runUpdate(rest));
+      const rest = { ...currentData };
+      delete rest[missing.key];
+      currentData = rest;
+      ({ data: updatedStore, error } = await runUpdate(currentData));
     }
 
     if (error && touchesDesigns && error.code === 'PGRST204' && /message_designs/.test(String(error.message || ''))) {

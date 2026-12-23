@@ -13,7 +13,7 @@ import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { useToast } from '@/components/ui/use-toast';
 import Image from 'next/image';
-import { Search, Plus, LogOut, Store as StoreIcon, ExternalLink, Lock, Settings, Calendar, HelpCircle, BookOpen, ClipboardList, Gift } from 'lucide-react';
+import { Search, Plus, LogOut, Store as StoreIcon, ExternalLink, Lock, Settings, Calendar, HelpCircle, BookOpen, ClipboardList, Gift, MessageCircle } from 'lucide-react';
 import { fetchWithAuth } from '@/lib/client-auth';
 import {
   STORE_LOTTERY_FILTERS,
@@ -25,6 +25,7 @@ import {
   type StoreLotterySummaryMap,
 } from '@/lib/store-lottery-summary';
 import { resolveBuildNumber } from '@/lib/store-build-number';
+import { matchesStoreSearch, resolveLineOfficialName } from '@/lib/store-line-official-name';
 
 // ロールチェック用ヘルパー
 async function checkAdminRole(): Promise<'master' | 'system' | null> {
@@ -111,15 +112,8 @@ export default function TenantAdminPage() {
       return;
     }
 
-    const query = searchQuery.toLowerCase().trim();
-    const filtered = byLottery.filter(store => 
-      (store.name || '').toLowerCase().includes(query) ||
-      (store.owner_name || '').toLowerCase().includes(query) ||
-      (store.owner_email || '').toLowerCase().includes(query) ||
-      (store.phone && store.phone.toLowerCase().includes(query)) ||
-      (store.address && store.address.toLowerCase().includes(query))
-    );
-    setFilteredStores(filtered);
+    // 店舗名・オーナー名・メール・電話・住所・公式LINE名 で探す
+    setFilteredStores(byLottery.filter(store => matchesStoreSearch(store, searchQuery)));
   }, [searchQuery, stores, lotterySummary, lotteryFilter]);
 
   // URLパラメータからパスワードリセット情報を取得
@@ -888,7 +882,7 @@ export default function TenantAdminPage() {
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="店舗名、オーナー名、メールアドレスで検索..."
+            placeholder="店舗名、公式LINE名、オーナー名、メールアドレスで検索..."
             className="pl-10 bg-card border-border"
           />
           {searchQuery && (
@@ -978,6 +972,16 @@ export default function TenantAdminPage() {
                           {store.name}
                         </CardTitle>
                         <CardDescription className="text-xs font-mono mt-0.5">ID: {store.id}</CardDescription>
+                        {resolveLineOfficialName(store.line_official_name) && (
+                          <div
+                            className="mt-1.5 inline-flex max-w-full items-center gap-1 rounded-full bg-[#06C755]/10 px-2 py-0.5 text-xs font-medium text-[#048a3b]"
+                            title={`公式LINE名: ${resolveLineOfficialName(store.line_official_name)}`}
+                            data-slot="store-line-official-name"
+                          >
+                            <MessageCircle className="h-3 w-3 shrink-0" aria-hidden="true" />
+                            <span className="truncate">{resolveLineOfficialName(store.line_official_name)}</span>
+                          </div>
+                        )}
                       </div>
                     </div>
                     <div className="flex items-center gap-1 shrink-0">
