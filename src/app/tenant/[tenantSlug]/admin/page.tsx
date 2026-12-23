@@ -13,8 +13,17 @@ import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { useToast } from '@/components/ui/use-toast';
 import Image from 'next/image';
-import { Search, Plus, LogOut, Store as StoreIcon, ExternalLink, Lock, Settings, Calendar, HelpCircle, BookOpen, ClipboardList } from 'lucide-react';
+import { Search, Plus, LogOut, Store as StoreIcon, ExternalLink, Lock, Settings, Calendar, HelpCircle, BookOpen, ClipboardList, Gift } from 'lucide-react';
 import { fetchWithAuth } from '@/lib/client-auth';
+import {
+  STORE_LOTTERY_FILTERS,
+  countStoresByLotteryFilter,
+  hasLotteryForm,
+  lotteryIconTitle,
+  matchesLotteryFilter,
+  type StoreLotteryFilter,
+  type StoreLotterySummaryMap,
+} from '@/lib/store-lottery-summary';
 
 // ロールチェック用ヘルパー
 async function checkAdminRole(): Promise<'master' | 'system' | null> {
@@ -37,6 +46,9 @@ export default function TenantAdminPage() {
   const [stores, setStores] = useState<Store[]>([]);
   const [filteredStores, setFilteredStores] = useState<Store[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
+  // 店舗ごとの抽選フォームの数（null = 読めていない = 印と絞り込みを出さない）
+  const [lotterySummary, setLotterySummary] = useState<StoreLotterySummaryMap | null>(null);
+  const [lotteryFilter, setLotteryFilter] = useState<StoreLotteryFilter>('all');
   const [loginForm, setLoginForm] = useState({ email: '', password: '' });
   const [loginError, setLoginError] = useState('');
   const [isLoggingIn, setIsLoggingIn] = useState(false);
@@ -71,6 +83,11 @@ export default function TenantAdminPage() {
         const loadedStores = data.stores || [];
         setStores(loadedStores);
         setFilteredStores(loadedStores);
+        // 抽選フォームがあるかの印（読めなくても店舗の一覧は出す）
+        fetchWithAuth('/api/stores/lottery-summary')
+          .then((res) => (res.ok ? res.json() : null))
+          .then((json) => setLotterySummary(json && json.summary && typeof json.summary === 'object' ? json.summary : null))
+          .catch(() => setLotterySummary(null));
       } else {
         console.error('Failed to load stores');
       }
@@ -84,21 +101,25 @@ export default function TenantAdminPage() {
 
   // 検索クエリでフィルタリング
   useEffect(() => {
+    // 抽選フォームの有無で絞り込む（数を読めていないときは絞り込まない）
+    const byLottery = lotterySummary && lotteryFilter !== 'all'
+      ? stores.filter(store => matchesLotteryFilter(lotterySummary, store.id, lotteryFilter))
+      : stores;
     if (!searchQuery.trim()) {
-      setFilteredStores(stores);
+      setFilteredStores(byLottery);
       return;
     }
 
     const query = searchQuery.toLowerCase().trim();
-    const filtered = stores.filter(store => 
-      store.name.toLowerCase().includes(query) ||
-      store.owner_name.toLowerCase().includes(query) ||
-      store.owner_email.toLowerCase().includes(query) ||
+    const filtered = byLottery.filter(store => 
+      (store.name || '').toLowerCase().includes(query) ||
+      (store.owner_name || '').toLowerCase().includes(query) ||
+      (store.owner_email || '').toLowerCase().includes(query) ||
       (store.phone && store.phone.toLowerCase().includes(query)) ||
       (store.address && store.address.toLowerCase().includes(query))
     );
     setFilteredStores(filtered);
-  }, [searchQuery, stores]);
+  }, [searchQuery, stores, lotterySummary, lotteryFilter]);
 
   // URLパラメータからパスワードリセット情報を取得
   useEffect(() => {
@@ -881,7 +902,32 @@ export default function TenantAdminPage() {
             </Button>
           )}
         </div>
-        {searchQuery && (
+        {/* ── 抽選フォームの有無で絞り込み ── */}
+        {lotterySummary && stores.length > 0 && (() => {
+          const counts = countStoresByLotteryFilter(lotterySummary, stores.map(s => s.id));
+          return (
+            <div className="flex flex-wrap items-center gap-2 -mt-2" role="radiogroup" aria-label="抽選フォームで絞り込み" data-slot="store-lottery-filter">
+              <Gift className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+              {STORE_LOTTERY_FILTERS.map(f => (
+                <button
+                  key={f.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={lotteryFilter === f.id}
+                  onClick={() => setLotteryFilter(f.id)}
+                  className={`h-8 rounded-full border px-3 text-xs transition-colors ${
+                    lotteryFilter === f.id
+                      ? 'border-primary bg-primary text-primary-foreground'
+                      : 'border-border bg-card text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  {f.label}（{counts[f.id]}）
+                </button>
+              ))}
+            </div>
+          );
+        })()}
+        {(searchQuery || (lotterySummary && lotteryFilter !== 'all')) && (
           <p className="text-sm text-muted-foreground -mt-2">
             {filteredStores.length} 件ヒット
           </p>
@@ -890,11 +936,11 @@ export default function TenantAdminPage() {
         {/* ── 店舗カードグリッド ── */}
         {filteredStores.length === 0 ? (
           <div className="text-center py-16 text-muted-foreground">
-            {searchQuery ? (
+            {searchQuery || lotteryFilter !== 'all' ? (
               <div className="space-y-2">
-                <p>「{searchQuery}」に一致する店舗が見つかりませんでした</p>
-                <Button variant="link" onClick={() => setSearchQuery('')} className="text-primary">
-                  検索をクリア
+                <p>{searchQuery ? `「${searchQuery}」に一致する店舗が見つかりませんでした` : '条件に合う店舗がありません'}</p>
+                <Button variant="link" onClick={() => { setSearchQuery(''); setLotteryFilter('all'); }} className="text-primary">
+                  {searchQuery ? '検索をクリア' : '絞り込みを解除'}
                 </Button>
               </div>
             ) : (
@@ -922,11 +968,23 @@ export default function TenantAdminPage() {
                         <CardDescription className="text-xs font-mono mt-0.5">ID: {store.id}</CardDescription>
                       </div>
                     </div>
-                    {store.google_calendar_id && (
-                      <div className="w-5 h-5 rounded-full bg-green-500/20 flex items-center justify-center shrink-0" title="カレンダー連携済み">
-                        <Calendar className="h-3 w-3 text-green-500" />
-                      </div>
-                    )}
+                    <div className="flex items-center gap-1 shrink-0">
+                      {lotterySummary && hasLotteryForm(lotterySummary, store.id) && (
+                        <div
+                          className="w-5 h-5 rounded-full bg-amber-500/20 flex items-center justify-center shrink-0"
+                          title={lotteryIconTitle(lotterySummary[store.id])}
+                          aria-label={lotteryIconTitle(lotterySummary[store.id])}
+                          data-slot="store-lottery-icon"
+                        >
+                          <Gift className="h-3 w-3 text-amber-600" />
+                        </div>
+                      )}
+                      {store.google_calendar_id && (
+                        <div className="w-5 h-5 rounded-full bg-green-500/20 flex items-center justify-center shrink-0" title="カレンダー連携済み">
+                          <Calendar className="h-3 w-3 text-green-500" />
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </CardHeader>
                 <CardContent className="pt-0 space-y-3">
