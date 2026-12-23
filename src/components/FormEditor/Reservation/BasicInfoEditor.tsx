@@ -311,23 +311,80 @@ const BasicInfoEditor: React.FC<BasicInfoEditorProps> = ({
             placeholder="予約する"
           />
         </div>
-        <div className="space-y-2">
-          <Label htmlFor="complete_message">送信完了時に表示するメッセージ</Label>
-          <p className="text-xs text-muted-foreground">
-            ボタンを押して LINE にメッセージを送信したあと、画面を閉じる前に表示する案内です。空欄のときは「当日キャンセルは無いようにお願いいたします。」になります。
-          </p>
-          <Textarea
-            id="complete_message"
-            value={form.config?.basic_info?.complete_message || ''}
-            maxLength={300}
-            rows={2}
-            onChange={(e) => onUpdate({
-              ...form,
-              config: { ...form.config, basic_info: { ...form.config?.basic_info, complete_message: e.target.value } },
-            })}
-            placeholder="当日キャンセルは無いようにお願いいたします。"
-          />
-        </div>
+        {(() => {
+          const basicInfo = form.config?.basic_info;
+          const messageOn = basicInfo?.complete_message_enabled !== false;
+          const closeOn = basicInfo?.close_after_submit !== false;
+          const updateBasicInfo = (patch: Partial<Form['config']['basic_info']>) => onUpdate({
+            ...form,
+            config: { ...form.config, basic_info: { ...form.config?.basic_info, ...patch } },
+          });
+          return (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <Label htmlFor="complete_message_enabled">送信完了時に表示するメッセージ</Label>
+                  <p className="text-xs text-muted-foreground mt-0.5">
+                    ボタンを押して LINE にメッセージを送信したあと、画面を閉じる前に表示する案内です。OFF にすると表示しません。
+                  </p>
+                </div>
+                <button
+                  id="complete_message_enabled"
+                  type="button"
+                  role="switch"
+                  aria-checked={messageOn}
+                  onClick={() => updateBasicInfo({ complete_message_enabled: !messageOn })}
+                  className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors shrink-0 ${
+                    messageOn ? 'bg-green-500' : theme === 'light' ? 'bg-gray-300' : 'bg-gray-600'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                      messageOn ? 'translate-x-6' : 'translate-x-1'
+                    }`}
+                  />
+                </button>
+              </div>
+              {messageOn ? (
+                <>
+                  <p className="text-xs text-muted-foreground">
+                    空欄のときは「当日キャンセルは無いようにお願いいたします。」になります。
+                  </p>
+                  <Textarea
+                    id="complete_message"
+                    value={basicInfo?.complete_message || ''}
+                    maxLength={300}
+                    rows={2}
+                    onChange={(e) => updateBasicInfo({ complete_message: e.target.value })}
+                    placeholder="当日キャンセルは無いようにお願いいたします。"
+                  />
+                </>
+              ) : (
+                <div className="space-y-1.5" data-slot="complete-close-setting">
+                  <p className="text-sm">メッセージを表示しないとき、送信したあとのフォーム</p>
+                  <label className="flex items-center gap-2 text-sm">
+                    <input
+                      type="radio"
+                      name="close_after_submit"
+                      checked={closeOn}
+                      onChange={() => updateBasicInfo({ close_after_submit: true })}
+                    />
+                    すぐ閉じる（LINE のトークに戻る）
+                  </label>
+                  <label className="flex items-center gap-2 text-sm">
+                    <input
+                      type="radio"
+                      name="close_after_submit"
+                      checked={!closeOn}
+                      onChange={() => updateBasicInfo({ close_after_submit: false })}
+                    />
+                    閉じない（完了の画面を出したままにする）
+                  </label>
+                </div>
+              )}
+            </div>
+          );
+        })()}
       </div>
 
       {/* システム管理者のみ表示 */}

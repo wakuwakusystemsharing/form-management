@@ -4067,12 +4067,7 @@ class BookingForm {
                     formContentEl.innerHTML = doneHtml;
                 }
             } else {
-            document.querySelector('.form-content').innerHTML = \`
-                <div class="success">
-                    <h3>予約が完了しました！</h3>
-                    <p>ご予約ありがとうございます。</p>
-                </div>
-            \`;
+            document.querySelector('.form-content').innerHTML = this.completeScreenHtml();
             }
             
             // LIFF メッセージ送信（Web予約フォームやLIFF未初期化の場合はスキップ）
@@ -4087,12 +4082,8 @@ class BookingForm {
                     this.collectExtraMessages().forEach(t => texts.push(t));
                     const messages = xmCapMessages(texts).map(t => ({ type: 'text', text: t }));
                     liff.sendMessages(messages).then(() => {
-                        // メッセージ送信成功後にウィンドウを閉じる
-                        const completeMessage = (typeof this.config.basic_info?.complete_message === 'string' && this.config.basic_info.complete_message.trim())
-                            ? this.config.basic_info.complete_message.trim()
-                            : '当日キャンセルは無いようにお願いいたします。';
-                        alert(completeMessage);
-                        liff.closeWindow();
+                        // メッセージ送信成功後: 完了メッセージを出して閉じる（設定で、出さない / 閉じない にもできる）
+                        this.finishAfterSend();
                     }).catch((err) => {
                         console.error('メッセージの送信に失敗しました', err);
                     });
@@ -4107,6 +4098,31 @@ class BookingForm {
         }
     }
     
+    // 送信後の完了画面（第三希望日時選択は、まだ予約が決まっていないので文言を変える）
+    completeScreenHtml() {
+        const isMultipleDates = (this.config.calendar_settings?.booking_mode || 'calendar') === 'multiple_dates';
+        const title = isMultipleDates ? 'ご希望を受け付けました' : '予約が完了しました！';
+        const text = isMultipleDates ? '確認後、ご連絡させていただきます。' : 'ご予約ありがとうございます。';
+        return '<div class="success"><h3>' + title + '</h3><p>' + text + '</p></div>';
+    }
+
+    // LINE へのメッセージ送信が終わったあと: 完了メッセージを出してフォームを閉じる
+    // （complete_message_enabled が false = メッセージを出さない。そのとき close_after_submit が false なら閉じない）
+    finishAfterSend() {
+        const basicInfo = this.config.basic_info || {};
+        if (basicInfo.complete_message_enabled !== false) {
+            const completeMessage = (typeof basicInfo.complete_message === 'string' && basicInfo.complete_message.trim())
+                ? basicInfo.complete_message.trim()
+                : '当日キャンセルは無いようにお願いいたします。';
+            alert(completeMessage);
+            liff.closeWindow();
+            return;
+        }
+        if (basicInfo.close_after_submit !== false) {
+            liff.closeWindow();
+        }
+    }
+
     // 手動予約フォーム: 登録のあと「同じお客様で続けて登録する」を出せるか（宿泊モードは対象外）
     canContinueManualBooking() {
         return MANUAL_MODE && MANUAL_OPTS.continuous === true

@@ -351,6 +351,10 @@ export interface FormConfig {
     submit_button_label?: string;
     // 送信完了後（LINE メッセージ送信成功後）に表示するメッセージ（未設定 / 空は既定の「当日キャンセルは無いようにお願いいたします。」）
     complete_message?: string;
+    // 送信完了後のメッセージを表示するか（未設定 = 表示する。OFF のときだけ false を保存）
+    complete_message_enabled?: boolean;
+    // メッセージを表示しないとき、送信後にフォームを閉じるか（未設定 = 閉じる。閉じないときだけ false を保存。メッセージを表示するときは常に閉じる）
+    close_after_submit?: boolean;
   };
   
   visit_options: VisitOption[];

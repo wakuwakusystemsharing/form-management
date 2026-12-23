@@ -289,6 +289,14 @@ export function normalizeForm(form: Form | Record<string, unknown>): Form {
             ?? (typedConfig?.basic_info as Form['config']['basic_info'])?.complete_message;
           return typeof raw === 'string' ? raw : '';
         })(),
+        // 送信完了時のメッセージを出さない / 出さないときにフォームを閉じない（どちらも false のときだけキーを持つ）
+        ...(() => {
+          const bi = (existingConfig?.basic_info ?? typedConfig?.basic_info) as Form['config']['basic_info'] | undefined;
+          return {
+            ...(bi?.complete_message_enabled === false ? { complete_message_enabled: false } : {}),
+            ...(bi?.close_after_submit === false ? { close_after_submit: false } : {}),
+          };
+        })(),
         // フォームのデザイン（標準のフォームはキーを持たない）
         ...(() => {
           const fd = sanitizeFormDesign(
