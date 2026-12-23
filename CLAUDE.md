@@ -841,6 +841,12 @@ EMAIL_FROM_ADDRESS=                     # 例: 予約通知 <noreply@send.your-d
 - `src/lib/store-setup-status.ts` - `getStoreSetupStatus()` で店舗の設定完了状態を判定
 - フォームカードにセットアップ状態バッジを表示
 
+**構築ナンバー（`stores.build_number`。1〜100。NULL = 未設定。純粋ロジック `src/lib/store-build-number.ts`）:**
+- テナント側 店舗ページ → 基本情報の編集（店舗情報編集のダイアログ）の「構築ナンバー」（プルダウン = 未設定 / 1〜100。`data-slot="store-build-number-select"`）。保存すると、テナント側の店舗一覧のカードで、**店舗名の左の店舗のアイコンの代わりに番号**を出す（`data-slot="store-build-number"`。未設定の店舗は今までどおり店舗のアイコン）。店舗ページの基本情報にも出す。**同じ番号を複数の店舗に付けられる**（重複の確認はしていない）
+- `PUT /api/stores/{storeId}` が `parseBuildNumberInput` で確かめる（空 = null / 1〜100 以外は 400）
+- マイグレーション `20261214000000_add_store_build_number.sql`（列 + CHECK。**staging / production へは Dashboard の SQL Editor で手動適用**）。**未適用でも店舗情報の保存は今までどおりできる**（未設定のままなら列を外して保存し直す。番号を選んで保存すると「マイグレーションがまだ適用されていません」と出る）
+- Vitest: `store-build-number.test.ts` / `store-build-number-api.local.test.ts`
+
 **テナント側の店舗一覧の「抽選フォームがあるか」の印と絞り込み（`/tenant/{slug}/admin`）:**
 - 店舗のカードの右上（カレンダー連携の印の左）に、抽選フォームが **1 つでもある店舗**（下書き・非公開を含む）へプレゼントのアイコン（`data-slot="store-lottery-icon"`。重ねると「抽選フォーム 2 件（公開中 1 件）」= `lotteryIconTitle`）。検索バーの下のチップ「すべて / 抽選あり / 抽選なし」（件数つき。`data-slot="store-lottery-filter"`）で絞り込む（検索と一緒に効く。画面の中の状態だけ）
 - API `GET /api/stores/lottery-summary`（**運営だけ** = マスター: 全店舗 / システム管理者: 同じテナント / 店舗管理者 403 / 未ログイン 401。local は認証スキップ）→ `{ summary: { [storeId]: { total, active } } }`。**数だけを返す**（フォームの名前・設定は返さない）。`lottery_forms` の `store_id` / `status` を `fetchAllRows` で読む。純粋ロジック `src/lib/store-lottery-summary.ts`（`summarizeLotteryForms` / `matchesLotteryFilter` / `countStoresByLotteryFilter`）
@@ -1244,6 +1250,7 @@ export async function GET(req, { params }) {
 - `20261211000000_add_line_flex_quick_replies.sql` - LINE メッセージのクイックリプライ: line_flex_messages.quick_replies
 - `20261212000000_add_store_message_designs.sql` - リマインダー 3 種類・フォローの文面の設定: stores.message_designs
 - `20261213000000_add_visit_qr.sql` - 来店 QR: visit_qr_settings / visit_qr_codes / visit_qr_scans、DB 関数 `visit_qr_increment_scan`
+- `20261214000000_add_store_build_number.sql` - stores.build_number（構築ナンバー。1〜100）
 - `20261201000000_add_customer_address.sql` - customers.address（顧客の住所。アンケートの回答を顧客情報に入れる機能で使う）
 - `20261130000000_add_chat_events_usage.sql` - 1 対 1 トークの自動の記録と利用量: chat_usage_monthly、DB 関数 `chat_add_usage` / `chat_record_system_events`、`chat_record_inbound` の差し替え
 - `20261009000000_add_wall.sql` - 寄せ書きウォールの 5 テーブル・RLS・DB 関数 `wall_insert_post_checked` / `wall_add_report`

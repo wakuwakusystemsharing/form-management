@@ -24,6 +24,7 @@ import {
   type StoreLotteryFilter,
   type StoreLotterySummaryMap,
 } from '@/lib/store-lottery-summary';
+import { resolveBuildNumber } from '@/lib/store-build-number';
 
 // ロールチェック用ヘルパー
 async function checkAdminRole(): Promise<'master' | 'system' | null> {
@@ -958,9 +959,20 @@ export default function TenantAdminPage() {
                 <CardHeader className="pb-3">
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex items-center gap-2 flex-1 min-w-0">
-                      <div className="w-8 h-8 rounded-lg bg-primary/10 border border-primary/20 flex items-center justify-center shrink-0">
-                        <StoreIcon className="h-4 w-4 text-primary" />
-                      </div>
+                      {resolveBuildNumber(store.build_number) !== null ? (
+                        <div
+                          className="w-9 h-9 rounded-lg bg-primary text-primary-foreground flex items-center justify-center shrink-0 font-bold tabular-nums leading-none text-base"
+                          title={`構築ナンバー ${resolveBuildNumber(store.build_number)}`}
+                          aria-label={`構築ナンバー ${resolveBuildNumber(store.build_number)}`}
+                          data-slot="store-build-number"
+                        >
+                          {resolveBuildNumber(store.build_number)}
+                        </div>
+                      ) : (
+                        <div className="w-9 h-9 rounded-lg bg-primary/10 border border-primary/20 flex items-center justify-center shrink-0">
+                          <StoreIcon className="h-4 w-4 text-primary" />
+                        </div>
+                      )}
                       <div className="min-w-0">
                         <CardTitle className="text-sm font-semibold truncate group-hover:text-primary transition-colors">
                           {store.name}
