@@ -19,6 +19,7 @@ import ChatSettingsCard from '@/components/ChatSettingsCard';
 import FormHistoryDialog from '@/components/FormHistoryDialog';
 import MessageSettingsDialog from '@/components/message-settings/MessageSettingsDialog';
 import { omitMessageSettings } from '@/lib/message-settings';
+import { BUILD_NUMBER_OPTIONS, resolveBuildNumber } from '@/lib/store-build-number';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -1776,6 +1777,10 @@ export default function StoreDetailPage() {
                       <p className="text-sm font-medium mt-0.5">{store.phone || '未設定'}</p>
                     </div>
                     <div>
+                      <Label className="text-xs text-muted-foreground">構築ナンバー</Label>
+                      <p className="text-sm font-medium mt-0.5" data-slot="store-build-number">{resolveBuildNumber(store.build_number) ?? '未設定'}</p>
+                    </div>
+                    <div>
                       <Label className="text-xs text-muted-foreground">ウェブサイト</Label>
                       <p className="text-sm font-medium mt-0.5 truncate">{store.website_url || '未設定'}</p>
                     </div>
@@ -2788,6 +2793,24 @@ export default function StoreDetailPage() {
                     onChange={(e) => setEditingStore({...editingStore, phone: e.target.value})}
                     />
                   </div>
+                <div className="space-y-2">
+                  <Label htmlFor="edit_build_number">構築ナンバー</Label>
+                  <Select
+                    value={resolveBuildNumber(editingStore.build_number) === null ? 'none' : String(resolveBuildNumber(editingStore.build_number))}
+                    onValueChange={(v) => setEditingStore({ ...editingStore, build_number: v === 'none' ? null : Number(v) })}
+                  >
+                    <SelectTrigger id="edit_build_number" data-slot="store-build-number-select">
+                      <SelectValue placeholder="未設定" />
+                    </SelectTrigger>
+                    <SelectContent className="max-h-72">
+                      <SelectItem value="none">未設定</SelectItem>
+                      {BUILD_NUMBER_OPTIONS.map((n) => (
+                        <SelectItem key={n} value={String(n)}>{n}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <p className="text-xs text-muted-foreground">店舗一覧のカードの、店舗名の左に表示されます。</p>
+                </div>
                 <div className="space-y-2">
                   <Label htmlFor="edit_postal_code">郵便番号</Label>
                   <Input

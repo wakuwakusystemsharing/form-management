@@ -8,6 +8,7 @@ import { FOLLOW_DAYS_AFTER_OPTIONS, REMINDER_BEFORE_TIME_OPTIONS } from '@/lib/f
 import { applyFollowSettingsToScheduledRows, backfillFollowMessagesForStore } from '@/lib/follow-message-repository';
 import { authorizeStoreAccess, authorizeUpperAdminStoreAccess, resolveStoreViewer } from '@/lib/store-access';
 import { sanitizeStoreUpdate, toStoreView } from '@/lib/store-view';
+import { parseBuildNumberInput } from '@/lib/store-build-number';
 import { prepareMessageDesigns } from '@/lib/message-designs';
 
 const TIME_HH00_RE = /^([01]\d|2[0-3]):00$/;
@@ -232,6 +233,16 @@ export async function PUT(
     const body = sanitizeStoreUpdate(await request.json(), { isMaster: master });
     const env = getAppEnvironment();
 
+    // 構築ナンバー: 空 = 未設定 / 1〜100 だけ
+    const touchesBuildNumber = !!body && 'build_number' in body;
+    if (touchesBuildNumber) {
+      const parsed = parseBuildNumberInput(body.build_number);
+      if (parsed.error !== undefined) {
+        return NextResponse.json({ error: parsed.error }, { status: 400 });
+      }
+      body.build_number = parsed.value;
+    }
+
     const followError = validateFollowSettings(body || {});
     if (followError) {
       return NextResponse.json({ error: followError }, { status: 400 });
@@ -314,12 +325,26 @@ export async function PUT(
     }
 
      
-    const { data: updatedStore, error } = await (adminClient as any)
+    const runUpdate = (data: Record<string, unknown>) => (adminClient as any)
       .from('stores')
-      .update(updateData)
+      .update(data)
       .eq('id', storeId)
       .select()
       .single();
+    let { data: updatedStore, error } = await runUpdate(updateData);
+
+    // 構築ナンバーの列（stores.build_number）が未適用の環境: 未設定のままなら列を外して保存し直す（ほかの項目は今までどおり保存できる）
+    if (error && touchesBuildNumber && error.code === 'PGRST204' && /build_number/.test(String(error.message || ''))) {
+      if ((updateData as Record<string, unknown>).build_number !== null) {
+        return NextResponse.json(
+          { error: 'マイグレーションがまだ適用されていません（stores.build_number）。構築ナンバーは、適用したあとに保存できます' },
+          { status: 400 }
+        );
+      }
+      const { build_number: _omit, ...rest } = updateData as Record<string, unknown>;
+      void _omit;
+      ({ data: updatedStore, error } = await runUpdate(rest));
+    }
 
     if (error && touchesDesigns && error.code === 'PGRST204' && /message_designs/.test(String(error.message || ''))) {
       return NextResponse.json(
