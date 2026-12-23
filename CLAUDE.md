@@ -841,6 +841,11 @@ EMAIL_FROM_ADDRESS=                     # 例: 予約通知 <noreply@send.your-d
 - `src/lib/store-setup-status.ts` - `getStoreSetupStatus()` で店舗の設定完了状態を判定
 - フォームカードにセットアップ状態バッジを表示
 
+**テナント側の店舗一覧の「抽選フォームがあるか」の印と絞り込み（`/tenant/{slug}/admin`）:**
+- 店舗のカードの右上（カレンダー連携の印の左）に、抽選フォームが **1 つでもある店舗**（下書き・非公開を含む）へプレゼントのアイコン（`data-slot="store-lottery-icon"`。重ねると「抽選フォーム 2 件（公開中 1 件）」= `lotteryIconTitle`）。検索バーの下のチップ「すべて / 抽選あり / 抽選なし」（件数つき。`data-slot="store-lottery-filter"`）で絞り込む（検索と一緒に効く。画面の中の状態だけ）
+- API `GET /api/stores/lottery-summary`（**運営だけ** = マスター: 全店舗 / システム管理者: 同じテナント / 店舗管理者 403 / 未ログイン 401。local は認証スキップ）→ `{ summary: { [storeId]: { total, active } } }`。**数だけを返す**（フォームの名前・設定は返さない）。`lottery_forms` の `store_id` / `status` を `fetchAllRows` で読む。純粋ロジック `src/lib/store-lottery-summary.ts`（`summarizeLotteryForms` / `matchesLotteryFilter` / `countStoresByLotteryFilter`）
+- **数を読めなかったときは、印も絞り込みも出さない**（店舗の一覧は今までどおり出す）。DB の変更なし。Vitest: `store-lottery-summary.test.ts` / `store-lottery-summary-api.local.test.ts`
+
 **店舗管理者管理:**
 - `/api/stores/{storeId}/admins` - 管理者一覧・追加
 - `/api/stores/{storeId}/admins/{userId}` - 管理者削除
