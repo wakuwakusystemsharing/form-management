@@ -53,6 +53,7 @@ export interface Store {
   owner_email: string;
   phone?: string;
   build_number?: number | null; // 構築ナンバー（1〜100。未設定 = null。店舗一覧のカードに表示。src/lib/store-build-number.ts）
+  line_official_name?: string | null; // 公式LINE名（未設定 = null。店舗一覧のカードに表示・検索の対象。src/lib/store-line-official-name.ts）
   postal_code?: string;       // 郵便番号（例: 150-0021）。Web 予約のお客様確認メール本文に差し込み
   address?: string;
   website_url?: string;
