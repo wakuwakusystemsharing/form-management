@@ -847,6 +847,13 @@ EMAIL_FROM_ADDRESS=                     # 例: 予約通知 <noreply@send.your-d
 - マイグレーション `20261214000000_add_store_build_number.sql`（列 + CHECK。**staging / production へは Dashboard の SQL Editor で手動適用**）。**未適用でも店舗情報の保存は今までどおりできる**（未設定のままなら列を外して保存し直す。番号を選んで保存すると「マイグレーションがまだ適用されていません」と出る）
 - Vitest: `store-build-number.test.ts` / `store-build-number-api.local.test.ts`
 
+**公式LINE名（`stores.line_official_name`。50 文字まで。NULL = 未設定。純粋ロジック `src/lib/store-line-official-name.ts`）:**
+- テナント側 店舗ページ → 基本情報の編集の「公式LINE名」（文字の入力欄。`data-slot="store-line-official-name-input"`。**手で入れた文字で、LINE から自動では取らない**）。保存すると、テナント側の店舗一覧のカードの店舗名・ID の下に、LINE の緑の印つきで出す（`data-slot="store-line-official-name"`。未設定の店舗には出さない）。店舗ページの基本情報にも出す
+- **店舗一覧の検索は `matchesStoreSearch(store, query)`**（店舗名・オーナー名・メール・電話・住所・**公式LINE名**。大文字・小文字を区別しない）
+- `PUT /api/stores/{storeId}` が `parseLineOfficialNameInput` で確かめる（前後の空白を取る・空 = null・51 文字以上は 400）
+- マイグレーション `20261215000000_add_store_line_official_name.sql`（**staging / production へは Dashboard の SQL Editor で手動適用**）。**未適用でも店舗情報の保存は今までどおりできる**（構築ナンバーと同じ扱い = `PUT` の `optionalColumns`。未設定のままなら列を外して保存し直し、値を入れて保存すると「マイグレーションがまだ適用されていません」と出る。**あとから stores に列を足すときは、ここに 1 行足す**）
+- Vitest: `store-line-official-name.test.ts` / `store-line-official-name-api.local.test.ts`
+
 **テナント側の店舗一覧の「抽選フォームがあるか」の印と絞り込み（`/tenant/{slug}/admin`）:**
 - 店舗のカードの右上（カレンダー連携の印の左）に、抽選フォームが **1 つでもある店舗**（下書き・非公開を含む）へプレゼントのアイコン（`data-slot="store-lottery-icon"`。重ねると「抽選フォーム 2 件（公開中 1 件）」= `lotteryIconTitle`）。検索バーの下のチップ「すべて / 抽選あり / 抽選なし」（件数つき。`data-slot="store-lottery-filter"`）で絞り込む（検索と一緒に効く。画面の中の状態だけ）
 - API `GET /api/stores/lottery-summary`（**運営だけ** = マスター: 全店舗 / システム管理者: 同じテナント / 店舗管理者 403 / 未ログイン 401。local は認証スキップ）→ `{ summary: { [storeId]: { total, active } } }`。**数だけを返す**（フォームの名前・設定は返さない）。`lottery_forms` の `store_id` / `status` を `fetchAllRows` で読む。純粋ロジック `src/lib/store-lottery-summary.ts`（`summarizeLotteryForms` / `matchesLotteryFilter` / `countStoresByLotteryFilter`）
@@ -1251,6 +1258,7 @@ export async function GET(req, { params }) {
 - `20261212000000_add_store_message_designs.sql` - リマインダー 3 種類・フォローの文面の設定: stores.message_designs
 - `20261213000000_add_visit_qr.sql` - 来店 QR: visit_qr_settings / visit_qr_codes / visit_qr_scans、DB 関数 `visit_qr_increment_scan`
 - `20261214000000_add_store_build_number.sql` - stores.build_number（構築ナンバー。1〜100）
+- `20261215000000_add_store_line_official_name.sql` - stores.line_official_name（公式LINE名）
 - `20261201000000_add_customer_address.sql` - customers.address（顧客の住所。アンケートの回答を顧客情報に入れる機能で使う）
 - `20261130000000_add_chat_events_usage.sql` - 1 対 1 トークの自動の記録と利用量: chat_usage_monthly、DB 関数 `chat_add_usage` / `chat_record_system_events`、`chat_record_inbound` の差し替え
 - `20261009000000_add_wall.sql` - 寄せ書きウォールの 5 テーブル・RLS・DB 関数 `wall_insert_post_checked` / `wall_add_report`

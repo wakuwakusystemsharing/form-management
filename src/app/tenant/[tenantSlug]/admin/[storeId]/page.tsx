@@ -20,6 +20,7 @@ import FormHistoryDialog from '@/components/FormHistoryDialog';
 import MessageSettingsDialog from '@/components/message-settings/MessageSettingsDialog';
 import { omitMessageSettings } from '@/lib/message-settings';
 import { BUILD_NUMBER_OPTIONS, resolveBuildNumber } from '@/lib/store-build-number';
+import { LINE_OFFICIAL_NAME_MAX, resolveLineOfficialName } from '@/lib/store-line-official-name';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -1777,6 +1778,10 @@ export default function StoreDetailPage() {
                       <p className="text-sm font-medium mt-0.5">{store.phone || '未設定'}</p>
                     </div>
                     <div>
+                      <Label className="text-xs text-muted-foreground">公式LINE名</Label>
+                      <p className="text-sm font-medium mt-0.5 break-words" data-slot="store-line-official-name">{resolveLineOfficialName(store.line_official_name) ?? '未設定'}</p>
+                    </div>
+                    <div>
                       <Label className="text-xs text-muted-foreground">構築ナンバー</Label>
                       <p className="text-sm font-medium mt-0.5" data-slot="store-build-number">{resolveBuildNumber(store.build_number) ?? '未設定'}</p>
                     </div>
@@ -2793,6 +2798,18 @@ export default function StoreDetailPage() {
                     onChange={(e) => setEditingStore({...editingStore, phone: e.target.value})}
                     />
                   </div>
+                <div className="space-y-2">
+                  <Label htmlFor="edit_line_official_name">公式LINE名</Label>
+                  <Input
+                    id="edit_line_official_name"
+                    data-slot="store-line-official-name-input"
+                    placeholder="例：美容室B 公式"
+                    maxLength={LINE_OFFICIAL_NAME_MAX}
+                    value={editingStore.line_official_name || ''}
+                    onChange={(e) => setEditingStore({ ...editingStore, line_official_name: e.target.value })}
+                  />
+                  <p className="text-xs text-muted-foreground">店舗一覧のカードに表示され、検索でも探せます。</p>
+                </div>
                 <div className="space-y-2">
                   <Label htmlFor="edit_build_number">構築ナンバー</Label>
                   <Select
