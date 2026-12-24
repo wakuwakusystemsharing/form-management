@@ -35,6 +35,20 @@ export function resolveEventRange(event: CalendarEventLike): { start: Date; end:
   return { start, end };
 }
 
+/**
+ * Google が自動で入れる「誕生日」の予定か（Google アカウントに設定した自分の誕生日 =「誕生日おめでとう！」や、連絡先の人の誕生日）。
+ * メインのカレンダーに年 1 回の終日の予定として入るので、数えるとその日が丸 1 日 ✕ になる。
+ * 見るのは Google の印（eventType）だけ。タイトルに「誕生日」と書いた、ふつうの予定は今までどおり数える
+ */
+export function isBirthdayEvent(event: { eventType?: string | null } | null | undefined): boolean {
+  return event?.eventType === 'birthday';
+}
+
+/** 空きの判定・カレンダーの表示に使わない予定（誕生日）を除く */
+export function withoutBirthdayEvents<T extends { eventType?: string | null }>(events: T[] | null | undefined): T[] {
+  return (events || []).filter((ev) => !isBirthdayEvent(ev));
+}
+
 /** 「営業日」イベント（営業時間を表すだけで、埋まりではない） */
 export function isBusinessDayEvent(event: CalendarEventLike): boolean {
   return (event.summary || '').includes('営業日');
