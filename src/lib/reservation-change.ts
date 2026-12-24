@@ -9,7 +9,7 @@
  * 見ないもの: メニュー / オプションの対応時間設定
  */
 import type { FormConfig } from '@/types/form';
-import { isCancelAllowed, resolveCancelRules, type CancelRules } from './cancel-rules';
+import { DEFAULT_SAME_DAY_MESSAGE, isCancelAllowed, resolveCancelRules, type CancelRules, type ChangeOptions } from './cancel-rules';
 import { dayBusinessHours, isSlotBookableForSettings } from './staff-slot-rules';
 import { checkMenuCapacity, type CapacityBooking, type MenuCapacityMap } from './menu-capacity';
 import {
@@ -196,6 +196,54 @@ export function resolveChangeEligibility(
   const check = isCancelAllowed(rules, reservation.reservation_date, reservation.reservation_time, now);
   if (!check.allowed) return { ...base, allowed: false, reason: 'deadline', deadline: check.deadline };
   return { ...base, allowed: true, deadline: check.deadline };
+}
+
+// ---- 予約変更設定（カードに出すボタン・当日の扱い） ----
+
+/** 「予約を変更」のカードに出す、日時・時間のボタン（当日は「変更できない」のとき出さない） */
+export function resolveChangeButtons(
+  options: ChangeOptions,
+  ctx: { reservationDate: string; today: string }
+): { date: boolean; time: boolean; menu: boolean; sameDayDenied: boolean } {
+  const sameDayDenied = options.same_day === 'deny' && ctx.reservationDate === ctx.today;
+  return {
+    date: options.show_date && !sameDayDenied,
+    time: options.show_time && !sameDayDenied,
+    menu: options.show_menu,
+    sameDayDenied,
+  };
+}
+
+/**
+ * ボタン（postback）の操作を、予約変更設定で受け付けているか。
+ * トークに残った古いボタンを押されても、非表示にした操作には進ませない。
+ * - 日付の一覧・別の日への変更 = 「日時を変更」が要る
+ * - 同じ日の時間の変更 = 「時間を変更」か「日時を変更」のどちらかが要る
+ */
+export function isChangeActionEnabled(options: ChangeOptions, action: ChangeAction, currentDate: string): boolean {
+  if (action.kind === 'dates') return options.show_date;
+  if (action.date === currentDate) return options.show_time || options.show_date;
+  return options.show_date;
+}
+
+/** 当日の変更を「できない」にしたときの案内文 */
+export function sameDayDenyText(storePhone?: string | null): string {
+  return `当日のご予約の日時・時間は LINE から変更できません。${storePhone ? `店舗（TEL: ${storePhone}）` : '店舗'}まで直接ご連絡ください。`;
+}
+
+/**
+ * 当日の扱いで、日時・時間の変更を止めるか（止めないときは null）。
+ * 当日 = 予約日が今日の予約。別の日の予約を今日に移すことも同じ扱い。
+ * - deny = 案内のカード / message = 店舗が決めた文章をそのまま返す
+ */
+export function resolveSameDayBlock(
+  options: ChangeOptions,
+  ctx: { reservationDate: string; targetDate?: string | null; today: string; storePhone?: string | null }
+): { kind: 'deny' | 'message'; text: string } | null {
+  if (options.same_day === 'allow') return null;
+  if (ctx.reservationDate !== ctx.today && ctx.targetDate !== ctx.today) return null;
+  if (options.same_day === 'message') return { kind: 'message', text: options.same_day_message.trim() || DEFAULT_SAME_DAY_MESSAGE };
+  return { kind: 'deny', text: sameDayDenyText(ctx.storePhone) };
 }
 
 /** 変更できない理由の案内文 */

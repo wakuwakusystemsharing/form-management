@@ -572,6 +572,8 @@ export function normalizeForm(form: Form | Record<string, unknown>): Form {
           return {
             customer_name_label: str(pick('customer_name_label')),
             require_customer_name: pick('require_customer_name') !== false,
+            // お名前を顧客情報の顧客名に反映する（ON のときだけキーを持つ）
+            ...(pick('sync_customer_name') === true ? { sync_customer_name: true } : {}),
             require_customer_phone: pick('require_customer_phone') !== false,
             show_message_field: pick('show_message_field') !== false,
             message_label: str(pick('message_label')),

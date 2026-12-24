@@ -15,6 +15,7 @@ import ConditionalAdvanceRulesEditor from './ConditionalAdvanceRulesEditor';
 import StaySettingsEditor from './StaySettingsEditor';
 import CancelFeeTiersEditor from './CancelFeeTiersEditor';
 import WaitlistSettingsEditor from './WaitlistSettingsEditor';
+import ChangeSettingsEditor from './ChangeSettingsEditor';
 import TicketBookingSettingsEditor from './TicketBookingSettingsEditor';
 import { STORE_NOTIFICATION_EMAILS_MAX, isNotificationEmailFormat, resolveStoreNotificationEmails } from '@/lib/store-notification-emails';
 
@@ -1621,6 +1622,17 @@ const BusinessRulesEditor: React.FC<BusinessRulesEditorProps> = ({ form, onUpdat
                     onChange={(v) => updateCalendarSetting('require_customer_name', v)}
                   />
                 </div>
+                <div className="flex items-center justify-between" data-slot="sync-customer-name">
+                  <div className="flex items-center gap-1.5">
+                    <label className={`block text-sm ${themeClasses.text.secondary}`}>お名前を顧客情報の顧客名に反映する</label>
+                    <InfoTooltip theme={theme} text={'ON にすると、お客様がこのフォームで予約するたびに、入力されたお名前で顧客管理の顧客名を置き換えます（店舗が手で直した顧客名も置き換わります）。\nOFF（既定）のときは、顧客名は最初に登録されたときのままです。\n置き換えないもの: 店舗側手動予約フォーム・カレンダーからの登録 / お名前が空で LINE の表示名で補った予約。\n保存するだけで効きます（保存＆デプロイは不要）。'} />
+                  </div>
+                  <ToggleSwitch
+                    theme={theme}
+                    checked={form.config?.calendar_settings?.sync_customer_name === true}
+                    onChange={(v) => updateCalendarSetting('sync_customer_name', v)}
+                  />
+                </div>
               </div>
             )}
 
@@ -1986,35 +1998,9 @@ const BusinessRulesEditor: React.FC<BusinessRulesEditorProps> = ({ form, onUpdat
               </p>
             </div>
 
-            {/* LINE からの予約変更 */}
-            <div className="space-y-1">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-1.5">
-                  <label className={`block text-sm font-medium ${themeClasses.text.secondary}`}>LINE からの予約変更を受け付ける</label>
-                  <InfoTooltip
-                    theme={theme}
-                    text={'ONにすると、お客様が公式 LINE で「予約を変更」と送ったときに、日時・時間・メニューを自分で変更できます。\n・変更できる期限は、上のキャンセル期限と同じです。\n・変更先に選べる日付は、今日から「事前予約可能日数」までです。\n・空いている時間だけ選べます（予約フォームのカレンダーと同じ 〇 ✕）。\n・「メニューを変更」は予約フォームが開き、選び直して送信すると元の予約と置き換わります。\nOFF にすると「店舗へご連絡ください」と案内します。宿泊の予約は対象外です。'}
-                  />
-                </div>
-                <button
-                  type="button"
-                  data-testid="cancel-rules-allow-change"
-                  onClick={() => handleCancelRulesChange({ allow_change: !cancelRules.allow_change })}
-                  className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
-                    cancelRules.allow_change ? themeClasses.toggle.enabled : themeClasses.toggle.disabled
-                  }`}
-                >
-                  <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                    cancelRules.allow_change ? 'translate-x-6' : 'translate-x-1'
-                  }`} />
-                </button>
-              </div>
-              <p className={`text-xs ${themeClasses.text.tertiary}`}>
-                {cancelRules.allow_change
-                  ? `お客様は公式 LINE で「予約を変更」と送ると、${cancelRules.deadline_hours > 0 ? `予約の ${cancelRules.deadline_hours} 時間前まで` : '予約の時刻まで'}日時・メニューを変更できます。リッチメニューに「予約を変更」と送るボタンを置くと便利です。`
-                  : 'お客様は LINE から予約を変更できません（「店舗へご連絡ください」と案内します）。'}
-              </p>
-            </div>
+            <p className={`text-xs ${themeClasses.text.tertiary}`}>
+              「LINE からの予約変更を受け付ける」は、下の「予約変更設定」に移しました（変更できる期限は、このキャンセル期限と同じです）。
+            </p>
 
             {/* キャンセル規定の表示 */}
             <div className="space-y-2">
@@ -2083,6 +2069,9 @@ const BusinessRulesEditor: React.FC<BusinessRulesEditorProps> = ({ form, onUpdat
           </div>
         )}
       </div>
+
+      {/* 予約変更設定（「予約を変更」のカードに出すボタン・当日の扱い） */}
+      <ChangeSettingsEditor form={form} onUpdate={onUpdate} theme={theme} />
 
       {/* 空き待ち（キャンセル待ち）設定 */}
       <WaitlistSettingsEditor form={form} onUpdate={onUpdate} theme={theme} />
