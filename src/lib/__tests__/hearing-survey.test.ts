@@ -109,7 +109,7 @@ describe('確認の内容・やること・進み具合', () => {
     expect(text).toContain('Q2. ご来店のきっかけ');
     expect(text).toContain('タグ: インスタ');
     expect(text).toContain('追加で聞く: ご紹介者のお名前');
-    expect(text).toContain('顧客情報の「お名前」に入れる');
+    expect(text).toContain('顧客情報の「顧客名（お名前）」に入れる');
     expect(text).toContain('その他（自由に書く）');
   });
 

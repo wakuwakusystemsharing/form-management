@@ -34,7 +34,7 @@ export const FORM_SYNC_SECTIONS: SyncSection[] = [
   { id: 'selections', label: '詳細設定（性別・ご来店回数・クーポン・スタッフ選択）', description: '各選択の ON/OFF・選択肢・追加時間・表示設定' },
   { id: 'custom_fields', label: 'カスタム項目・画像 or テキスト設置', description: 'カスタム項目（追加質問含む）と任意位置のテキスト / 画像ブロック' },
   { id: 'calendar_settings', label: '営業時間・受付ルール・日時選択', description: '営業時間・祝日・臨時営業日・予約可能日数・✕時間帯・第三希望日時の設定・手動予約フォームの設定（メール欄の表示・店舗側通知メールは除く）' },
-  { id: 'cancel_rules', label: 'キャンセルルール設定', description: 'キャンセル期限・規定文・店舗通知' },
+  { id: 'cancel_rules', label: 'キャンセルルール設定', description: 'キャンセル期限・規定文・店舗通知・予約変更設定' },
   { id: 'notification_messages', label: '通知メッセージ', description: 'LINE 自動応答【ご予約確認】【キャンセル完了】の文言' },
   { id: 'display_settings', label: 'ご予約内容・表示設定', description: '合計金額 / 合計時間の表示・同意事項・ボタン形状など' },
 ];

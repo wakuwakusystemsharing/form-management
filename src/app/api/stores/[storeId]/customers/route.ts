@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { customerSortOrders, resolveCustomerSort, sortCustomers } from '@/lib/customer-sort';
 import fs from 'fs';
 import path from 'path';
 import { getAppEnvironment } from '@/lib/env';
@@ -76,6 +77,7 @@ function isMissingColumnError(error: { code?: string; message?: string } | null)
  * - tag: タグで絞り込み（完全一致）
  * - customer_type: 顧客タイプでフィルタ (new, regular, vip, inactive)
  * - segment: セグメントでフィルタ (new, repeat, vip, dormant)
+ * - sort: 並び替え（last_visit_desc = 既定 / last_visit_asc / created_desc / created_asc / visits_desc / spent_desc / name_asc）
  * - limit: 取得件数（デフォルト: 50）
  * - offset: オフセット（デフォルト: 0）
  */
@@ -94,6 +96,7 @@ export async function GET(
     const tag = searchParams.get('tag')?.trim() || null;
     const customerType = searchParams.get('customer_type');
     const segment = searchParams.get('segment');
+    const sort = resolveCustomerSort(searchParams.get('sort'));
     const limit = parseInt(searchParams.get('limit') || '50');
     const offset = parseInt(searchParams.get('offset') || '0');
     // 予約なしの LINE 友だち（自動登録）は既定で一覧に出さない。include_friends=1 で含める
@@ -142,12 +145,8 @@ export async function GET(
         customers = customers.filter((c) => determineCustomerSegment(c) === segment);
       }
 
-      // ソート（最終来店日の降順）
-      customers.sort((a, b) => {
-        const dateA = a.last_visit_date ? new Date(a.last_visit_date).getTime() : 0;
-        const dateB = b.last_visit_date ? new Date(b.last_visit_date).getTime() : 0;
-        return dateB - dateA;
-      });
+      // 並び替え（既定は最終来店が新しい順）
+      customers = sortCustomers(customers, sort);
 
       const total = customers.length;
       const paginatedCustomers = customers.slice(offset, offset + limit);
@@ -199,10 +198,11 @@ export async function GET(
       query = query.eq('customer_type', customerType);
     }
 
-    // ページネーション
-    return query
-      .order('last_visit_date', { ascending: false, nullsFirst: false })
-      .range(offset, offset + limit - 1);
+    // 並び替え（値の無い人は後ろ）+ ページネーション
+    for (const o of customerSortOrders(sort)) {
+      query = query.order(o.column, { ascending: o.ascending, nullsFirst: false });
+    }
+    return query.range(offset, offset + limit - 1);
     };
 
     let { data: customers, error, count } = await buildQuery(!includeFriends);

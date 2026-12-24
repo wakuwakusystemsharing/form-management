@@ -12,7 +12,8 @@ import { useDebounce } from '@/hooks/use-debounce';
 import { fetchWithAuth } from '@/lib/client-auth';
 import { UserPlus, Plus, Tag, X, AlertTriangle } from 'lucide-react';
 import { summarizeTags } from '@/lib/customer-chart';
-import { readShowFriends, writeShowFriends } from '@/lib/customer-list-prefs';
+import { readCustomerSort, readShowFriends, writeCustomerSort, writeShowFriends } from '@/lib/customer-list-prefs';
+import { CUSTOMER_SORT_OPTIONS, DEFAULT_CUSTOMER_SORT, resolveCustomerSort, type CustomerSortKey } from '@/lib/customer-sort';
 import { hasCustomerCaution, lastVisitLabel, segmentBadgeClass } from '@/lib/customer-list-view';
 import { jstToday } from '@/lib/reservation-calendar';
 import CustomerForm, { CustomerFormData } from '@/components/CustomerForm';
@@ -157,6 +158,12 @@ export default function CustomerList({ storeId, onCustomerClick, onTotalChange, 
     setShowFriendsState(value);
     writeShowFriends(storeId, value);
   };
+  // 並び替え（端末ごと・店舗ごとに覚える）
+  const [sort, setSortState] = useState<CustomerSortKey>(() => readCustomerSort(storeId));
+  const setSort = (value: CustomerSortKey) => {
+    setSortState(value);
+    writeCustomerSort(storeId, value);
+  };
   const [friendOnlyCount, setFriendOnlyCount] = useState(0);
   const [showCreateDialog, setShowCreateDialog] = useState(false);
   const [isCreating, setIsCreating] = useState(false);
@@ -169,6 +176,7 @@ export default function CustomerList({ storeId, onCustomerClick, onTotalChange, 
     if (segmentFilter !== 'all') params.append('segment', segmentFilter);
     if (tagFilter) params.append('tag', tagFilter);
     if (showFriends) params.append('include_friends', '1');
+    if (sort !== DEFAULT_CUSTOMER_SORT) params.append('sort', sort);
     params.append('limit', String(PAGE_SIZE));
     if (offset > 0) params.append('offset', String(offset));
     const response = await fetchWithAuth(`/api/stores/${storeId}/customers?${params.toString()}`);
@@ -184,7 +192,7 @@ export default function CustomerList({ storeId, onCustomerClick, onTotalChange, 
     const data = await response.json().catch(() => ({}));
     toast({ title: '顧客一覧の取得に失敗しました', description: data.error || `エラーコード: ${response.status}`, variant: 'destructive' });
     return null;
-  }, [storeId, debouncedSearch, segmentFilter, tagFilter, showFriends, toast]);
+  }, [storeId, debouncedSearch, segmentFilter, tagFilter, showFriends, sort, toast]);
 
   const fetchCustomers = useCallback(async () => {
     const seq = ++requestSeq.current;
@@ -403,7 +411,20 @@ export default function CustomerList({ storeId, onCustomerClick, onTotalChange, 
       <ChipFilter items={SEGMENT_ITEMS} value={segmentFilter} onChange={setSegmentFilter} ariaLabel="セグメントで絞り込み" />
       </div>
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-1 text-xs text-muted-foreground">
-        <span className="tabular-nums" data-slot="customer-total">{loading ? '読み込み中…' : `${total} 件`}</span>
+        <span className="flex items-center gap-2">
+          <span className="tabular-nums" data-slot="customer-total">{loading ? '読み込み中…' : `${total} 件`}</span>
+          {/* 並び替え（選んだ並びは端末ごとに覚える） */}
+          <Select value={sort} onValueChange={(v) => setSort(resolveCustomerSort(v))}>
+            <SelectTrigger className="h-9 w-[12.5rem] rounded-full border-0 bg-card text-xs text-foreground" aria-label="並び替え" data-slot="customer-sort">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {CUSTOMER_SORT_OPTIONS.map((o) => (
+                <SelectItem key={o.value} value={o.value} title={o.hint} data-slot={`customer-sort-${o.value}`}>{o.label}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </span>
         {/* 予約なしの LINE 友だち（自動登録）がいるときだけ切り替えを出す */}
         {(friendOnlyCount > 0 || showFriends) && (
           <label className="flex items-center gap-2" data-slot="friends-toggle">
