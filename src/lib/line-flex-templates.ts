@@ -46,6 +46,8 @@ export const LINE_FLEX_STEPS_MAX = 8;
 
 export const LINE_FLEX_MAX_JSON_BYTES = 30 * 1024;
 export const LINE_FLEX_ALT_TEXT_MAX = 400;
+/** このシステムが既に使っている言葉（Webhook が先に処理するため、キーワード自動応答には登録できない） */
+export const LINE_FLEX_RESERVED_KEYWORDS = ['予約確認', 'キャンセル', '予約を変更', '空き待ち確認', '回数券確認', 'スタッフ登録', 'スタッフ登録解除'];
 export const LINE_FLEX_KEYWORD_MAX = 10;
 export const LINE_FLEX_KEYWORD_LEN_MAX = 50;
 export const LINE_FLEX_CAROUSEL_MAX = 12;
