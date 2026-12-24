@@ -15,6 +15,7 @@ import {
   LINE_FLEX_ID_PATTERN,
   LINE_FLEX_MAX_JSON_BYTES,
   LINE_FLEX_NAME_MAX,
+  LINE_FLEX_RESERVED_KEYWORDS,
   LINE_FLEX_TEMPLATES,
   matchesKeyword,
   normalizeKeywords,
@@ -209,8 +210,8 @@ function findKeywordConflict(rows: LineFlexMessage[], candidate: LineFlexMessage
   return null;
 }
 
-/** このシステムが既に使っている言葉（予約確認・キャンセル）は登録できない */
-const RESERVED_KEYWORDS = ['予約確認', 'キャンセル', '予約を変更', '空き待ち確認', '回数券確認', 'スタッフ登録', 'スタッフ登録解除'];
+/** このシステムが既に使っている言葉（予約確認・キャンセルなど）は登録できない */
+const RESERVED_KEYWORDS = LINE_FLEX_RESERVED_KEYWORDS;
 
 /** 予約語 + その店舗の配信停止 / 再開キーワード（Webhook が先に処理するため、自動応答には使えない） */
 async function reservedKeywordsFor(storeId: string): Promise<string[]> {
