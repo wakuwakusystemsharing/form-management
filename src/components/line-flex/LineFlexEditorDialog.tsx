@@ -2,7 +2,7 @@
 
 /**
  * 公式 LINE Flex Message の作成・編集ダイアログ
- * 左: テンプレートの項目入力（+ 上級者向け JSON 編集）/ 右: プレビュー（直接さわって編集できる）+ 選んだパーツの設定。下: 保存・テスト送信
+ * 左: テンプレートの項目入力（+ 上級者向け JSON 編集）/ 右: プレビュー（直接さわって編集できる）+ 選んだパーツの設定。下: 設定漏れの一覧・保存・テスト送信
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -17,6 +17,11 @@ import FlexPartInspector, { type FlexEditOp } from './FlexPartInspector';
 import FlexLinkField, { type FlexLinkTarget } from './FlexLinkField';
 import ScenarioEditor from './ScenarioEditor';
 import QuickReplyEditor from './QuickReplyEditor';
+import FlexJsonField from './FlexJsonField';
+import LineFlexSaveChecklist from './LineFlexSaveChecklist';
+import LineFlexTestHelp from './LineFlexTestHelp';
+import { checkFlexJsonText, flexJsonCheckMessage } from '@/lib/flex-json-check';
+import { buildLineFlexChecklist, type ChecklistTarget } from '@/lib/line-flex-checklist';
 import { describeQuickReplies, normalizeQuickReplies, validateQuickReplies, type QuickReplyButton } from '@/lib/line-quick-reply';
 import { buildScenarioNodeFlex } from '@/lib/line-flex-scenario';
 import { getAt } from '@/lib/flex-tree';
@@ -109,6 +114,9 @@ interface CustomerOption {
   line_user_id: string;
   line_display_name?: string | null;
 }
+
+/** 設定漏れの一覧から移動した入力欄を、少しのあいだ目立たせる枠 */
+const CHECK_FLASH_CLASSES = ['ring-2', 'ring-amber-400', 'ring-offset-2'];
 
 function randomId(): string {
   const alphabet = 'abcdefghijklmnopqrstuvwxyz0123456789';
@@ -363,8 +371,7 @@ function ItemsEditor({
             {item.type === 'flex' && (
               <div className="space-y-1">
                 <Input value={item.alt_text} maxLength={400} onChange={(e) => update(item.key, { alt_text: e.target.value })} placeholder="通知に出る文（代替テキスト。空なら「メッセージが届いています」）" className="h-8 text-xs" />
-                <Textarea value={jsonState[item.key]?.text ?? ''} onChange={(e) => onJsonChange(item.key, e.target.value)} rows={6} spellCheck={false} className="font-mono text-[11px]" placeholder='{"type":"bubble", ...}' />
-                {jsonState[item.key]?.error ? <p className="text-xs text-destructive">{jsonState[item.key].error}</p> : <p className="text-[11px] text-muted-foreground">Flex Message Simulator などで作った JSON（bubble / carousel）を貼り付け</p>}
+                <FlexJsonField value={jsonState[item.key]?.text ?? ''} onChange={(text) => onJsonChange(item.key, text)} rows={6} blocking={!!jsonState[item.key]?.error} />
               </div>
             )}
             {item.type === 'ref' && (
@@ -453,6 +460,8 @@ export default function LineFlexEditorDialog({ storeId, store, forms, others = [
   const [customers, setCustomers] = useState<CustomerOption[]>([]);
   const [testTarget, setTestTarget] = useState<CustomerOption | null>(null);
   const [testSending, setTestSending] = useState(false);
+  // 「テスト送信とは？」の説明
+  const [testHelpOpen, setTestHelpOpen] = useState(false);
 
   // 開くたびに初期化
   useEffect(() => {
@@ -488,6 +497,7 @@ export default function LineFlexEditorDialog({ storeId, store, forms, others = [
     setHistory({ past: [], future: [] });
     setEditError(null);
     setTestOpen(false);
+    setTestHelpOpen(false);
     setTestTarget(null);
     setCustomerQuery('');
     setCustomers([]);
@@ -581,21 +591,12 @@ export default function LineFlexEditorDialog({ storeId, store, forms, others = [
   };
   const changeItemJson = (key: string, text: string) => {
     touch();
-    if (!text.trim()) {
-      setItemJson((s) => ({ ...s, [key]: { text, error: 'Flex の JSON を入力してください' } }));
-      setItems((list) => list.map((x) => (x.key === key && x.type === 'flex' ? { ...x, contents: null } : x)));
-      return;
-    }
-    try {
-      let parsed = JSON.parse(text) as Record<string, unknown>;
-      if (parsed && parsed.type === 'flex' && parsed.contents && typeof parsed.contents === 'object') parsed = parsed.contents as Record<string, unknown>;
-      const err = validateFlexContents(parsed);
-      setItemJson((s) => ({ ...s, [key]: { text, error: err } }));
-      setItems((list) => list.map((x) => (x.key === key && x.type === 'flex' ? { ...x, contents: err ? null : parsed } : x)));
-    } catch {
-      setItemJson((s) => ({ ...s, [key]: { text, error: 'JSON として読み取れません（カンマや括弧の抜けを確認してください）' } }));
-      setItems((list) => list.map((x) => (x.key === key && x.type === 'flex' ? { ...x, contents: null } : x)));
-    }
+    // 書き間違い（何行目か）と、LINE の決まりに合わない所を確かめる。問題のあるあいだは、内容を空として扱う（保存できない）
+    const check = checkFlexJsonText(text);
+    const error = check.status === 'empty' ? 'Flex の JSON を入力してください' : flexJsonCheckMessage(check);
+    const parsed = check.status === 'ok' ? check.contents : null;
+    setItemJson((s) => ({ ...s, [key]: { text, error } }));
+    setItems((list) => list.map((x) => (x.key === key && x.type === 'flex' ? { ...x, contents: parsed } : x)));
   };
   const changeTemplate = (next: LineFlexTemplate) => {
     setScenarioPreviewKey(null);
@@ -643,16 +644,11 @@ export default function LineFlexEditorDialog({ storeId, store, forms, others = [
       setJsonError(template === 'custom' ? 'Flex の JSON を入力してください' : null);
       return;
     }
-    try {
-      let parsed = JSON.parse(text) as Record<string, unknown>;
-      // { type: 'flex', altText, contents } ごと貼られたら contents を使う
-      if (parsed && parsed.type === 'flex' && parsed.contents && typeof parsed.contents === 'object') parsed = parsed.contents as Record<string, unknown>;
-      const err = validateFlexContents(parsed);
-      setJsonError(err);
-      if (!err) setFlexOverride(parsed);
-    } catch {
-      setJsonError('JSON として読み取れません（カンマや括弧の抜けを確認してください）');
-    }
+    // 書き間違い（何行目か）と、LINE の決まりに合わない所を確かめる（{ type: 'flex', altText, contents } ごと貼られたら contents を使う）。
+    // 問題のあるあいだは、前の正しい内容のまま（プレビューも前のまま）にして、保存を止める
+    const check = checkFlexJsonText(text);
+    setJsonError(flexJsonCheckMessage(check));
+    if (check.status === 'ok') setFlexOverride(check.contents);
   };
 
   const openJsonFromTemplate = () => {
@@ -727,7 +723,59 @@ export default function LineFlexEditorDialog({ storeId, store, forms, others = [
     }
   };
 
+  // ---- 設定漏れの一覧（「更新」ボタンの上に出す） ----
+  const itemJsonError = Object.values(itemJson).find((s) => s.error)?.error ?? null;
+  const checklist = buildLineFlexChecklist({
+    design: !!design,
+    selfId: id,
+    name,
+    noFlex,
+    template,
+    data,
+    hasOverride: !!flexOverride,
+    contents,
+    contentsError,
+    jsonError,
+    designError: design && !contentsError && !jsonError ? validateDesignFlex({ template, data, flex_override: flexOverride, alt_text: altText }) : null,
+    altText,
+    items,
+    itemsError,
+    itemJsonError,
+    quickRepliesError,
+    keywordsText,
+    keywords,
+    attachConfirm,
+    attachReminder,
+    attachFollow,
+    sendOnFollow,
+    enabled,
+    others,
+  });
+
+  /** 一覧の項目を押したとき: その入力欄まで移動して、少しのあいだ枠を光らせる */
+  const jumpTo = (target: ChecklistTarget) => {
+    if (target === 'json') setJsonOpen(true);
+    window.setTimeout(() => {
+      const el = document.querySelector<HTMLElement>('[data-check-target="' + target + '"]');
+      if (!el) return;
+      if (typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      if (target !== 'other' && target !== 'content') {
+        const input = el.querySelector<HTMLElement>('input:not([type="checkbox"]):not([type="color"]):not([type="file"]), textarea');
+        input?.focus({ preventScroll: true });
+      }
+      el.classList.add(...CHECK_FLASH_CLASSES);
+      window.setTimeout(() => el.classList.remove(...CHECK_FLASH_CLASSES), 1800);
+    }, 0);
+  };
+
   const save = async () => {
+    // 保存できない理由があれば、いちばん上のものを知らせて、その入力欄へ移動する
+    const blocker = checklist.find((x) => x.level === 'error');
+    if (blocker) {
+      toast({ title: blocker.message, variant: 'destructive' });
+      jumpTo(blocker.target);
+      return;
+    }
     if (!noFlex && contentsError) {
       toast({ title: contentsError, variant: 'destructive' });
       return;
@@ -747,7 +795,6 @@ export default function LineFlexEditorDialog({ storeId, store, forms, others = [
       setDirty(false);
       return;
     }
-    const itemJsonError = Object.values(itemJson).find((s) => s.error)?.error;
     if (itemJsonError) {
       toast({ title: `追加のメッセージ: ${itemJsonError}`, variant: 'destructive' });
       return;
@@ -800,7 +847,8 @@ export default function LineFlexEditorDialog({ storeId, store, forms, others = [
   const searchCustomers = async (q: string) => {
     setCustomerQuery(q);
     try {
-      const res = await fetchWithAuth(`/api/stores/${storeId}/customers?search=${encodeURIComponent(q)}&limit=20`, { credentials: 'include' });
+      // 友だち追加しただけの人（予約がまだ無い人）も選べるようにする = 自分の LINE で友だち追加して、ひとこと送れば一覧に出る
+      const res = await fetchWithAuth(`/api/stores/${storeId}/customers?search=${encodeURIComponent(q)}&limit=20&include_friends=1`, { credentials: 'include' });
       if (!res.ok) return;
       const json = await res.json();
       const list = (Array.isArray(json.customers) ? json.customers : []) as CustomerOption[];
@@ -1151,7 +1199,7 @@ export default function LineFlexEditorDialog({ storeId, store, forms, others = [
               )}
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 {!design && (
-                <div className="space-y-1">
+                <div className="space-y-1 rounded" data-check-target="name">
                   <Label htmlFor="flex_name" className="text-xs">管理用の名前 <span className="text-destructive">*</span></Label>
                   <Input id="flex_name" value={name} maxLength={LINE_FLEX_NAME_MAX} onChange={(e) => { setName(e.target.value); touch(); }} placeholder="例: メニュー案内（リッチメニュー用）" />
                 </div>
@@ -1172,7 +1220,7 @@ export default function LineFlexEditorDialog({ storeId, store, forms, others = [
               </div>
 
               {!noFlex && (<>
-              <section className="space-y-2 rounded-lg border p-3">
+              <section className="space-y-2 rounded-lg border p-3" data-check-target="content">
                 <h4 className="text-sm font-medium">内容</h4>
                 {flexOverride && template !== 'custom' && (
                   <div className="flex flex-wrap items-center gap-2 rounded bg-amber-50 px-2 py-1 text-[11px] text-amber-800">
@@ -1185,7 +1233,7 @@ export default function LineFlexEditorDialog({ storeId, store, forms, others = [
                 {renderTemplateFields()}
               </section>
 
-              <section className="space-y-2 rounded-lg border p-3">
+              <section className="space-y-2 rounded-lg border p-3" data-check-target="json" data-slot="line-flex-json">
                 <div className="flex items-center justify-between gap-2">
                   <h4 className="text-sm font-medium">上級者向け: JSON を直接編集</h4>
                   {(template !== 'custom' || !!design) && (
@@ -1198,17 +1246,20 @@ export default function LineFlexEditorDialog({ storeId, store, forms, others = [
                   )}
                 </div>
                 {jsonOpen && (
-                  <div className="space-y-1">
-                    <Textarea value={jsonText} onChange={(e) => applyJson(e.target.value)} rows={12} spellCheck={false} className="font-mono text-[11px]" placeholder='{"type":"bubble", ...}' />
-                    {jsonError ? <p className="text-xs text-destructive">{jsonError}</p> : <p className="text-[11px] text-muted-foreground">編集するとテンプレートの項目より JSON が優先されます（LINE の Flex Message 仕様に従ってください）</p>}
-                  </div>
+                  <FlexJsonField
+                    value={jsonText}
+                    onChange={applyJson}
+                    blocking={!!jsonError}
+                    emptyHint={template === 'custom' ? 'Flex Message の JSON（bubble / carousel）を貼り付けてください。書き間違いがあれば、何行目かをここに出します' : undefined}
+                    okHint="編集するとテンプレートの項目より JSON が優先されます（LINE の Flex Message 仕様に従ってください）"
+                  />
                 )}
               </section>
 
               </>)}
 
               {!design && (<>
-              <section className="space-y-2 rounded-lg border p-3" data-slot="line-flex-items">
+              <section className="space-y-2 rounded-lg border p-3" data-slot="line-flex-items" data-check-target="items">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h4 className="text-sm font-medium">送る内容の並び <span className="text-xs font-normal text-muted-foreground">{items.length} / {LINE_FLEX_ITEMS_MAX} 通{describeLineFlexItems(items) ? `（${describeLineFlexItems(items)}）` : ''}</span></h4>
                 </div>
@@ -1231,7 +1282,7 @@ export default function LineFlexEditorDialog({ storeId, store, forms, others = [
                 {itemsError && (items.length > 1 || noFlex) && <p className="text-xs text-destructive">{itemsError}</p>}
               </section>
 
-              <section className="space-y-3 rounded-lg border p-3">
+              <section className="space-y-3 rounded-lg border p-3" data-check-target="send">
                 <h4 className="text-sm font-medium">送り方</h4>
                 <div className="space-y-1">
                   <Label htmlFor="flex_keywords" className="text-xs">キーワード自動応答（お客様がこの言葉をそのまま送ると、このメッセージを返します。カンマ区切りで最大 {LINE_FLEX_KEYWORD_MAX} 個）</Label>
@@ -1265,7 +1316,7 @@ export default function LineFlexEditorDialog({ storeId, store, forms, others = [
                 </div>
               </section>
 
-              <section className="space-y-2 rounded-lg border p-3" data-slot="line-flex-quick-replies">
+              <section className="space-y-2 rounded-lg border p-3" data-slot="line-flex-quick-replies" data-check-target="quick">
                 <h4 className="text-sm font-medium">クイックリプライ <span className="text-xs font-normal text-muted-foreground">{describeQuickReplies(quickReplies) || '任意'}</span></h4>
                 <p className="text-[11px] text-muted-foreground">
                   メッセージの下に出る、押すと消えるボタンです（スマホの LINE だけ）。{items.length > 1 ? '何通か送るときは、いちばん最後のメッセージの下に出ます。' : ''}
@@ -1282,10 +1333,10 @@ export default function LineFlexEditorDialog({ storeId, store, forms, others = [
 
               </>)}
 
-              <section className="space-y-3 rounded-lg border p-3">
+              <section className="space-y-3 rounded-lg border p-3" data-check-target="other">
                 <h4 className="text-sm font-medium">その他</h4>
                 {!noFlex && (
-                <div className="space-y-1">
+                <div className="space-y-1 rounded" data-check-target="alt">
                   <Label htmlFor="flex_alt" className="text-xs">通知・トーク一覧に出る文（代替テキスト） {!design && <span className="text-destructive">*</span>}</Label>
                   <Input id="flex_alt" value={altText} maxLength={LINE_FLEX_ALT_TEXT_MAX} onChange={(e) => { setAltText(e.target.value); touch(); }} placeholder={design ? '例: {お名前}様、ご予約のお知らせです（空なら決まった文が入ります）' : '例: メニューのご案内'} />
                 </div>
@@ -1339,19 +1390,29 @@ export default function LineFlexEditorDialog({ storeId, store, forms, others = [
           </div>
         </div>
 
+        <LineFlexSaveChecklist items={checklist} onJump={jumpTo} saveLabel={design ? 'このデザインにする' : savedId ? '更新' : '保存'} />
+
         <div className="border-t px-5 py-3 flex flex-wrap items-center gap-2">
           <Button type="button" onClick={save} disabled={saving} data-slot="line-flex-save">{design ? 'このデザインにする' : saving ? '保存中…' : savedId ? '更新' : '保存'}</Button>
           {design && <span className="text-[11px] text-muted-foreground">設定の画面に戻ったあと、「保存」を押すと反映されます</span>}
           {!design && <Button type="button" variant="outline" disabled={!savedId} title={!savedId ? '先に保存してください' : undefined} onClick={() => { setTestOpen((v) => !v); if (customers.length === 0) searchCustomers(''); }}>
             テスト送信
           </Button>}
+          {!design && (
+            <Button type="button" variant="ghost" size="sm" className="h-8 gap-1 px-2 text-xs text-blue-700 hover:text-blue-800" aria-expanded={testHelpOpen} data-slot="line-flex-test-help-button" onClick={() => setTestHelpOpen((v) => !v)}>
+              <span aria-hidden className="inline-flex h-4 w-4 items-center justify-center rounded-full border border-current text-[10px] font-bold leading-none">?</span>
+              テスト送信とは？
+            </Button>
+          )}
           {!design && dirty && savedId && <span className="text-[11px] text-amber-700">未保存の変更があります（テスト送信は保存済みの内容で送られます）</span>}
           <Button type="button" variant="ghost" className="ml-auto" onClick={onClose}>閉じる</Button>
         </div>
 
+        {!design && testHelpOpen && <LineFlexTestHelp unsaved={!savedId} dirty={dirty} count={items.length} onClose={() => setTestHelpOpen(false)} />}
+
         {testOpen && savedId && (
-          <div className="border-t bg-muted/30 px-5 py-3 space-y-2">
-            <p className="text-xs">送信先（LINE 連携済みの顧客から選びます。自分のアカウントで友だち追加して予約などをしておくと一覧に出ます）。無料通数を 1 通使います。</p>
+          <div className="border-t bg-muted/30 px-5 py-3 space-y-2" data-slot="line-flex-test-panel">
+            <p className="text-xs">送信先を 1 人選んでください（<span className="font-medium">選んだ人にだけ</span>、最後に保存した内容が届きます）。自分に送るときは、自分の LINE でこの公式 LINE を友だち追加して、ひとこと送っておくと一覧に出ます。無料通数を 1 通使います。</p>
             <div className="flex flex-wrap items-center gap-2">
               <Input value={customerQuery} onChange={(e) => searchCustomers(e.target.value)} placeholder="名前・電話番号で検索" className="h-8 w-56 text-xs" />
               <Select value={testTarget?.id ?? ''} onValueChange={(v) => setTestTarget(customers.find((c) => c.id === v) ?? null)}>
