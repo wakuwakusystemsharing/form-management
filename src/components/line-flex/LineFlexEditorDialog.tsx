@@ -21,7 +21,7 @@ import { describeQuickReplies, normalizeQuickReplies, validateQuickReplies, type
 import { buildScenarioNodeFlex } from '@/lib/line-flex-scenario';
 import { getAt } from '@/lib/flex-tree';
 import { applyFlexEdit, isTemplateLinked } from '@/lib/flex-edit';
-import { describeLineFlexItems, itemsToPreview, LINE_FLEX_ATTACH_MAX, LINE_FLEX_ITEM_LABELS, LINE_FLEX_ITEMS_MAX, LINE_TEXT_MESSAGE_MAX, validateLineFlexItems } from '@/lib/line-flex-items';
+import { describeLineFlexItems, hasMainItem, itemsToPreview, LINE_FLEX_ATTACH_MAX, LINE_FLEX_ITEM_LABELS, LINE_FLEX_ITEMS_MAX, LINE_TEXT_MESSAGE_MAX, lineFlexRefPreview, NO_FLEX_LABEL, removeMainItem, restoreMainItem, validateLineFlexItems } from '@/lib/line-flex-items';
 import type {
   BookingCardData,
   CouponCardData,
@@ -267,6 +267,9 @@ function Check({ checked, onChange, label, hint }: { checked: boolean; onChange:
 // 追加のメッセージ（まとめて送る並び）
 // ---------------------------------------------------------------------------
 
+/** テンプレートのプルダウンの「テキストのみ（Flex Message なし）」の値（保存はしない。並びに Flex 本体が無い状態を表す） */
+const NO_FLEX_VALUE = '__no_flex__';
+
 type ItemJsonState = Record<string, { text: string; error: string | null }>;
 
 const ITEM_ADD_BUTTONS: Array<{ type: Exclude<LineFlexItem['type'], 'main'>; label: string }> = [
@@ -327,8 +330,11 @@ function ItemsEditor({
               <div className="ml-auto flex items-center gap-1">
                 <Button type="button" size="sm" variant="ghost" className="h-7 w-7 p-0" disabled={i === 0} onClick={() => onChange(moveItem(items, i, -1))}>↑</Button>
                 <Button type="button" size="sm" variant="ghost" className="h-7 w-7 p-0" disabled={i === items.length - 1} onClick={() => onChange(moveItem(items, i, 1))}>↓</Button>
-                {item.type !== 'main' && (
-                  <button type="button" className="text-xs text-destructive hover:underline" onClick={() => onChange(items.filter((x) => x.key !== item.key))}>削除</button>
+                {item.type === 'main' ? (
+                  <Button type="button" size="sm" variant="ghost" className="h-7 w-7 p-0 text-destructive" title="Flex Message を消して、テキストなどだけを送る" aria-label="Flex Message を消す" data-slot="flex-item-remove-main" onClick={() => onChange(removeMainItem(items, rowKey()))}>✖</Button>
+                ) : (
+                  // 最後の 1 通は消せない（送る内容が無くなるため）
+                  items.length > 1 && <button type="button" className="text-xs text-destructive hover:underline" onClick={() => onChange(items.filter((x) => x.key !== item.key))}>削除</button>
                 )}
               </div>
             </div>
@@ -383,6 +389,9 @@ function ItemsEditor({
       </div>
       {items.length < LINE_FLEX_ITEMS_MAX ? (
         <div className="flex flex-wrap items-center gap-1">
+          {!hasMainItem(items) && (
+            <Button type="button" size="sm" variant="outline" className="h-7 text-xs" data-slot="flex-item-add-main" onClick={() => { const next = restoreMainItem(items); if (next) onChange(next); }}>＋ Flex Message（「内容」で作る）</Button>
+          )}
           {ITEM_ADD_BUTTONS.map((b) => (
             <Button key={b.type} type="button" size="sm" variant="outline" className="h-7 text-xs" onClick={() => onChange([...items, newItem(b.type)])}>{b.label}</Button>
           ))}
@@ -489,14 +498,15 @@ export default function LineFlexEditorDialog({ storeId, store, forms, others = [
   const contentsError = validateFlexContents(contents);
   const keywords = normalizeKeywords(keywordsText);
   const itemsError = validateLineFlexItems(items, { selfId: id });
+  // Flex Message なし = 並びに Flex 本体が無い（テキストなどだけを送る）。「内容」・JSON・通知の文は使わない
+  const noFlex = !design && !hasMainItem(items);
   const quickRepliesError = validateQuickReplies(normalizeQuickReplies(quickReplies));
   const previewMessages = useMemo(
     () =>
       itemsToPreview(items, contentsError ? null : contents, altText, (refId) => {
         const o = others.find((x) => x.id === refId && x.id !== id);
         if (!o) return null;
-        const c = o.payload && typeof o.payload.contents === 'object' ? (o.payload.contents as FlexContainer) : resolveFlexContents(o);
-        return { contents: c, altText: o.alt_text };
+        return lineFlexRefPreview(o);
       }),
     [items, contents, contentsError, altText, others, id]
   );
@@ -598,6 +608,33 @@ export default function LineFlexEditorDialog({ storeId, store, forms, others = [
     touch();
   };
 
+  /** テンプレートのプルダウン: 「テキストのみ」= 並びから Flex を消す / テンプレートを選ぶ = Flex を戻す */
+  const selectTemplate = (value: string) => {
+    if (value === NO_FLEX_VALUE) {
+      if (!noFlex) {
+        setScenarioPreviewKey(null);
+        setSelectedPath(null);
+        changeItems(removeMainItem(items, rowKey()));
+      }
+      return;
+    }
+    const next = value as LineFlexTemplate;
+    if (noFlex) {
+      const restored = restoreMainItem(items);
+      if (!restored) {
+        toast({ title: `1 回に送れるのは ${LINE_FLEX_ITEMS_MAX} 通までです。先に「送る内容の並び」を 1 通減らしてください`, variant: 'destructive' });
+        return;
+      }
+      setItems(restored);
+      // 消す前と同じテンプレートなら、入力していた内容のまま戻す
+      if (next === template) {
+        touch();
+        return;
+      }
+    }
+    changeTemplate(next);
+  };
+
   const applyJson = (text: string) => {
     setJsonText(text);
     touch();
@@ -691,11 +728,11 @@ export default function LineFlexEditorDialog({ storeId, store, forms, others = [
   };
 
   const save = async () => {
-    if (contentsError) {
+    if (!noFlex && contentsError) {
       toast({ title: contentsError, variant: 'destructive' });
       return;
     }
-    if (jsonError) {
+    if (!noFlex && jsonError) {
       toast({ title: jsonError, variant: 'destructive' });
       return;
     }
@@ -1121,18 +1158,20 @@ export default function LineFlexEditorDialog({ storeId, store, forms, others = [
                 )}
                 <div className="space-y-1">
                   <Label className="text-xs">テンプレート</Label>
-                  <Select value={template} onValueChange={(v) => changeTemplate(v as LineFlexTemplate)}>
+                  <Select value={noFlex ? NO_FLEX_VALUE : template} onValueChange={selectTemplate}>
                     <SelectTrigger><SelectValue /></SelectTrigger>
                     <SelectContent>
                       {LINE_FLEX_TEMPLATES.filter((t) => !design || t.id !== 'scenario').map((t) => (
                         <SelectItem key={t.id} value={t.id}>{design && t.id === 'custom' ? '自由に編集（プレビューを直接さわる）' : t.label}</SelectItem>
                       ))}
+                      {!design && <SelectItem value={NO_FLEX_VALUE} data-slot="line-flex-template-no-flex">{NO_FLEX_LABEL}</SelectItem>}
                     </SelectContent>
                   </Select>
-                  <p className="text-[11px] text-muted-foreground">{design && template === 'custom' ? 'プレビューを直接さわって作る' : LINE_FLEX_TEMPLATES.find((t) => t.id === template)?.description}</p>
+                  <p className="text-[11px] text-muted-foreground">{noFlex ? 'Flex Message を使わず、下の「送る内容の並び」のテキスト・画像などだけを送る' : design && template === 'custom' ? 'プレビューを直接さわって作る' : LINE_FLEX_TEMPLATES.find((t) => t.id === template)?.description}</p>
                 </div>
               </div>
 
+              {!noFlex && (<>
               <section className="space-y-2 rounded-lg border p-3">
                 <h4 className="text-sm font-medium">内容</h4>
                 {flexOverride && template !== 'custom' && (
@@ -1166,13 +1205,17 @@ export default function LineFlexEditorDialog({ storeId, store, forms, others = [
                 )}
               </section>
 
+              </>)}
+
               {!design && (<>
-              <section className="space-y-2 rounded-lg border p-3">
+              <section className="space-y-2 rounded-lg border p-3" data-slot="line-flex-items">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h4 className="text-sm font-medium">送る内容の並び <span className="text-xs font-normal text-muted-foreground">{items.length} / {LINE_FLEX_ITEMS_MAX} 通{describeLineFlexItems(items) ? `（${describeLineFlexItems(items)}）` : ''}</span></h4>
                 </div>
                 <p className="text-[11px] text-muted-foreground">
-                  上の「内容」で作った Flex に続けて、テキスト・画像・動画・別の Flex を一度に送れます（LINE の上限は 1 回 5 通）。↑↓ で順番を変えられ、右のプレビューにこの順番で並びます。
+                  {noFlex
+                    ? 'Flex Message を使わず、ここに並べたテキスト・画像などだけを送ります（LINE の上限は 1 回 5 通）。Flex Message を使うときは、「＋ Flex Message」を押すか、上のテンプレートを選び直してください。'
+                    : '上の「内容」で作った Flex に続けて、テキスト・画像・動画・別の Flex を一度に送れます（LINE の上限は 1 回 5 通）。↑↓ で順番を変えられ、右のプレビューにこの順番で並びます。Flex Message の ✖ を押すと、テキストなどだけを送るメッセージにできます。'}
                 </p>
                 <ItemsEditor
                   items={items}
@@ -1185,7 +1228,7 @@ export default function LineFlexEditorDialog({ storeId, store, forms, others = [
                   onJsonChange={changeItemJson}
                   attachChecked={attachConfirm || attachReminder || attachFollow}
                 />
-                {itemsError && items.length > 1 && <p className="text-xs text-destructive">{itemsError}</p>}
+                {itemsError && (items.length > 1 || noFlex) && <p className="text-xs text-destructive">{itemsError}</p>}
               </section>
 
               <section className="space-y-3 rounded-lg border p-3">
@@ -1241,10 +1284,12 @@ export default function LineFlexEditorDialog({ storeId, store, forms, others = [
 
               <section className="space-y-3 rounded-lg border p-3">
                 <h4 className="text-sm font-medium">その他</h4>
+                {!noFlex && (
                 <div className="space-y-1">
                   <Label htmlFor="flex_alt" className="text-xs">通知・トーク一覧に出る文（代替テキスト） {!design && <span className="text-destructive">*</span>}</Label>
                   <Input id="flex_alt" value={altText} maxLength={LINE_FLEX_ALT_TEXT_MAX} onChange={(e) => { setAltText(e.target.value); touch(); }} placeholder={design ? '例: {お名前}様、ご予約のお知らせです（空なら決まった文が入ります）' : '例: メニューのご案内'} />
                 </div>
+                )}
                 {!design && (<>
                 <Check checked={trackTaps} onChange={(v) => { setTrackTaps(v); touch(); }} label="ボタンのタップ数を計測する" hint="ボタンの URL を計測リンク経由にします（リンク先は変わりません）。OFF にすると直接リンクになります。予約フォームなど LIFF の URL（liff.line.me）は、計測リンクを通すと予約内容がトークに送られなくなるため、常に直接リンクです（タップ数は数えません）" />
                 <Check checked={showChoiceText} onChange={(v) => { setShowChoiceText(v); touch(); }} label="分岐ボタンを押したとき、選んだ内容をお客様のトークに表示する" hint="「押したら次のメッセージを送る」ボタン・分岐アンケートの選択肢が対象です。ON = ボタンの文言がお客様の発言として残ります / OFF = 何も表示せず次のメッセージだけ届きます" />
@@ -1256,8 +1301,10 @@ export default function LineFlexEditorDialog({ storeId, store, forms, others = [
             {/* 右: プレビュー */}
             {/* scrollbar-gutter: スクロールバーの幅を常に確保する。出たり消えたりするとプレビューの幅 → 倍率 → 高さが変わり、また出たり消えたりして揺れ続ける */}
             <div className="lg:sticky lg:top-0 self-start space-y-3 lg:max-h-[calc(92dvh-11rem)] lg:overflow-y-auto [scrollbar-gutter:stable]">
-              <h4 className="text-sm font-medium">プレビュー <span className="text-[11px] font-normal text-muted-foreground">クリックして直接編集できます</span></h4>
-              {template === 'scenario' && scenarioPreviewKey ? (
+              <h4 className="text-sm font-medium">プレビュー {!noFlex && <span className="text-[11px] font-normal text-muted-foreground">クリックして直接編集できます</span>}</h4>
+              {noFlex ? (
+                <FlexPreview contents={null} messages={previewMessages.length > 0 ? previewMessages : undefined} quickReplies={quickReplies.map((b) => b.label)} />
+              ) : template === 'scenario' && scenarioPreviewKey ? (
                 <>
                   <div className="flex flex-wrap items-center gap-2 rounded bg-blue-50 px-2 py-1 text-[11px] text-blue-800">
                     <span className="min-w-0 flex-1">2 問目以降・結果のカードを表示しています（ここでは見るだけ。内容は左で直します）。</span>
@@ -1268,8 +1315,8 @@ export default function LineFlexEditorDialog({ storeId, store, forms, others = [
               ) : (
                 <FlexPreview contents={contentsError ? null : contents} altText={altText} messages={previewMessages.length > 0 ? previewMessages : undefined} edit={contents && !contentsError ? previewEdit : undefined} quickReplies={design ? undefined : quickReplies.map((b) => b.label)} />
               )}
-              {contentsError && contents && <p className="text-xs text-destructive">{contentsError}</p>}
-              {!(template === 'scenario' && scenarioPreviewKey) && (
+              {!noFlex && contentsError && contents && <p className="text-xs text-destructive">{contentsError}</p>}
+              {!noFlex && !(template === 'scenario' && scenarioPreviewKey) && (
               <FlexPartInspector
                 targets={linkTargets}
                 storeId={storeId}

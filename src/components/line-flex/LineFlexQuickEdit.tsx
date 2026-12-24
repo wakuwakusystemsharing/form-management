@@ -12,7 +12,7 @@ import FlexPreview, { type FlexPreviewEdit } from './FlexPreview';
 import FlexPartInspector from './FlexPartInspector';
 import type { FlexFormOption } from './LineFlexEditorDialog';
 import { applyFlexEdit, currentFlexContents, isTemplateLinked, validSelection, type FlexEditOp, type FlexEditState } from '@/lib/flex-edit';
-import { itemsToPreview } from '@/lib/line-flex-items';
+import { hasMainItem, itemsToPreview, lineFlexRefPreview } from '@/lib/line-flex-items';
 import { resolveFlexContents } from '@/lib/line-flex-templates';
 import type { FlexContainer, LineFlexItem, LineFlexMessage, LineFlexMessageInput } from '@/types/line-flex';
 import { fetchWithAuth } from '@/lib/client-auth';
@@ -51,8 +51,7 @@ export default function LineFlexQuickEdit({ storeId, message, forms, others, onS
       itemsToPreview(items, contents, message.alt_text, (refId) => {
         const o = others.find((x) => x.id === refId && x.id !== message.id);
         if (!o) return null;
-        const c = o.payload && typeof o.payload.contents === 'object' ? (o.payload.contents as FlexContainer) : resolveFlexContents(o);
-        return { contents: c, altText: o.alt_text };
+        return lineFlexRefPreview(o);
       }),
     [items, contents, message.alt_text, message.id, others]
   );
@@ -186,6 +185,18 @@ export default function LineFlexQuickEdit({ storeId, message, forms, others, onS
     },
   };
   const freeEditing = !!state.flexOverride && state.template !== 'custom';
+
+  // Flex Message なし（テキストなどだけ）のメッセージは、ここでは見るだけ
+  if (!hasMainItem(items)) {
+    return (
+      <div className="space-y-2" data-slot="flex-quick-edit">
+        <div className="max-w-[400px]">
+          <FlexPreview contents={null} messages={previewMessages.length > 0 ? previewMessages : undefined} quickReplies={(message.quick_replies ?? []).map((b) => b.label)} />
+        </div>
+        <p className="text-[11px] text-muted-foreground">このメッセージは Flex Message を使っていません（テキストなどだけを送ります）。内容は「編集」から変えられます。</p>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-3" data-slot="flex-quick-edit">
