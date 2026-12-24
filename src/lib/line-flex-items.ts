@@ -3,12 +3,12 @@
  *
  * 1 件の LINE メッセージは、テンプレートで作った Flex（main）に加えて テキスト / 画像 / 動画 / Flex（JSON）/
  * 保存済みの別の LINE メッセージ（ref）を最大 5 通まで自由な順番で並べられる（LINE の 1 回の送信上限 = 5 通）。
- * - items … 編集画面で並べた順番（main はちょうど 1 つ）
+ * - items … 編集画面で並べた順番（main は 1 つまで。main が無い = 「Flex Message なし」= テキストなどだけを送るメッセージ）
  * - payloads … 保存時にサーバーで組み立てた送信用メッセージの配列。Webhook / Edge Function はこれをそのまま送る
  *   （ref は参照先の Flex 本体 1 通に展開。参照先が変わったら参照元の payloads も作り直す）
  */
 import type { FlexContainer } from '@/types/line-flex';
-import { instrumentFlexLinks, payloadBytes, LINE_FLEX_MAX_JSON_BYTES, LINE_FLEX_ALT_TEXT_MAX, validateFlexContents } from '@/lib/line-flex-templates';
+import { instrumentFlexLinks, payloadBytes, LINE_FLEX_MAX_JSON_BYTES, LINE_FLEX_ALT_TEXT_MAX, resolveFlexContents, validateFlexContents } from '@/lib/line-flex-templates';
 
 export const LINE_FLEX_ITEMS_MAX = 5;
 export const LINE_FLEX_ATTACH_MAX = 4; // 差し込み先（予約確認など）は本体 1 通 + 4 通まで
@@ -33,6 +33,29 @@ export const LINE_FLEX_ITEM_LABELS: Record<LineFlexItemType, string> = {
   ref: '保存済みの LINE メッセージ',
 };
 
+/** テンプレートのプルダウン・一覧に出す「Flex Message なし」の名前 */
+export const NO_FLEX_LABEL = 'テキストのみ（Flex Message なし）';
+
+/** 並びに Flex 本体（上の「内容」で作ったもの）があるか。無い = テキストなどだけを送るメッセージ */
+export function hasMainItem(items: readonly LineFlexItem[] | null | undefined): boolean {
+  return !!items && items.some((x) => x.type === 'main');
+}
+
+/**
+ * 並びから Flex 本体を消す（編集画面の ✖ / テンプレートの「テキストのみ」）。
+ * 何も残らないときは、空のテキストを 1 通入れる（= そのままテキストだけを設定できる）
+ */
+export function removeMainItem(items: readonly LineFlexItem[], newKey: string): LineFlexItem[] {
+  const rest = items.filter((x) => x.type !== 'main');
+  return rest.length > 0 ? rest : [{ key: newKey, type: 'text', text: '' }];
+}
+
+/** 並びのいちばん上に Flex 本体を戻す（すでにある・5 通で入らないときは null） */
+export function restoreMainItem(items: readonly LineFlexItem[]): LineFlexItem[] | null {
+  if (hasMainItem(items) || items.length >= LINE_FLEX_ITEMS_MAX) return null;
+  return [{ key: 'main', type: 'main' }, ...items];
+}
+
 const KEY_RE = /^[a-z0-9_-]{1,24}$/i;
 
 function str(v: unknown): string {
@@ -43,8 +66,8 @@ function isHttps(v: string): boolean {
 }
 
 /**
- * 保存データ（未知の形も含む）を items に整える。main がちょうど 1 つになるようにし、5 通を超える分は捨てる
- * 空（旧データ）なら [main] だけ
+ * 保存データ（未知の形も含む）を items に整える。main は 1 つまで。5 通を超える分は捨てる
+ * 空（旧データ）なら [main] だけ。main が無く、ほかの項目がある並びはそのまま（= Flex Message なし）
  */
 export function normalizeLineFlexItems(raw: unknown): LineFlexItem[] {
   const list = Array.isArray(raw) ? raw : [];
@@ -80,7 +103,7 @@ export function normalizeLineFlexItems(raw: unknown): LineFlexItem[] {
         break;
     }
   }
-  if (!hasMain) out.unshift({ key: 'main', type: 'main' });
+  if (out.length === 0) out.push({ key: 'main', type: 'main' });
   if (out.length <= LINE_FLEX_ITEMS_MAX) return out;
   const mainIdx = out.findIndex((x) => x.type === 'main');
   if (mainIdx < LINE_FLEX_ITEMS_MAX) return out.slice(0, LINE_FLEX_ITEMS_MAX);
@@ -94,7 +117,8 @@ export function normalizeLineFlexItems(raw: unknown): LineFlexItem[] {
  */
 export function validateLineFlexItems(items: LineFlexItem[], opts: { selfId?: string; existingIds?: ReadonlySet<string> } = {}): string | null {
   if (items.length > LINE_FLEX_ITEMS_MAX) return `1 回に送れるのは ${LINE_FLEX_ITEMS_MAX} 通までです`;
-  if (items.filter((x) => x.type === 'main').length !== 1) return 'メッセージの構成が壊れています（Flex 本体が 1 つ必要です）';
+  if (items.length === 0) return '送る内容を 1 通以上入れてください';
+  if (items.filter((x) => x.type === 'main').length > 1) return 'メッセージの構成が壊れています（Flex 本体は 1 つまでです）';
   for (const [i, item] of items.entries()) {
     const err = validateLineFlexItem(item, `${i + 1} 通目`, opts);
     if (err) return err;
@@ -230,8 +254,21 @@ export function payloadsToPreview(payloads: unknown): PreviewMessage[] {
   return out;
 }
 
+/** ref の参照先のプレビュー（Flex 本体、または Flex なしのメッセージの 1 通目） */
+export type RefPreview = { contents: FlexContainer | null; altText?: string; messages?: PreviewMessage[] };
+
+/**
+ * 保存済みの LINE メッセージを「保存済みの LINE メッセージ」として足したときに送られる 1 通のプレビュー
+ * （Flex 本体。Flex なしのメッセージは、並びのいちばん上の 1 通 = 保存済みの payload）
+ */
+export function lineFlexRefPreview(o: Parameters<typeof resolveFlexContents>[0] & { items?: LineFlexItem[] | null; payload?: Record<string, unknown> | null; alt_text?: string }): RefPreview {
+  if (o.items && o.items.length > 0 && !hasMainItem(o.items)) return { contents: null, messages: payloadsToPreview(o.payload ? [o.payload] : []) };
+  const c = o.payload && typeof o.payload.contents === 'object' ? (o.payload.contents as FlexContainer) : resolveFlexContents(o);
+  return { contents: c, altText: o.alt_text };
+}
+
 /** 編集中の items → プレビュー用（main は編集中の contents、ref は参照先の contents を引く） */
-export function itemsToPreview(items: LineFlexItem[], mainContents: FlexContainer | null, mainAltText: string, resolveRef: (id: string) => { contents: FlexContainer | null; altText?: string } | null): PreviewMessage[] {
+export function itemsToPreview(items: LineFlexItem[], mainContents: FlexContainer | null, mainAltText: string, resolveRef: (id: string) => RefPreview | null): PreviewMessage[] {
   const out: PreviewMessage[] = [];
   for (const item of items) {
     switch (item.type) {
@@ -252,7 +289,8 @@ export function itemsToPreview(items: LineFlexItem[], mainContents: FlexContaine
         break;
       case 'ref': {
         const r = resolveRef(item.message_id);
-        if (r?.contents) out.push({ type: 'flex', contents: r.contents, altText: r.altText });
+        if (r?.messages) out.push(...r.messages);
+        else if (r?.contents) out.push({ type: 'flex', contents: r.contents, altText: r.altText });
         break;
       }
       default:
@@ -264,7 +302,8 @@ export function itemsToPreview(items: LineFlexItem[], mainContents: FlexContaine
 
 /** 一覧に出す短い説明（例: Flex + テキスト + 画像 = 3 通） */
 export function describeLineFlexItems(items: LineFlexItem[]): string {
-  if (items.length <= 1) return '';
+  if (items.length <= 1 && hasMainItem(items)) return '';
+  if (items.length === 0) return '';
   const short: Record<LineFlexItemType, string> = { main: 'Flex', text: 'テキスト', image: '画像', video: '動画', flex: 'Flex', ref: '保存済み' };
   return `${items.map((x) => short[x.type]).join(' + ')} = ${items.length} 通`;
 }

@@ -32,7 +32,7 @@ import {
   listLineFlexMessages,
   updateLineFlexMessage,
 } from '@/lib/line-flex-repository';
-import { buildLineFlexPayloads, lineFlexItemsReference, LINE_FLEX_ATTACH_MAX, LINE_FLEX_ITEMS_MAX, normalizeLineFlexItems, validateLineFlexItems } from '@/lib/line-flex-items';
+import { buildLineFlexPayloads, hasMainItem, lineFlexItemsReference, LINE_FLEX_ATTACH_MAX, LINE_FLEX_ITEMS_MAX, normalizeLineFlexItems, validateLineFlexItems } from '@/lib/line-flex-items';
 import { attachQuickReply, buildQuickReply, keepLastQuickReply, normalizeQuickReplies, validateQuickReplies } from '@/lib/line-quick-reply';
 import { getBroadcastSettings } from '@/lib/broadcast-repository';
 import { DEFAULT_OPT_IN_KEYWORD, DEFAULT_OPT_OUT_KEYWORD } from '@/lib/broadcast-quota';
@@ -68,56 +68,69 @@ export function prepareLineFlexMessage(
   const name = (input.name ?? '').trim().slice(0, LINE_FLEX_NAME_MAX);
   if (!name) return { ok: false, status: 400, error: 'メッセージの名前を入力してください' };
   if (!isTemplate(input.template)) return { ok: false, status: 400, error: 'テンプレートの種類が不正です' };
-  const altText = (input.alt_text ?? '').trim();
+  // 追加のメッセージ（テキスト / 画像 / 動画 / Flex JSON / 保存済み）の並び。main が無い = Flex Message なし（テキストなどだけを送る）
+  const items = normalizeLineFlexItems(input.items ?? existing?.items ?? []);
+  const hasMain = hasMainItem(items);
+  // Flex なしのメッセージは通知の文を使わない（NOT NULL の列なので、空なら名前を入れておく）
+  const altText = (input.alt_text ?? '').trim() || (hasMain ? '' : name.slice(0, LINE_FLEX_ALT_TEXT_MAX));
   if (!altText) return { ok: false, status: 400, error: '通知に表示される文（代替テキスト）を入力してください' };
   if (altText.length > LINE_FLEX_ALT_TEXT_MAX) return { ok: false, status: 400, error: `代替テキストは ${LINE_FLEX_ALT_TEXT_MAX} 文字までです` };
 
   const id = existing?.id ?? (typeof input.id === 'string' && LINE_FLEX_ID_PATTERN.test(input.id) ? input.id : generateLineFlexId());
   const data = input.data && typeof input.data === 'object' && !Array.isArray(input.data) ? input.data : ({} as LineFlexMessageInput['data']);
   const flexOverride = input.flex_override && typeof input.flex_override === 'object' && !Array.isArray(input.flex_override) ? input.flex_override : null;
-  if (input.template === 'custom' && !flexOverride) return { ok: false, status: 400, error: 'JSON から作成するときは Flex の JSON を入力してください' };
+  if (hasMain && input.template === 'custom' && !flexOverride) return { ok: false, status: 400, error: 'JSON から作成するときは Flex の JSON を入力してください' };
 
   const existingIds = refs ? new Set(refs.map((r) => r.id)) : undefined;
-  const scenario = input.template === 'scenario' ? (data as ScenarioData) : null;
+  const scenario = hasMain && input.template === 'scenario' ? (data as ScenarioData) : null;
   if (scenario) {
     const scenarioError = validateScenario(scenario, existingIds);
     if (scenarioError) return { ok: false, status: 400, error: scenarioError };
   }
 
-  const rawContents = resolveFlexContents({ template: input.template, data, flex_override: flexOverride });
-  const contentsError = validateFlexContents(rawContents);
-  if (contentsError || !rawContents) return { ok: false, status: 400, error: contentsError ?? 'Flex の内容が空です' };
-
-  // 分岐ボタン（`next:` / `choice:`）を postback に置き換え、対応表を作る
   const showChoiceText = input.show_choice_text !== false;
-  const choices = scenario ? collectScenarioChoices(scenario) : undefined;
-  const branched = instrumentFlexBranches(rawContents, id, { showText: showChoiceText, choices });
-  const contents = branched.contents;
-  const branches: Record<string, LineFlexBranch> = { ...branched.branches };
-
   const trackTaps = input.track_taps !== false;
-  const instrumented = trackTaps ? instrumentFlexLinks(contents, origin, id) : { contents, links: {} as Record<string, string> };
-  const payload = buildLinePayload(altText, instrumented.contents);
-  const bytes = payloadBytes(payload);
-  if (bytes > LINE_FLEX_MAX_JSON_BYTES) {
-    return { ok: false, status: 400, error: `メッセージが大きすぎます（${Math.round(bytes / 1024)}KB。LINE の上限は 30KB）。カードや文章を減らしてください` };
+  const choices = scenario ? collectScenarioChoices(scenario) : undefined;
+  const branches: Record<string, LineFlexBranch> = {};
+  let mainPayload: Record<string, unknown> | null = null;
+  let mainLinks: Record<string, string> = {};
+  let branchNextIndex = 0;
+  if (hasMain) {
+    const rawContents = resolveFlexContents({ template: input.template, data, flex_override: flexOverride });
+    const contentsError = validateFlexContents(rawContents);
+    if (contentsError || !rawContents) return { ok: false, status: 400, error: contentsError ?? 'Flex の内容が空です' };
+
+    // 分岐ボタン（`next:` / `choice:`）を postback に置き換え、対応表を作る
+    const branched = instrumentFlexBranches(rawContents, id, { showText: showChoiceText, choices });
+    Object.assign(branches, branched.branches);
+    branchNextIndex = branched.nextIndex;
+
+    const instrumented = trackTaps ? instrumentFlexLinks(branched.contents, origin, id) : { contents: branched.contents, links: {} as Record<string, string> };
+    mainPayload = buildLinePayload(altText, instrumented.contents);
+    mainLinks = instrumented.links;
+    const bytes = payloadBytes(mainPayload);
+    if (bytes > LINE_FLEX_MAX_JSON_BYTES) {
+      return { ok: false, status: 400, error: `メッセージが大きすぎます（${Math.round(bytes / 1024)}KB。LINE の上限は 30KB）。カードや文章を減らしてください` };
+    }
   }
 
-  // 追加のメッセージ（テキスト / 画像 / 動画 / Flex JSON / 保存済み）を並べて送信用の配列にする
-  const items = normalizeLineFlexItems(input.items ?? existing?.items ?? []);
+  // 並びの順に、送信用の配列にする
   const refRows = refs?.filter((r) => r.id !== id);
   const itemsError = validateLineFlexItems(items, { selfId: id, existingIds: refRows ? new Set(refRows.map((r) => r.id)) : undefined });
   if (itemsError) return { ok: false, status: 400, error: itemsError };
   const refPayloads: RefPayloads = {};
   for (const r of refRows ?? []) refPayloads[r.id] = r.payload;
-  const built = buildLineFlexPayloads({ items, mainPayload: payload, mainLinks: instrumented.links, origin, messageId: id, trackTaps, refPayloads });
+  const built = buildLineFlexPayloads({ items, mainPayload: mainPayload ?? {}, mainLinks, origin, messageId: id, trackTaps, refPayloads });
   if (built.error) return { ok: false, status: 400, error: built.error };
+  // Flex なしのメッセージの payload は、並びのいちばん上の 1 通（ほかのメッセージから「保存済みの LINE メッセージ」として選ばれたときに送る 1 通）
+  const payload = mainPayload ?? built.payloads[0] ?? null;
+  if (!payload) return { ok: false, status: 400, error: '送る内容がありません。テキストなどを 1 通以上入れてください' };
 
   // 分岐アンケートの 2 問目以降・結果のカードを、送信用メッセージとして作っておく（ボタンが押されたら Webhook が返す）
   const links: Record<string, string> = { ...built.links };
   const branchPayloads: Record<string, Record<string, unknown>> = {};
   if (scenario) {
-    let branchIndex = branched.nextIndex;
+    let branchIndex = branchNextIndex;
     let linkKey = Object.keys(links).reduce((max, k) => Math.max(max, Number(k) || 0), 0);
     for (const node of listScenarioNodes(scenario).slice(1)) {
       const nodeContents = buildScenarioNodeFlex(scenario, node.key);
@@ -218,6 +231,8 @@ async function rebuildDependents(storeId: string, changedId: string, origin: str
   for (const row of rows) {
     if (row.id === changedId || !lineFlexItemsReference(row.items, changedId)) continue;
     const items = row.items.filter((x) => x.type !== 'ref' || rows.some((r) => r.id === x.message_id));
+    // Flex なしのメッセージで、残る内容が無くなるときは作り直さない（空の並びは「Flex 本体だけ」と読まれるため）
+    if (items.length === 0) continue;
     const prepared = prepareLineFlexMessage(storeId, { ...row, items }, origin, row, rows);
     if (!prepared.ok) {
       console.warn('[line-flex] 参照元の作り直しに失敗:', row.id, prepared.error);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
+import { removeMainItem, restoreMainItem, hasMainItem, lineFlexRefPreview,
   buildLineFlexPayloads,
   describeLineFlexItems,
   itemsToPreview,
@@ -27,6 +27,8 @@ describe('normalizeLineFlexItems', () => {
   it('main が無ければ先頭に足し、2 つ目の main は捨てる。5 通を超える分は捨てる', () => {
     const r = normalizeLineFlexItems([{ key: 't', type: 'text', text: 'a' }, { key: 'm', type: 'main' }, { type: 'main' }]);
     expect(r.map((x) => x.type)).toEqual(['text', 'main']);
+    // main が無く、ほかの項目がある並びはそのまま（Flex Message なし）
+    expect(normalizeLineFlexItems([{ key: 't', type: 'text', text: 'a' }])).toEqual([{ key: 't', type: 'text', text: 'a' }]);
     const many = normalizeLineFlexItems([
       ...Array.from({ length: 6 }, (_, i) => ({ key: `t${i}`, type: 'text', text: String(i) })),
       { key: 'm', type: 'main' },
@@ -51,6 +53,28 @@ describe('normalizeLineFlexItems', () => {
   });
 });
 
+describe('removeMainItem / restoreMainItem（Flex Message を消す・戻す）', () => {
+  it('Flex 本体を消す。何も残らなければ空のテキストを 1 通入れる', () => {
+    expect(removeMainItem([{ key: 'm', type: 'main' }], 'k1')).toEqual([{ key: 'k1', type: 'text', text: '' }]);
+    expect(removeMainItem([{ key: 'i', type: 'image', url: 'https://a/b.jpg' }, { key: 'm', type: 'main' }], 'k1')).toEqual([{ key: 'i', type: 'image', url: 'https://a/b.jpg' }]);
+    expect(hasMainItem(removeMainItem([{ key: 'm', type: 'main' }], 'k1'))).toBe(false);
+  });
+  it('Flex 本体をいちばん上に戻す。すでにある・5 通あるときは null', () => {
+    expect(restoreMainItem([{ key: 't', type: 'text', text: 'a' }])?.map((x) => x.type)).toEqual(['main', 'text']);
+    expect(restoreMainItem([{ key: 'm', type: 'main' }])).toBeNull();
+    expect(restoreMainItem(Array.from({ length: 5 }, (_, i) => ({ key: `t${i}`, type: 'text' as const, text: 'a' })))).toBeNull();
+  });
+  it('一覧の説明: Flex なしは 1 通でも出す', () => {
+    expect(describeLineFlexItems([{ key: 'm', type: 'main' }])).toBe('');
+    expect(describeLineFlexItems([{ key: 't', type: 'text', text: 'a' }])).toBe('テキスト = 1 通');
+  });
+  it('参照先のプレビュー: Flex なしのメッセージは保存済みの 1 通目', () => {
+    const r = lineFlexRefPreview({ template: 'booking_card', data: {}, flex_override: null, items: [{ key: 't', type: 'text', text: 'a' }], payload: { type: 'text', text: 'a' }, alt_text: 'x' } as never);
+    expect(r.messages).toEqual([{ type: 'text', text: 'a' }]);
+    expect(itemsToPreview([{ key: 'r', type: 'ref', message_id: 'o' }], null, '', () => r)).toEqual([{ type: 'text', text: 'a' }]);
+  });
+});
+
 describe('validateLineFlexItems', () => {
   const main: LineFlexItem = { key: 'm', type: 'main' };
   it('OK なら null', () => {
@@ -68,8 +92,12 @@ describe('validateLineFlexItems', () => {
     expect(validateLineFlexItems([main, { key: 'r', type: 'ref', message_id: 'me' }], { selfId: 'me' })).toMatch(/自分自身/);
     expect(validateLineFlexItems([main, { key: 'r', type: 'ref', message_id: 'gone' }], { existingIds: new Set() })).toMatch(/見つかりません/);
   });
-  it('main が無い / 6 通以上はエラー', () => {
-    expect(validateLineFlexItems([{ key: 't', type: 'text', text: 'a' }])).toMatch(/Flex 本体/);
+  it('main が無くても 1 通以上あればよい（Flex Message なし）。空・main が 2 つ・6 通以上はエラー', () => {
+    expect(validateLineFlexItems([{ key: 't', type: 'text', text: 'a' }])).toBeNull();
+    expect(validateLineFlexItems([{ key: 'i', type: 'image', url: 'https://a/b.jpg' }])).toBeNull();
+    expect(validateLineFlexItems([{ key: 't', type: 'text', text: ' ' }])).toMatch(/テキスト/);
+    expect(validateLineFlexItems([])).toMatch(/1 通以上/);
+    expect(validateLineFlexItems([main, { key: 'm2', type: 'main' }])).toMatch(/Flex 本体/);
     expect(validateLineFlexItems([main, ...Array.from({ length: 5 }, (_, i) => ({ key: `t${i}`, type: 'text' as const, text: 'a' }))])).toMatch(/5 通/);
   });
 });
