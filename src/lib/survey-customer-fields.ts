@@ -37,7 +37,7 @@ export interface SurveyCustomerFieldOption {
 }
 
 export const SURVEY_CUSTOMER_FIELD_OPTIONS: SurveyCustomerFieldOption[] = [
-  { value: 'name', label: 'お名前' },
+  { value: 'name', label: '顧客名（お名前）' },
   { value: 'name_kana', label: 'フリガナ' },
   { value: 'phone', label: '電話番号' },
   { value: 'email', label: 'メールアドレス' },

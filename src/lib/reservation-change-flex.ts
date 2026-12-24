@@ -110,6 +110,10 @@ export interface ChangeMenuItem {
   formUrl?: string | null;
   /** 変更の期限の表示（例: 11/19（木）14:00）。期限なしは null */
   deadlineText?: string | null;
+  /** 予約変更設定で出す、日時・時間のボタン（未指定 = 両方出す）。「メニューを変更」は formUrl の有無で決まる */
+  buttons?: { date?: boolean; time?: boolean };
+  /** ボタンの下に出す案内（当日の日時・時間は変更できない、など） */
+  note?: string;
 }
 
 /** 「予約を変更」と送ったときの最初のカード（予約ごとに 1 枚。日時 / 時間 / メニューの変更ボタン） */
@@ -124,21 +128,28 @@ export function buildChangeMenuMessage(storeName: string | null | undefined, ite
     ];
     if (!item.allowed) {
       contents.push({ type: 'text', text: item.blockText || 'このご予約は LINE から変更できません。', size: 'xs', wrap: true, color: WARN, margin: 'lg' });
-    } else if (item.mode === 'calendar') {
-      contents.push(
-        { type: 'text', text: '変更したい内容を選んでください', size: 'xs', color: NOTE, margin: 'lg', align: 'center' },
-        button('日時を変更', postback(buildChangePostback({ kind: 'dates', reservationId: r.id, page: 0 }), '日時を変更')),
-        button('時間を変更（同じ日）', postback(buildChangePostback({ kind: 'times', reservationId: r.id, date: r.reservation_date }), '時間を変更')),
-        ...(item.formUrl ? [button('メニューを変更', { type: 'uri', uri: item.formUrl })] : [])
-      );
-      if (item.deadlineText) contents.push({ type: 'text', text: `変更できるのは ${item.deadlineText} までです。`, size: 'xxs', color: NOTE, wrap: true, margin: 'md' });
-    } else if (item.formUrl) {
-      contents.push(
-        { type: 'text', text: 'メニューを変更できます。日時の変更は店舗まで直接ご連絡ください。', size: 'xs', color: NOTE, margin: 'lg', wrap: true },
-        button('メニューを変更', { type: 'uri', uri: item.formUrl })
-      );
     } else {
-      contents.push({ type: 'text', text: 'このご予約は LINE から変更できません。店舗まで直接ご連絡ください。', size: 'xs', wrap: true, color: WARN, margin: 'lg' });
+      // 予約変更設定で非表示にしたボタンは出さない（未指定 = 出す）
+      const showDate = item.mode === 'calendar' && item.buttons?.date !== false;
+      const showTime = item.mode === 'calendar' && item.buttons?.time !== false;
+      const note: Obj[] = item.note ? [{ type: 'text', text: item.note, size: 'xs', color: NOTE, wrap: true, margin: 'md' }] : [];
+      if (showDate || showTime) {
+        contents.push(
+          { type: 'text', text: '変更したい内容を選んでください', size: 'xs', color: NOTE, margin: 'lg', align: 'center' },
+          ...(showDate ? [button('日時を変更', postback(buildChangePostback({ kind: 'dates', reservationId: r.id, page: 0 }), '日時を変更'))] : []),
+          ...(showTime ? [button('時間を変更（同じ日）', postback(buildChangePostback({ kind: 'times', reservationId: r.id, date: r.reservation_date }), '時間を変更'))] : []),
+          ...(item.formUrl ? [button('メニューを変更', { type: 'uri', uri: item.formUrl })] : []),
+          ...note
+        );
+        if (item.deadlineText) contents.push({ type: 'text', text: `変更できるのは ${item.deadlineText} までです。`, size: 'xxs', color: NOTE, wrap: true, margin: 'md' });
+      } else if (item.formUrl) {
+        contents.push(
+          { type: 'text', text: item.note || 'メニューを変更できます。日時の変更は店舗まで直接ご連絡ください。', size: 'xs', color: NOTE, margin: 'lg', wrap: true },
+          button('メニューを変更', { type: 'uri', uri: item.formUrl })
+        );
+      } else {
+        contents.push({ type: 'text', text: item.note || 'このご予約は LINE から変更できません。店舗まで直接ご連絡ください。', size: 'xs', wrap: true, color: WARN, margin: 'lg' });
+      }
     }
     return bubble(`【予約の変更】${total > 1 ? ` ${i + 1}/${total}` : ''}`, storeName, contents);
   });

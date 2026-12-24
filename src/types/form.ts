@@ -586,6 +586,8 @@ export interface FormConfig {
     customer_name_label?: string;
     // 「お名前」を必須にする（未設定 = true）。false = 任意（空なら LIFF 表示名 or「未記入」で補う）
     require_customer_name?: boolean;
+    /** お客様が入力したお名前で、顧客管理の顧客名を置き換える（未設定 = false = 今までどおり。src/lib/customer-name-sync.ts） */
+    sync_customer_name?: boolean;
     // 「電話番号」フィールドの表示（未設定 = true）。false の場合: 「未記入」を自動セット
     show_customer_phone?: boolean;
     // 「電話番号」を必須にする（未設定 = true）。false = 任意（空なら「未記入」で補う）
@@ -650,6 +652,14 @@ export interface FormConfig {
     policy_text?: string;             // キャンセル規定の文言（フォームの送信ボタンの上に表示）
     show_policy_on_form?: boolean;    // 上の文言をフォームに表示する
     notify_store_on_cancel?: boolean; // お客様が LINE でキャンセル・変更したとき店舗へメール通知（notification_email > owner_email）
+    /** 予約変更設定（カードに出すボタン・当日の扱い。未設定 = すべて表示・当日も変更できる。src/lib/cancel-rules.ts の ChangeOptions） */
+    change_options?: {
+      show_date?: boolean;
+      show_time?: boolean;
+      show_menu?: boolean;
+      same_day?: 'allow' | 'deny' | 'message';
+      same_day_message?: string;
+    };
     allow_change?: boolean;           // お客様が LINE の「予約を変更」で日時・メニューを変更できるか（未設定 = できる。期限は deadline_hours と同じ）
     fee_tiers?: CancelFeeTier[];      // 段階式キャンセル料（days_before の大きい順に判定。空 = キャンセル料なし）
     fee_base?: 'stay' | 'total';      // キャンセル料の基準（宿泊料金のみ / オプション込みの合計）。既定 'stay'

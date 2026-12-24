@@ -1,4 +1,5 @@
 import { promoteFriendOnlyPatch } from '@/lib/line-friend-customers';
+import { resolveSyncedCustomerName } from '@/lib/customer-name-sync';
 import { NextResponse, after } from 'next/server';
 import fs from 'fs';
 import path from 'path';
@@ -515,6 +516,16 @@ export async function POST(request: Request) {
       }
     }
     const manualAllowFull = manualSettings?.allowFullSlots === true;
+    // 「お名前を顧客情報の顧客名に反映する」（既定 OFF）: 入力されたお名前で、既存の顧客の顧客名を置き換える
+    const syncedCustomerNamePatch = (existing: { name?: string | null }): { name?: string } => {
+      const name = resolveSyncedCustomerName(formCalendarSettings, {
+        name: body.customer_name,
+        lineDisplayName: body.line_display_name,
+        manualEntry: isManualEntry,
+        currentName: existing.name,
+      });
+      return name ? { name } : {};
+    };
     // CRM 顧客照合に使う電話番号。手動登録で LINE 識別 ID が指定されている場合は
     // 電話番号での照合を行わない（電話番号の共有・入力ミスで別の顧客に紐付く事故を防ぐ）
     const crmLookupPhone: string | null =
@@ -648,6 +659,8 @@ export async function POST(request: Request) {
                 : existingCustomer.line_friend_flag,
             // 友だち登録だけで自動登録されていた顧客なら、印を外して予約時の名前・電話番号を入れる
             ...promoteFriendOnlyPatch(existingCustomer, { name: body.customer_name, phone: body.customer_phone, email: body.customer_email }),
+            // 「お名前を顧客情報の顧客名に反映する」が ON のフォーム: 入力されたお名前で顧客名を置き換える
+            ...syncedCustomerNamePatch(existingCustomer),
           });
           customerId = existingCustomer.id;
         } else {
@@ -864,6 +877,8 @@ export async function POST(request: Request) {
           line_friend_flag: body.line_friend_flag || existingCustomer.line_friend_flag,
           // 友だち登録だけで自動登録されていた顧客なら、印を外して予約時の名前・電話番号を入れる
           ...promoteFriendOnlyPatch(existingCustomer, { name: body.customer_name, phone: body.customer_phone, email: body.customer_email }),
+            // 「お名前を顧客情報の顧客名に反映する」が ON のフォーム: 入力されたお名前で顧客名を置き換える
+            ...syncedCustomerNamePatch(existingCustomer),
         });
         customerId = existingCustomer.id;
       } else {

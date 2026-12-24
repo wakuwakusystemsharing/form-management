@@ -19,7 +19,7 @@ import { calculateTotalAmount, createCustomerVisit, deleteCustomerVisitByReserva
 import { rescheduleFollowMessageForReservation } from '@/lib/follow-message-repository';
 import { sendEmail } from '@/lib/email-sender';
 import { resolveStoreNotificationEmails, sendToStoreRecipients } from '@/lib/store-notification-emails';
-import { formatDeadlineJst } from '@/lib/cancel-rules';
+import { formatDeadlineJst, resolveCancelRules } from '@/lib/cancel-rules';
 import { hasDeployedFeature } from '@/lib/form-deploy-features';
 import { mergeStaffSchedule } from '@/lib/staff-schedule';
 import { dayBusinessHours, isSlotBookableForSettings } from '@/lib/staff-slot-rules';
@@ -36,13 +36,17 @@ import {
   evaluateChangeDays,
   evaluateDaySlots,
   formatDateTimeShortJa,
+  isChangeActionEnabled,
   isSlotFreeByEvents,
   jstToday,
   listChangeWindowDates,
   parseChangePostback,
   reservationDurationMinutes,
+  resolveChangeButtons,
   resolveChangeEligibility,
   resolveChangeWindowDays,
+  resolveSameDayBlock,
+  sameDayDenyText,
   type ChangeMenuCapacity,
   type ChangeSlotContext,
 } from '@/lib/reservation-change';
@@ -130,13 +134,17 @@ export async function buildChangeMenuReply(adminClient: any, store: ChangeStore,
     if (!formCache.has(key)) formCache.set(key, await loadForm(adminClient, store.id, r.form_id));
     const form = formCache.get(key) || null;
     const e = resolveChangeEligibility(r, form?.config, now);
+    // 予約変更設定: 出すボタンと、当日の扱い
+    const buttons = resolveChangeButtons(e.rules.change_options, { reservationDate: String(r.reservation_date), today: jstToday(now) });
     items.push({
       reservation: r,
       allowed: e.allowed,
       blockText: e.allowed ? undefined : describeChangeBlock(e, store.phone),
       mode: e.mode,
-      formUrl: e.allowed ? buildChangeFormUrl(form?.config, form?.staticDeploy, r.id) : null,
+      formUrl: e.allowed && buttons.menu ? buildChangeFormUrl(form?.config, form?.staticDeploy, r.id) : null,
       deadlineText: e.deadline ? formatDeadlineJst(e.deadline) : null,
+      buttons: { date: buttons.date, time: buttons.time },
+      note: buttons.sameDayDenied && e.mode === 'calendar' ? sameDayDenyText(store.phone) : undefined,
     });
   }
   return [buildChangeMenuMessage(store.name, items)];
@@ -394,12 +402,32 @@ export async function handleChangePostback(adminClient: any, store: ChangeStore,
   const lastDate = windowDates[windowDates.length - 1];
   const current = { date: String(reservation.reservation_date), time: String(reservation.reservation_time || '').slice(0, 5) };
 
+  // 予約変更設定: 非表示にした操作（トークに残った古いボタン）と、当日の扱い
+  const changeOptions = eligibility.rules.change_options;
+  const today = jstToday(now);
+  if (!isChangeActionEnabled(changeOptions, action, current.date)) {
+    return simple('予約の変更', `この変更は LINE から受け付けていません。${store.phone ? `店舗（TEL: ${store.phone}）` : '店舗'}まで直接ご連絡ください。`);
+  }
+  const sameDayBlock = resolveSameDayBlock(changeOptions, {
+    reservationDate: current.date,
+    targetDate: action.kind === 'dates' ? null : action.date,
+    today,
+    storePhone: store.phone,
+  });
+  if (sameDayBlock) {
+    // message = 店舗が決めた文章を、そのままトークに返す（変更には進まない）
+    return sameDayBlock.kind === 'message' ? [{ type: 'text', text: sameDayBlock.text }] : simple('予約の変更', sameDayBlock.text);
+  }
+
   if (action.kind === 'dates') {
     const start = action.page * CHANGE_DATES_PAGE_DAYS;
     const pageDates = windowDates.slice(start, start + CHANGE_DATES_PAGE_DAYS);
     if (pageDates.length === 0) return simple('日時を変更', `これより先の日付には変更できません。\n\n${LIST_HINT}`);
     const ctx = await buildSlotContext(store, reservation, config, pageDates[0], pageDates[pageDates.length - 1]);
-    const days = evaluateChangeDays(ctx, pageDates, now, current);
+    // 当日の変更を「できない」にしているフォームでは、今日の日付を出さない
+    const days = evaluateChangeDays(ctx, pageDates, now, current).map((d) =>
+      changeOptions.same_day === 'deny' && d.date === today ? { ...d, status: 'closed' as const } : d
+    );
     const nextPage = start + CHANGE_DATES_PAGE_DAYS < windowDates.length ? action.page + 1 : null;
     return [buildChangeDatesMessage({ storeName: store.name, reservation, days, windowDays: resolveChangeWindowDays(cs), lastDate, nextPage })];
   }
@@ -532,6 +560,10 @@ export async function validateChangeTarget(args: {
   if (!reservation) return notFound;
   const e = resolveChangeEligibility(reservation, config, now);
   if (!e.allowed) return { ok: false, error: describeChangeBlock(e, store?.phone) };
+  // 予約変更設定で「メニューを変更」を出していないフォーム（前に送られたリンクから開いたとき）
+  if (!e.rules.change_options.show_menu) {
+    return { ok: false, error: `このご予約のメニューは LINE から変更できません。${store?.phone ? `店舗（TEL: ${store.phone}）` : '店舗'}まで直接ご連絡ください。` };
+  }
   return { ok: true, reservation, config, store };
 }
 
@@ -650,6 +682,16 @@ export async function changeReservationMenu(input: MenuChangeInput): Promise<Men
     time = input.time;
   }
   const slotChanged = date !== currentDate || time !== currentTime;
+  // 予約変更設定の当日の扱い: メニュー変更フォームで日時を選び直すときも、日時・時間の変更と同じ扱いにする
+  if (slotChanged) {
+    const sameDayBlock = resolveSameDayBlock(resolveCancelRules(config).change_options, {
+      reservationDate: currentDate,
+      targetDate: date,
+      today: jstToday(now),
+      storePhone: store?.phone,
+    });
+    if (sameDayBlock) return { ok: false, status: 409, error: sameDayBlock.text, code: 'change_not_allowed' };
+  }
 
   // メニュー / オプションごとの枠数: 日時を選び直したときは選んだ項目すべて、
   // 日時がそのままのときは新しく足した項目だけを数える（いまの予約がもう持っている項目は数え直さない）

@@ -3,6 +3,8 @@
  * DB には保存しない（localStorage）。保存先が使えないとき（プライベートウィンドウなど）は覚えないだけで、画面は今までどおり動く。
  */
 
+import { DEFAULT_CUSTOMER_SORT, resolveCustomerSort, type CustomerSortKey } from '@/lib/customer-sort';
+
 type PrefStorage = Pick<Storage, 'getItem' | 'setItem'>;
 
 export function showFriendsStorageKey(storeId: string): string {
@@ -24,6 +26,30 @@ export function readShowFriends(storeId: string, storage: PrefStorage | null = b
     return storage.getItem(showFriendsStorageKey(storeId)) === '1';
   } catch {
     return false;
+  }
+}
+
+export function customerSortStorageKey(storeId: string): string {
+  return `customer_list_sort_${storeId}`;
+}
+
+/** 覚えている並び替えを読む（覚えていない・知らない値は既定 = 最終来店が新しい順） */
+export function readCustomerSort(storeId: string, storage: PrefStorage | null = browserStorage()): CustomerSortKey {
+  if (!storage) return DEFAULT_CUSTOMER_SORT;
+  try {
+    return resolveCustomerSort(storage.getItem(customerSortStorageKey(storeId)));
+  } catch {
+    return DEFAULT_CUSTOMER_SORT;
+  }
+}
+
+/** 選んだ並び替えを覚える */
+export function writeCustomerSort(storeId: string, value: CustomerSortKey, storage: PrefStorage | null = browserStorage()): void {
+  if (!storage) return;
+  try {
+    storage.setItem(customerSortStorageKey(storeId), value);
+  } catch {
+    // 保存できなくても、画面の動きは変えない
   }
 }
 

@@ -16,12 +16,61 @@ export interface CancelRules {
   notify_store_on_cancel: boolean;
   /** お客様が LINE の「予約を変更」で日時・メニューを変更できるか（未設定 = できる。期限はキャンセル期限と同じ） */
   allow_change: boolean;
+  /** 予約変更設定（「予約を変更」のカードに出すボタン・当日の扱い。未設定 = 今までどおり） */
+  change_options: ChangeOptions;
   /** 段階式キャンセル料（days_before の大きい順。空 = キャンセル料なし） */
   fee_tiers: CancelFeeTier[];
   /** キャンセル料の基準（宿泊料金のみ / オプション込みの合計） */
   fee_base: 'stay' | 'total';
   /** キャンセル料がかかる期間の LINE キャンセル: 金額を確認して取り消す / 受け付けず店舗へ誘導 */
   self_cancel_with_fee: 'confirm' | 'deny';
+}
+
+/** 当日（予約日が今日）の予約の、日時・時間の変更の扱い */
+export type SameDayChangeMode = 'allow' | 'deny' | 'message';
+
+/** 予約変更設定（予約フォーム編集 → 営業時間・ルール → 予約変更設定） */
+export interface ChangeOptions {
+  /** 「日時を変更」ボタンを出す */
+  show_date: boolean;
+  /** 「時間を変更（同じ日）」ボタンを出す */
+  show_time: boolean;
+  /** 「メニューを変更」ボタンを出す */
+  show_menu: boolean;
+  /** 当日の日時・時間の変更: allow = できる（今までどおり）/ deny = できない（ボタンを出さない）/ message = ボタンは出し、押したら決めた文章を返す */
+  same_day: SameDayChangeMode;
+  /** same_day = message のときに返す文章（空 = 既定の文） */
+  same_day_message: string;
+}
+
+export const SAME_DAY_MESSAGE_MAX = 300;
+export const DEFAULT_SAME_DAY_MESSAGE = '当日の日時・時間の変更は、チャットまたはお電話で店舗までご連絡ください。';
+
+export const DEFAULT_CHANGE_OPTIONS: ChangeOptions = {
+  show_date: true,
+  show_time: true,
+  show_menu: true,
+  same_day: 'allow',
+  same_day_message: '',
+};
+
+export const SAME_DAY_CHANGE_OPTIONS: Array<{ value: SameDayChangeMode; label: string; hint: string }> = [
+  { value: 'allow', label: '変更できる', hint: '当日の予約も、期限内なら日時・時間を変更できます（今までどおり）。' },
+  { value: 'deny', label: '変更できない', hint: '当日の予約には「日時を変更」「時間を変更」のボタンを出さず、店舗への連絡を案内します。' },
+  { value: 'message', label: '押したら決めた文章を返す', hint: 'ボタンは出します。当日の予約で押されたら、変更には進まず、下の文章をトークに返します。' },
+];
+
+/** 保存データを既定値で補完する（未設定 = すべて表示・当日も変更できる = 今までどおり） */
+export function sanitizeChangeOptions(raw: unknown): ChangeOptions {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Partial<Record<keyof ChangeOptions, unknown>>;
+  const mode: SameDayChangeMode = r.same_day === 'deny' || r.same_day === 'message' ? r.same_day : 'allow';
+  return {
+    show_date: r.show_date !== false,
+    show_time: r.show_time !== false,
+    show_menu: r.show_menu !== false,
+    same_day: mode,
+    same_day_message: typeof r.same_day_message === 'string' ? r.same_day_message.slice(0, SAME_DAY_MESSAGE_MAX) : '',
+  };
 }
 
 /** 締切の選択肢（時間）。0 = いつでもキャンセル可 */
@@ -44,6 +93,7 @@ export const DEFAULT_CANCEL_RULES: CancelRules = {
   show_policy_on_form: false,
   notify_store_on_cancel: false,
   allow_change: true,
+  change_options: DEFAULT_CHANGE_OPTIONS,
   fee_tiers: [],
   fee_base: 'stay',
   self_cancel_with_fee: 'confirm',
@@ -111,6 +161,7 @@ export function resolveCancelRules(config: Partial<Pick<Form['config'], 'cancel_
     show_policy_on_form: raw.show_policy_on_form === true,
     notify_store_on_cancel: raw.notify_store_on_cancel === true,
     allow_change: raw.allow_change !== false,
+    change_options: sanitizeChangeOptions(raw.change_options),
     fee_tiers: sanitizeFeeTiers(raw.fee_tiers),
     fee_base: raw.fee_base === 'total' ? 'total' : 'stay',
     self_cancel_with_fee: raw.self_cancel_with_fee === 'deny' ? 'deny' : 'confirm',

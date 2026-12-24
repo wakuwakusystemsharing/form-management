@@ -15,7 +15,7 @@ import { StaticReservationGenerator } from '@/lib/static-generator-reservation';
 
 describe('cancel-rules（キャンセルルール設定）', () => {
   it('resolveCancelRules: 欠損・不正値は既定（制限なし / 表示なし / 通知なし）', () => {
-    const base = { deadline_hours: 0, policy_text: '', show_policy_on_form: false, notify_store_on_cancel: false, allow_change: true, fee_tiers: [], fee_base: 'stay', self_cancel_with_fee: 'confirm' };
+    const base = { deadline_hours: 0, policy_text: '', show_policy_on_form: false, notify_store_on_cancel: false, allow_change: true, change_options: { show_date: true, show_time: true, show_menu: true, same_day: 'allow', same_day_message: '' }, fee_tiers: [], fee_base: 'stay', self_cancel_with_fee: 'confirm' };
     expect(resolveCancelRules(undefined)).toEqual(base);
     // LINE からの予約変更は、明示的に OFF にしたときだけ受け付けない
     expect(resolveCancelRules({ cancel_rules: { allow_change: false } }).allow_change).toBe(false);
