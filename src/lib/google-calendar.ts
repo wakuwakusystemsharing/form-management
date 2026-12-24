@@ -1,5 +1,5 @@
 import { google, type calendar_v3 } from 'googleapis';
-import { busyCalendarIdsFromEvents, type CalendarEventLike } from './staff-availability';
+import { busyCalendarIdsFromEvents, withoutBirthdayEvents, type CalendarEventLike } from './staff-availability';
 import { createAdminClient } from './supabase';
 import { decryptRefreshToken } from './google-calendar-token';
 import { getServiceAccountCredentials } from './google-service-account';
@@ -189,7 +189,8 @@ export async function listCalendarEvents(
     orderBy: 'startTime'
   });
 
-  return response.data.items || [];
+  // Google が自動で入れる誕生日の予定は、空きの判定にも表示にも使わない（その日が丸 1 日 ✕ になるため）
+  return withoutBirthdayEvents(response.data.items);
 }
 
 /**
@@ -218,7 +219,7 @@ export async function listCalendarEventsAll(
       maxResults: 2500,
       pageToken,
     });
-    items.push(...(response.data.items || []));
+    items.push(...withoutBirthdayEvents(response.data.items));
     pageToken = response.data.nextPageToken || undefined;
     if (!pageToken) break;
   }
@@ -325,7 +326,7 @@ export async function getBusyCalendarsByEvents(
           orderBy: 'startTime',
           maxResults: 250,
         });
-        eventsByCalendar[id] = (response.data.items || []) as CalendarEventLike[];
+        eventsByCalendar[id] = withoutBirthdayEvents(response.data.items) as CalendarEventLike[];
       } catch (e) {
         console.error(`[GoogleCalendar] events.list failed (calendar=${id}):`, e instanceof Error ? e.message : e);
         eventsByCalendar[id] = null;
@@ -359,7 +360,7 @@ export async function listStoreCalendarEventsInSlot(
     orderBy: 'startTime',
     maxResults: 250,
   });
-  return (response.data.items || []) as CalendarEventLike[];
+  return withoutBirthdayEvents(response.data.items) as CalendarEventLike[];
 }
 
 export interface ReservationEventParams {
