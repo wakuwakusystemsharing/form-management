@@ -14,7 +14,7 @@ import LineFlexEditorDialog, { type FlexFormOption, type FlexStoreInfo } from '.
 import LineFlexQuickEdit from './LineFlexQuickEdit';
 import LineFlexAnswerSummary from './LineFlexAnswerSummary';
 import { describeFlexContents, formLiffUrl, LINE_FLEX_TEMPLATES, resolveFlexContents } from '@/lib/line-flex-templates';
-import { describeLineFlexItems } from '@/lib/line-flex-items';
+import { describeLineFlexItems, hasMainItem, NO_FLEX_LABEL } from '@/lib/line-flex-items';
 import type { LineFlexMessage } from '@/types/line-flex';
 import { fetchWithAuth } from '@/lib/client-auth';
 
@@ -155,6 +155,8 @@ export default function LineFlexPanel({ storeId, showGuide = true }: { storeId: 
             const contents = m.payload && typeof m.payload.contents === 'object' ? (m.payload.contents as Record<string, unknown>) : resolveFlexContents(m);
             const taps = totalTaps(m);
             const itemsText = describeLineFlexItems(m.items ?? []);
+            // 並びに Flex 本体が無い = テキストなどだけを送るメッセージ（古いデータ = 並びが空 は Flex 本体だけ）
+            const noFlex = (m.items ?? []).length > 0 && !hasMainItem(m.items);
             return (
               <Card key={m.id} data-slot="list-item" className={m.enabled ? '' : 'opacity-70'}>
                 <CardContent className="p-4 space-y-3">
@@ -162,9 +164,9 @@ export default function LineFlexPanel({ storeId, showGuide = true }: { storeId: 
                     <div className="min-w-0 space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-medium truncate">{m.name}</span>
-                        <Badge variant="outline">{templateLabel(m.template)}</Badge>
+                        <Badge variant="outline">{noFlex ? NO_FLEX_LABEL : templateLabel(m.template)}</Badge>
                         {!m.enabled && <Badge variant="outline" className="text-muted-foreground">無効</Badge>}
-                        <span className="text-xs text-muted-foreground">{describeFlexContents(contents)}</span>
+                        {!noFlex && <span className="text-xs text-muted-foreground">{describeFlexContents(contents)}</span>}
                         {itemsText && <Badge variant="outline" className="text-[10px]">{itemsText}</Badge>}
                         {Object.keys(m.branches ?? {}).length > 0 && <Badge variant="outline" className="border-blue-300 bg-blue-50 text-[10px] text-blue-700">分岐あり</Badge>}
                       </div>
@@ -190,7 +192,7 @@ export default function LineFlexPanel({ storeId, showGuide = true }: { storeId: 
                       </div>
                     </div>
                     <div className="flex items-center gap-1 shrink-0">
-                      <Button size="sm" variant="outline" onClick={() => togglePreview(m.id)}>{previewId === m.id ? 'プレビュー編集を閉じる' : 'プレビュー編集'}</Button>
+                      <Button size="sm" variant="outline" onClick={() => togglePreview(m.id)}>{noFlex ? (previewId === m.id ? 'プレビューを閉じる' : 'プレビュー') : previewId === m.id ? 'プレビュー編集を閉じる' : 'プレビュー編集'}</Button>
                       <Button size="sm" onClick={() => { setEditing(m); setEditorOpen(true); }}>編集</Button>
                       <Button size="sm" variant="ghost" className="text-destructive" onClick={() => setDeleting(m)}>削除</Button>
                     </div>

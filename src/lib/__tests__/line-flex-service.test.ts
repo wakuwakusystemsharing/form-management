@@ -58,6 +58,44 @@ describe('prepareLineFlexMessage（保存時の検証と送信用 payload の生
     expect(payload.contents.footer.contents[0].action.uri).toBe('https://x.example');
   });
 
+  it('Flex Message なし（並びに main が無い）: テキストだけを送る。通知の文・Flex の内容は見ない。payload = 1 通目', () => {
+    const r = prepareLineFlexMessage(
+      's',
+      { id: 'abcdefghij12', name: '営業時間', template: 'custom', alt_text: '', data: {}, items: [{ key: 't1', type: 'text', text: '平日 10:00〜19:00 です' }, { key: 'i1', type: 'image', url: 'https://a.example/b.jpg' }], quick_replies: [{ id: 'q1', label: '予約確認', action: 'message' }] } as never,
+      origin,
+      null
+    );
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.value.items.map((x) => x.type)).toEqual(['text', 'image']);
+    expect(r.value.payload).toEqual({ type: 'text', text: '平日 10:00〜19:00 です' });
+    expect(r.value.payloads).toHaveLength(2);
+    expect(r.value.payloads?.[0]).toEqual({ type: 'text', text: '平日 10:00〜19:00 です' });
+    // クイックリプライは最後の 1 通にだけ付く（payload には付けない）
+    expect((r.value.payloads?.[1] as { quickReply?: unknown }).quickReply).toBeTruthy();
+    expect(r.value.alt_text).toBe('営業時間');
+    expect(r.value.links).toEqual({});
+    expect(r.value.branch_payloads).toEqual({});
+  });
+
+  it('Flex Message なし: 空のテキストは保存できない。ほかのメッセージからは 1 通目が送られる', () => {
+    expect(prepareLineFlexMessage('s', { name: 'n', template: 'booking_card', alt_text: '', data: {}, items: [{ key: 't1', type: 'text', text: ' ' }] } as never, origin, null)).toMatchObject({ ok: false, status: 400 });
+    const textOnly = prepareLineFlexMessage('s', { id: 'aaaaaaaaaaaa', name: 'text', template: 'booking_card', alt_text: '', data: {}, items: [{ key: 't1', type: 'text', text: '1 通目' }, { key: 't2', type: 'text', text: '2 通目' }] } as never, origin, null);
+    expect(textOnly.ok).toBe(true);
+    if (!textOnly.ok) return;
+    const r = prepareLineFlexMessage(
+      's',
+      { id: 'bbbbbbbbbbbb', name: 'n', template: 'booking_card', alt_text: 'a', data: { title: 't', text: '', buttons: [] }, items: [{ key: 'main', type: 'main' }, { key: 'r', type: 'ref', message_id: 'aaaaaaaaaaaa' }] } as never,
+      origin,
+      null,
+      [textOnly.value]
+    );
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.value.payloads).toHaveLength(2);
+    expect(r.value.payloads?.[1]).toEqual({ type: 'text', text: '1 通目' });
+  });
+
   it('入力エラー: 名前なし / 代替テキストなし / 内容が空 / custom なのに JSON なし / 不正な ID は振り直し', () => {
     const base = { name: 'n', template: 'booking_card' as const, alt_text: 'a', data: { title: 't', text: '', buttons: [] } };
     expect(prepareLineFlexMessage('s', { ...base, name: ' ' }, origin, null)).toMatchObject({ ok: false, status: 400 });
